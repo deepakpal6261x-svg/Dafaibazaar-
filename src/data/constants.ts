@@ -1,4 +1,4 @@
-import type { EmployeeCategory, OrderStatus, ShopCategory } from '../types';
+import type { EmployeeCategory, OrderStatus, ShopCategory } from '../types.ts';
 
 export const GENERATED_ASSETS = {
   heroMarket: '/src/assets/images/hero_dafaibazaar_market_clean.jpg',

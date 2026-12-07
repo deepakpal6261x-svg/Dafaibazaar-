@@ -1,6 +1,6 @@
 {
-  "masterAdminPinHash": "428f0d7ad1f575fdc5cef9caf9b280b05817160c1c0435c4349e0c20680b20b9",
-  "masterAdminPinSalt": "e7f6486344ed5ac7662c41d2ecbadb96",
+  "masterAdminPinHash": "bc1ba1450f9f92dc60c93d7bae31463a90eb202a704c09a8a1097f82991aad92",
+  "masterAdminPinSalt": "5ce075eca92efdf005fed5a58918aec8",
   "users": [
     {
       "id": "master_admin_root",
@@ -52,10 +52,10 @@
     },
     {
       "id": "vegetables_fruits",
-      "nameHi": "सब्जियाँ और फल",
-      "nameEn": "Vegetables & Fruits",
-      "sampleDescriptionHi": "ताज़े टमाटर, प्याज, आलू, भिंडी, केला, आम, मौसमी फल",
-      "sampleDescriptionEn": "Fresh farm vegetables, seasonal fruits, leafy greens",
+      "nameHi": "सब्ज़ी / फल",
+      "nameEn": "Vegetables / Fruits",
+      "sampleDescriptionHi": "सब्ज़ी · फल — ताज़ी हरी सब्ज़ियाँ व मौसमी फल",
+      "sampleDescriptionEn": "Vegetables · Fruits — Fresh farm vegetables and seasonal fruits",
       "sampleImage": "/src/assets/images/cat_vegetables_fruits_1795558714361.jpg",
       "accentColor": "#15803d",
       "iconName": "Apple"
@@ -142,10 +142,10 @@
     },
     {
       "id": "fish_meat",
-      "nameHi": "मछली, चिकन, अंडे और मांस",
-      "nameEn": "Fish, Chicken, Eggs & Meat",
-      "sampleDescriptionHi": "ताज़ी मछली, चिकन, देसी चिकन, अंडे व मटन की सभी दुकानें",
-      "sampleDescriptionEn": "Fresh fish, chicken, farm eggs & mutton shops",
+      "nameHi": "माँसाहार",
+      "nameEn": "Non-Veg (Chicken, Fish, Eggs & Mutton)",
+      "sampleDescriptionHi": "मुर्गा · मछली · अंडा · बकरा",
+      "sampleDescriptionEn": "Chicken · Fish · Eggs · Mutton (Goat)",
       "sampleImage": "/src/assets/images/indian_fish_meat_shop_1795694581714.jpg",
       "accentColor": "#9f1239",
       "iconName": "Fish"
@@ -279,6 +279,56 @@
       "sampleImage": "/src/assets/images/indian_water_filter_seller_1795728303752.jpg",
       "accentColor": "#0284c7",
       "iconName": "Droplets"
+    },
+    {
+      "id": "street_food",
+      "nameHi": "स्ट्रीट फ़ूड",
+      "nameEn": "Street Food",
+      "sampleDescriptionHi": "फुलकी / चाट, मोमोज़, डोसा / इडली, समोसा / आलू-बोंडा / भजिया / चाय, ठेला बिरयानी, एग रोल / चाउमीन, ऑमलेट / अंडा व पोहा",
+      "sampleDescriptionEn": "Phulki/Chaat, Momos, Dosa/Idli, Samosa/Bhajiya/Chai, Thela Biryani, Egg Roll/Chowmein, Omelette/Eggs & Poha",
+      "sampleImage": "/src/assets/images/indian_phulki_chaat_1795925051586.jpg",
+      "accentColor": "#ea580c",
+      "iconName": "Utensils"
+    },
+    {
+      "id": "khana_peena_hotel",
+      "nameHi": "खाना-पीना होटल",
+      "nameEn": "Food & Dining Hotel",
+      "sampleDescriptionHi": "ताज़ा भोजन, थाली, दाल-चावल, रोटी-सब्ज़ी, पनीर, ढाबा व परिवार के लिए खाना-पीना होटल",
+      "sampleDescriptionEn": "Fresh Indian meals, thali, dal-chawal, roti-sabzi, dhaba & family dining restaurant",
+      "sampleImage": "/src/assets/images/indian_khana_hotel_1795925056372.jpg",
+      "accentColor": "#b45309",
+      "iconName": "UtensilsCrossed"
+    },
+    {
+      "id": "electrical_goods",
+      "nameHi": "बिजली के सभी सामान",
+      "nameEn": "All Electrical Goods",
+      "sampleDescriptionHi": "बिजली का तार, स्विच, बोर्ड, LED बल्ब, पंखा, MCB, होल्डर, केबल, इनवर्टर व बिजली के सभी सामान",
+      "sampleDescriptionEn": "Electrical wires, switches, sockets, LED bulbs, ceiling fans, MCB, cables & all electrical items",
+      "sampleImage": "/src/assets/images/indian_electrical_goods_1796569231001.jpg",
+      "accentColor": "#ca8a04",
+      "iconName": "Zap"
+    },
+    {
+      "id": "ice_cream_shop",
+      "nameHi": "आइसक्रीम दुकान",
+      "nameEn": "Ice Cream Shop",
+      "sampleDescriptionHi": "कोन आइसक्रीम, कप, मटका कुल्फी, फैमिली पैक, चोकोबार, मैंगो, पिस्ता व शादी-पार्टी आइसक्रीम",
+      "sampleDescriptionEn": "Cones, cups, matka kulfi, family packs, chocobar, mango, pista & party ice cream",
+      "sampleImage": "/src/assets/images/indian_ice_cream_shop_1796583317632.jpg",
+      "accentColor": "#db2777",
+      "iconName": "IceCream"
+    },
+    {
+      "id": "cattle_feed_shop",
+      "nameHi": "गाय का भूसा और चोकर दुकान",
+      "nameEn": "Cattle Bhusa & Chokar Shop",
+      "sampleDescriptionHi": "गेहूँ का भूसा, चोकर, सरसों खली, चुनी, पशु आहार, खनिज मिश्रण व गाय-भैंस का दाना-चारा",
+      "sampleDescriptionEn": "Wheat straw bhusa, chokar bran, mustard khali, chuni & nutritious cattle feed for cows and buffaloes",
+      "sampleImage": "/src/assets/images/indian_cattle_feed_shop_1796583318151.jpg",
+      "accentColor": "#92400e",
+      "iconName": "Wheat"
     }
   ],
   "categoryRequests": [],
@@ -304,10 +354,21 @@
       "divyang_tricycle_delivery": 50,
       "boys_salon": 100,
       "goat_herder": 100,
-      "cow_herder": 100
+      "cow_herder": 100,
+      "lawyer": 100,
+      "thela_rental": 100,
+      "cycle_rickshaw": 50,
+      "wedding_tent_house": 100,
+      "wedding_cook": 100,
+      "catering_labour": 100,
+      "thela_delivery": 50,
+      "jcb_machine": 100,
+      "borewell_machine": 100,
+      "doctor": 100
     },
     "updatedAt": "2026-11-24T22:36:38.511Z"
   },
   "auditLogs": [],
-  "sessionSigningKey": "eed350b14fb7de1f52c295f12448cacc72dc9112e5f70fa6b2695d3a4c577fd5"
+  "sessionSigningKey": "eed350b14fb7de1f52c295f12448cacc72dc9112e5f70fa6b2695d3a4c577fd5",
+  "tokens": []
 }

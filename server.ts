@@ -3,8 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
-import { createServer as createViteServer } from 'vite';
-import { INITIAL_SHOP_CATEGORIES, LEGACY_CATEGORY_MERGE_MAP } from './src/data/constants';
+import { INITIAL_SHOP_CATEGORIES, LEGACY_CATEGORY_MERGE_MAP } from './src/data/constants.ts';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -28,7 +27,7 @@ import type {
   TokenQueueSummary,
   TokenStatus,
   UserAccount,
-} from './src/types';
+} from './src/types.ts';
 
 dotenv.config();
 
@@ -3244,16 +3243,19 @@ app.get('/api/admin/backup', requireAdmin, (req: AuthedRequest, res) => {
 
 // --- Frontend Serving (Vite Dev Middleware or Static Production Dist) ---
 async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html'));
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const hasDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const isProd =
+    hasDist && (process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE));
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
