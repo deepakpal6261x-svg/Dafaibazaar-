@@ -5,16 +5,23 @@ import type {
   BankUpiDetails,
   CategoryRequest,
   Complaint,
+  DeliveryMethod,
+  EmployeeCategory,
   MasterAdminFinanceSummary,
   MasterAdminReceiptRecord,
   Order,
+  OrderStatus,
   PaymentLedgerEntry,
+  PaymentMethod,
+  PrivateDocuments,
   Product,
   QueueToken,
   ServiceBooking,
   ShopCategory,
   SubscriptionConfig,
   SubscriptionPayeeInfo,
+  TokenQueueSummary,
+  TokenStatus,
   UserAccount,
 } from '../types';
 
@@ -23,6 +30,43 @@ const MASTER_PASSCODE_DOMAIN = 'dafaibazaar:master-admin:v1:';
 // Salted SHA-256 digest for client-side verification when deployed as a static Vite app without /api routes
 const MASTER_PASSCODE_SHA256 =
   '1aa943bc52440380697250b09862cb4513d7daf14c0a993dd0cf67985f8e7aef';
+
+const VALID_EMPLOYEE_CATEGORIES: EmployeeCategory[] = [
+  'shopkeeper',
+  'csc_operator',
+  'labour',
+  'vehicle_driver',
+  'cycle_rider',
+  'divyang_tricycle_delivery',
+  'delivery_partner',
+  'mechanic',
+  'beauty_parlour',
+  'boys_salon',
+  'goat_herder',
+  'cow_herder',
+  'tuition_teacher',
+  'lawyer',
+  'thela_rental',
+  'cycle_rickshaw',
+  'wedding_tent_house',
+  'wedding_cook',
+  'catering_labour',
+  'thela_delivery',
+  'jcb_machine',
+  'borewell_machine',
+  'doctor',
+  'other_provider',
+];
+
+// Strict Aadhaar Photo-Only Categories (Rider & Delivery Man ONLY; NEVER Aadhaar Number)
+const AADHAAR_PHOTO_ONLY_CATEGORIES: EmployeeCategory[] = [
+  'vehicle_driver',
+  'cycle_rider',
+  'cycle_rickshaw',
+  'delivery_partner',
+  'divyang_tricycle_delivery',
+  'thela_delivery',
+];
 
 interface LocalStoredUser extends UserAccount {
   pinHash?: string;
@@ -45,8 +89,8 @@ interface LocalAdminDatabase {
   auditLogs: AuditLogEntry[];
 }
 
-// Keep active client-side admin session strictly in JS memory (never stored in localStorage)
-let activeLocalAdmin: LocalStoredUser | null = null;
+// Keep active client-side session strictly in JS memory (never stored as a session token in localStorage)
+let activeLocalSessionUser: LocalStoredUser | null = null;
 
 function createMasterAdminAccount(createdAt: string): LocalStoredUser {
   return {
@@ -162,7 +206,15 @@ function saveLocalDb(db: LocalAdminDatabase) {
   try {
     window.localStorage.setItem(LOCAL_ADMIN_DB_KEY, JSON.stringify(db));
   } catch {
-    // ignore storage quota restrictions
+    // Trim older audit logs and retry once if localStorage is near quota
+    try {
+      db.auditLogs = db.auditLogs.slice(0, 80);
+      window.localStorage.setItem(LOCAL_ADMIN_DB_KEY, JSON.stringify(db));
+    } catch {
+      throw new Error(
+        'ब्राउज़र स्टोरेज भर गया है — कृपया छोटी फ़ोटो चुनें या पुराना डेटा साफ़ करें / Browser storage is full — please choose a smaller photo'
+      );
+    }
   }
 }
 
@@ -284,9 +336,96 @@ async function verifyLocalPin(pin: string, hash?: string, salt?: string): Promis
   return constantTimeEqual(computed.hash, hash);
 }
 
-function sanitizeUser(u: LocalStoredUser): UserAccount {
-  const { pinHash: _h, pinSalt: _s, ...safe } = u;
-  return safe;
+function sanitizeSelfOrAdminUser(u: LocalStoredUser): UserAccount {
+  const cleanPrivateDocs: PrivateDocuments | undefined = u.privateDocs
+    ? {
+        aadhaarPhoto:
+          u.employeeCategory && AADHAAR_PHOTO_ONLY_CATEGORIES.includes(u.employeeCategory)
+            ? u.privateDocs.aadhaarPhoto
+            : undefined,
+        drivingLicenseNo: u.privateDocs.drivingLicenseNo,
+        drivingLicensePhoto: u.privateDocs.drivingLicensePhoto,
+        vehicleNumber: u.privateDocs.vehicleNumber,
+      }
+    : undefined;
+
+  return {
+    id: u.id,
+    name: u.name,
+    mobile: u.mobile,
+    role: u.role,
+    employeeCategory: u.employeeCategory,
+    customCategoryName: u.customCategoryName,
+    status: u.status,
+    contactEnabled: u.contactEnabled !== false,
+    callingStartTime: u.callingStartTime || '10:00',
+    callingEndTime: u.callingEndTime || '22:00',
+    photo: u.photo,
+    address: u.address,
+    createdAt: u.createdAt,
+    shopProfile: u.shopProfile
+      ? {
+          ...u.shopProfile,
+          isOpen: u.shopProfile.isOpen !== false,
+        }
+      : undefined,
+    serviceProfile: u.serviceProfile,
+    bankUpi: u.bankUpi,
+    privateDocs: cleanPrivateDocs,
+    subscriptionFreeOverride: u.subscriptionFreeOverride,
+    subscriptionValidUntil: u.subscriptionValidUntil,
+    subAdminPermissions: u.subAdminPermissions,
+    favoriteShopIds: Array.isArray(u.favoriteShopIds) ? u.favoriteShopIds : [],
+    favoriteProductIds: Array.isArray(u.favoriteProductIds) ? u.favoriteProductIds : [],
+  };
+}
+
+function sanitizePublicUser(u: LocalStoredUser): UserAccount {
+  const isContactOn = u.contactEnabled !== false;
+  return {
+    id: u.id,
+    name: u.name,
+    mobile: isContactOn ? u.mobile : '',
+    role: u.role,
+    employeeCategory: u.employeeCategory,
+    customCategoryName: u.customCategoryName,
+    status: u.status,
+    contactEnabled: isContactOn,
+    callingStartTime: u.callingStartTime || '10:00',
+    callingEndTime: u.callingEndTime || '22:00',
+    photo: u.photo,
+    address: u.address,
+    createdAt: u.createdAt,
+    shopProfile: u.shopProfile
+      ? {
+          ...u.shopProfile,
+          isOpen: u.shopProfile.isOpen !== false,
+          publicUpiId: u.bankUpi?.upiId || undefined,
+          publicQrImage: u.bankUpi?.qrImage || undefined,
+        }
+      : undefined,
+    serviceProfile: u.serviceProfile
+      ? {
+          ...u.serviceProfile,
+          publicUpiId: u.bankUpi?.upiId || undefined,
+          publicQrImage: u.bankUpi?.qrImage || undefined,
+        }
+      : undefined,
+  };
+}
+
+function sanitizeOrderForViewer(o: Order, viewer: LocalStoredUser): Order {
+  if (viewer.role === 'employee' && o.customerId !== viewer.id) {
+    return { ...o, customerMobile: '' };
+  }
+  return o;
+}
+
+function sanitizeBookingForViewer(b: ServiceBooking, viewer: LocalStoredUser): ServiceBooking {
+  if (viewer.role === 'employee' && b.customerId !== viewer.id) {
+    return { ...b, customerMobile: '' };
+  }
+  return b;
 }
 
 function isValidMobile(m: unknown): m is string {
@@ -311,9 +450,53 @@ function maskAccountNumber(acc?: string): string {
   return `${'X'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
 }
 
+function getTodayIstDate(): string {
+  const istMs = Date.now() + 330 * 60 * 1000;
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+function getSalonOrCscKind(u: Pick<UserAccount, 'employeeCategory' | 'shopProfile'>): 'salon' | 'csc' | null {
+  if (
+    u.employeeCategory === 'boys_salon' ||
+    u.employeeCategory === 'beauty_parlour' ||
+    u.shopProfile?.categoryId === 'all_beauty_parlour_shop'
+  ) {
+    return 'salon';
+  }
+  if (
+    u.employeeCategory === 'csc_operator' ||
+    u.shopProfile?.categoryId === 'all_csc_center_shop'
+  ) {
+    return 'csc';
+  }
+  return null;
+}
+
+function buildTokenQueueSummary(db: LocalAdminDatabase, targetId: string): TokenQueueSummary {
+  const todayDate = getTodayIstDate();
+  const list = (db.tokens || []).filter((tk) => tk.targetId === targetId && tk.tokenDate === todayDate);
+  const calledTokens = list.filter((tk) => tk.status === 'called');
+  const waitingTokens = list.filter((tk) => tk.status === 'waiting');
+  const completedTokens = list.filter((tk) => tk.status === 'completed');
+  const currentTokenNumber =
+    calledTokens.length > 0
+      ? Math.max(...calledTokens.map((tk) => tk.tokenNumber))
+      : waitingTokens.length > 0
+      ? Math.min(...waitingTokens.map((tk) => tk.tokenNumber))
+      : completedTokens.length > 0
+      ? Math.max(...completedTokens.map((tk) => tk.tokenNumber))
+      : 0;
+  return {
+    todayDate,
+    currentTokenNumber,
+    totalToday: list.length,
+    waitingCount: waitingTokens.length + calledTokens.length,
+  };
+}
+
 function addAudit(
   db: LocalAdminDatabase,
-  actor: { id: string; name: string; role: UserAccount['role'] },
+  actor: { id: string; name: string; role: string },
   action: string,
   details: string,
   target?: string
@@ -395,19 +578,45 @@ function buildSubscriptionPayee(db: LocalAdminDatabase): SubscriptionPayeeInfo |
   };
 }
 
-function requireLocalAdmin(): LocalStoredUser {
-  if (!activeLocalAdmin || (activeLocalAdmin.role !== 'master_admin' && activeLocalAdmin.role !== 'sub_admin')) {
+function resolveActiveLocalUser(db: LocalAdminDatabase): LocalStoredUser | null {
+  if (!activeLocalSessionUser) return null;
+  if (activeLocalSessionUser.role === 'master_admin') {
+    return activeLocalSessionUser;
+  }
+  const fresh = db.users.find((u) => u.id === activeLocalSessionUser!.id);
+  if (!fresh || fresh.status !== 'active') {
+    activeLocalSessionUser = null;
+    return null;
+  }
+  activeLocalSessionUser = fresh;
+  return fresh;
+}
+
+function requireLocalAuth(db: LocalAdminDatabase): LocalStoredUser {
+  const user = resolveActiveLocalUser(db);
+  if (!user) {
+    throw new Error('कृपया पहले लॉगिन करें / Please login first');
+  }
+  return user;
+}
+
+function requireLocalAdmin(db: LocalAdminDatabase): LocalStoredUser {
+  const user = resolveActiveLocalUser(db);
+  if (!user || (user.role !== 'master_admin' && user.role !== 'sub_admin')) {
     throw new Error('Master Admin अनुमति आवश्यक है / Master Admin authorization required');
   }
-  return activeLocalAdmin;
+  return user;
 }
 
 export function clearLocalAdminSession() {
-  activeLocalAdmin = null;
+  activeLocalSessionUser = null;
 }
 
 export function getLocalAdminSessionUser(): UserAccount | null {
-  return activeLocalAdmin ? sanitizeUser(activeLocalAdmin) : null;
+  if (!activeLocalSessionUser) return null;
+  const db = loadLocalDb();
+  const fresh = resolveActiveLocalUser(db);
+  return fresh ? sanitizeSelfOrAdminUser(fresh) : null;
 }
 
 export async function handleLocalApiRequest<T = any>(
@@ -415,11 +624,12 @@ export async function handleLocalApiRequest<T = any>(
   method: string,
   body?: any
 ): Promise<T> {
-  const pathname = rawUrl.split('?')[0];
+  const [pathname, queryStr = ''] = rawUrl.split('?');
+  const params = new URLSearchParams(queryStr);
   const upperMethod = method.toUpperCase();
   const db = loadLocalDb();
 
-  // --- Bootstrap (keeps all categories, subscription config & active local admin session intact) ---
+  // --- Bootstrap ---
   if (pathname === '/api/bootstrap' && upperMethod === 'GET') {
     const activeShops = db.users.filter(
       (u) => u.role === 'employee' && u.employeeCategory === 'shopkeeper' && u.status === 'active'
@@ -427,8 +637,9 @@ export async function handleLocalApiRequest<T = any>(
     const activeProviders = db.users.filter(
       (u) => u.role === 'employee' && u.employeeCategory !== 'shopkeeper' && u.status === 'active'
     );
+    const current = resolveActiveLocalUser(db);
     return {
-      user: getLocalAdminSessionUser(),
+      user: current ? sanitizeSelfOrAdminUser(current) : null,
       categories: db.categories,
       subscriptionConfig: db.subscriptionConfig,
       subscriptionPayee: buildSubscriptionPayee(db),
@@ -443,17 +654,234 @@ export async function handleLocalApiRequest<T = any>(
     } as T;
   }
 
+  // --- Customer & Employee Registration (100% client-side fallback, never 404) ---
+  if (pathname === '/api/auth/register' && upperMethod === 'POST') {
+    const {
+      name,
+      mobile,
+      pin,
+      role,
+      employeeCategory,
+      customCategoryName,
+      photo,
+      address,
+      shopProfile,
+      serviceProfile,
+      bankUpi,
+      privateDocs,
+    } = body || {};
+
+    if (!name || typeof name !== 'string' || name.trim().length < 2) {
+      throw new Error('कृपया पूरा नाम लिखें / Please enter your full name');
+    }
+    if (!isValidMobile(mobile)) {
+      throw new Error('कृपया सही 10 अंकों का मोबाइल नंबर डालें / Enter a valid 10-digit mobile number');
+    }
+    if (!isValidPin(pin)) {
+      throw new Error('कृपया 4 अंकों का पासवर्ड (PIN) डालें / Enter a 4-digit PIN');
+    }
+    if (role !== 'customer' && role !== 'employee') {
+      throw new Error('अमान्य खाता प्रकार / Invalid role');
+    }
+    const cleanMobile = mobile.trim();
+    if (db.users.some((u) => u.mobile === cleanMobile)) {
+      throw new Error('यह मोबाइल नंबर पहले से पंजीकृत है, कृपया लॉगिन करें / Mobile number already registered');
+    }
+    if (role === 'employee' && !VALID_EMPLOYEE_CATEGORIES.includes(employeeCategory)) {
+      throw new Error('कृपया कर्मचारी श्रेणी चुनें / Please select an employee category');
+    }
+
+    let sanitizedPrivateDocs: PrivateDocuments | undefined;
+    if (role === 'employee' && privateDocs && typeof privateDocs === 'object') {
+      if (
+        employeeCategory === 'cycle_rider' ||
+        employeeCategory === 'cycle_rickshaw' ||
+        employeeCategory === 'divyang_tricycle_delivery' ||
+        employeeCategory === 'thela_delivery'
+      ) {
+        const photoUrl = isValidImageUrl(privateDocs.aadhaarPhoto) ? privateDocs.aadhaarPhoto : undefined;
+        if (photoUrl) {
+          sanitizedPrivateDocs = { aadhaarPhoto: photoUrl };
+        }
+      } else if (employeeCategory === 'vehicle_driver' || employeeCategory === 'delivery_partner') {
+        const photoUrl = isValidImageUrl(privateDocs.aadhaarPhoto) ? privateDocs.aadhaarPhoto : undefined;
+        const dlNo =
+          typeof privateDocs.drivingLicenseNo === 'string'
+            ? privateDocs.drivingLicenseNo.trim().slice(0, 40)
+            : undefined;
+        const dlPhoto = isValidImageUrl(privateDocs.drivingLicensePhoto)
+          ? privateDocs.drivingLicensePhoto
+          : undefined;
+        const vehNo =
+          typeof privateDocs.vehicleNumber === 'string'
+            ? privateDocs.vehicleNumber.trim().slice(0, 30)
+            : undefined;
+        if (photoUrl || dlNo || dlPhoto || vehNo) {
+          sanitizedPrivateDocs = {
+            aadhaarPhoto: photoUrl,
+            drivingLicenseNo: dlNo || undefined,
+            drivingLicensePhoto: dlPhoto,
+            vehicleNumber: vehNo || undefined,
+          };
+        }
+      }
+    }
+
+    const sec = await hashLocalPin(pin.trim());
+    const now = new Date().toISOString();
+    const cleanCustomCategory =
+      typeof customCategoryName === 'string' && customCategoryName.trim().length >= 2
+        ? customCategoryName.trim().slice(0, 80)
+        : undefined;
+
+    const newUser: LocalStoredUser = {
+      id: generateId(role === 'customer' ? 'cust' : 'emp'),
+      name: name.trim().slice(0, 80),
+      mobile: cleanMobile,
+      role,
+      employeeCategory: role === 'employee' ? employeeCategory : undefined,
+      customCategoryName: cleanCustomCategory,
+      status: 'active',
+      contactEnabled: true,
+      callingStartTime: '10:00',
+      callingEndTime: '22:00',
+      photo: isValidImageUrl(photo) ? photo : undefined,
+      address: {
+        state: String(address?.state || '').slice(0, 80),
+        district: String(address?.district || '').slice(0, 80),
+        city: String(address?.city || '').slice(0, 80),
+        village: String(address?.village || '').slice(0, 80),
+        pincode: typeof address?.pincode === 'string' ? address.pincode.replace(/\D/g, '').slice(0, 6) : undefined,
+        street: typeof address?.street === 'string' && address.street.trim() ? address.street.trim().slice(0, 120) : undefined,
+        street2: typeof address?.street2 === 'string' && address.street2.trim() ? address.street2.trim().slice(0, 120) : undefined,
+        landmark: typeof address?.landmark === 'string' && address.landmark.trim() ? address.landmark.trim().slice(0, 120) : undefined,
+        gpsCoords: typeof address?.gpsCoords === 'string' ? address.gpsCoords.slice(0, 60) : undefined,
+        lat: typeof address?.lat === 'number' && Number.isFinite(address.lat) ? address.lat : undefined,
+        lng: typeof address?.lng === 'number' && Number.isFinite(address.lng) ? address.lng : undefined,
+      },
+      shopProfile:
+        role === 'employee' && employeeCategory === 'shopkeeper'
+          ? {
+              shopName: String(shopProfile?.shopName || `${name.trim()} स्टोर`).slice(0, 100),
+              shopPhoto: isValidImageUrl(shopProfile?.shopPhoto) ? shopProfile.shopPhoto : undefined,
+              categoryId:
+                shopProfile?.categoryId && shopProfile.categoryId !== '__custom__'
+                  ? String(shopProfile.categoryId)
+                  : 'kirana',
+              openTime: String(shopProfile?.openTime || '08:00'),
+              closeTime: String(shopProfile?.closeTime || '21:00'),
+              deliveryArea: String(
+                shopProfile?.deliveryArea || address?.village || address?.city || 'आसपास का क्षेत्र'
+              ).slice(0, 120),
+              codEnabled: shopProfile?.codEnabled !== false,
+              isOpen: true,
+              subTypes: Array.isArray(shopProfile?.subTypes)
+                ? shopProfile.subTypes.slice(0, 10).map(String)
+                : undefined,
+              description: typeof shopProfile?.description === 'string' ? shopProfile.description.slice(0, 300) : '',
+            }
+          : undefined,
+      serviceProfile:
+        role === 'employee' && employeeCategory !== 'shopkeeper'
+          ? {
+              serviceTitle: String(serviceProfile?.serviceTitle || cleanCustomCategory || name.trim()).slice(0, 120),
+              subTypes: Array.isArray(serviceProfile?.subTypes)
+                ? serviceProfile.subTypes.slice(0, 10).map(String)
+                : [],
+              rateAmount: Math.max(0, Number(serviceProfile?.rateAmount) || 100),
+              rateUnit: serviceProfile?.rateUnit || 'per_visit',
+              availability: 'available',
+              experience: typeof serviceProfile?.experience === 'string' ? serviceProfile.experience.slice(0, 80) : '',
+              timings: typeof serviceProfile?.timings === 'string' ? serviceProfile.timings.slice(0, 60) : '08:00 - 20:00',
+              subjects: Array.isArray(serviceProfile?.subjects) ? serviceProfile.subjects.map(String) : undefined,
+              classes: Array.isArray(serviceProfile?.classes) ? serviceProfile.classes.map(String) : undefined,
+              teachingModes: Array.isArray(serviceProfile?.teachingModes) ? serviceProfile.teachingModes : undefined,
+              cscServices: Array.isArray(serviceProfile?.cscServices) ? serviceProfile.cscServices : undefined,
+              aadhaarAuthorized: Boolean(serviceProfile?.aadhaarAuthorized),
+              vehicleType: typeof serviceProfile?.vehicleType === 'string' ? serviceProfile.vehicleType.slice(0, 50) : undefined,
+              bio: typeof serviceProfile?.bio === 'string' ? serviceProfile.bio.slice(0, 300) : '',
+            }
+          : undefined,
+      bankUpi:
+        role === 'employee' && bankUpi && typeof bankUpi === 'object'
+          ? {
+              accountHolder: typeof bankUpi.accountHolder === 'string' ? bankUpi.accountHolder.slice(0, 80) : name.trim(),
+              bankName: typeof bankUpi.bankName === 'string' ? bankUpi.bankName.slice(0, 80) : '',
+              accountNumber: typeof bankUpi.accountNumber === 'string' ? bankUpi.accountNumber.slice(0, 30) : '',
+              ifsc: typeof bankUpi.ifsc === 'string' ? bankUpi.ifsc.slice(0, 20) : '',
+              upiId: typeof bankUpi.upiId === 'string' ? bankUpi.upiId.slice(0, 80) : '',
+              qrImage: isValidImageUrl(bankUpi.qrImage) ? bankUpi.qrImage : undefined,
+              updatedAt: now,
+            }
+          : undefined,
+      privateDocs: sanitizedPrivateDocs,
+      createdAt: now,
+      pinHash: sec.hash,
+      pinSalt: sec.salt,
+    };
+
+    db.users.push(newUser);
+    if (cleanCustomCategory) {
+      const duplicate = db.categoryRequests.some(
+        (r) => r.status === 'pending' && r.requestedName.toLowerCase() === cleanCustomCategory.toLowerCase()
+      );
+      if (!duplicate) {
+        db.categoryRequests.unshift({
+          id: generateId('catreq'),
+          requestedName: cleanCustomCategory,
+          requestedByUserId: newUser.id,
+          requestedByName: newUser.name,
+          requestedByMobile: newUser.mobile,
+          status: 'pending',
+          createdAt: now,
+        });
+      }
+    }
+    addAudit(
+      db,
+      { id: newUser.id, name: newUser.name, role: newUser.role },
+      'USER_REGISTERED',
+      `नया ${role === 'customer' ? 'ग्राहक (मुफ्त ₹0)' : `कर्मचारी (${employeeCategory}${cleanCustomCategory ? ` · ${cleanCustomCategory}` : ''})`} पंजीकृत: ${cleanMobile}`
+    );
+    saveLocalDb(db);
+    activeLocalSessionUser = newUser;
+    return { user: sanitizeSelfOrAdminUser(newUser) } as T;
+  }
+
+  // --- Existing Account Login (10-digit mobile + 4-digit PIN, 100% client-side fallback, never 404) ---
+  if (pathname === '/api/auth/login' && upperMethod === 'POST') {
+    const { mobile, pin } = body || {};
+    if (!isValidMobile(mobile) || !isValidPin(pin)) {
+      throw new Error('10 अंकों का मोबाइल नंबर और 4 अंकों का पासवर्ड डालें / Enter 10-digit mobile and 4-digit PIN');
+    }
+    const cleanMobile = mobile.trim();
+    const user = db.users.find((u) => u.mobile === cleanMobile && u.role !== 'master_admin');
+    if (!user) {
+      throw new Error('मोबाइल नंबर या 4-अंक पासवर्ड गलत है / Invalid mobile number or 4-digit PIN');
+    }
+    const validPin = await verifyLocalPin(pin.trim(), user.pinHash, user.pinSalt);
+    if (!validPin) {
+      throw new Error('मोबाइल नंबर या 4-अंक पासवर्ड गलत है / Invalid mobile number or 4-digit PIN');
+    }
+    if (user.status !== 'active') {
+      throw new Error(
+        'आपका अकाउंट Master Admin द्वारा रोका/बंद किया गया है / Your account is suspended or blocked by Master Admin'
+      );
+    }
+    activeLocalSessionUser = user;
+    return { user: sanitizeSelfOrAdminUser(user) } as T;
+  }
+
   // --- Logout ---
   if (pathname === '/api/auth/logout' && upperMethod === 'POST') {
     clearLocalAdminSession();
     return { ok: true } as T;
   }
 
-  // --- Master Admin & Limited Sub-Admin Login (100% client-side, never 404) ---
+  // --- Master Admin & Limited Sub-Admin Login ---
   if (pathname === '/api/admin/login' && upperMethod === 'POST') {
     const { passcode, mobile, pin } = body || {};
 
-    // Limited Sub-Admin login path
     if (mobile !== undefined || pin !== undefined) {
       const cleanMobile = String(mobile || '').trim();
       const cleanPin = String(pin || '').trim();
@@ -482,7 +910,7 @@ export async function handleLocalApiRequest<T = any>(
         throw new Error('अमान्य Sub-Admin विवरण / Invalid Sub-Admin credentials');
       }
 
-      activeLocalAdmin = subAdmin;
+      activeLocalSessionUser = subAdmin;
       addAudit(
         db,
         { id: subAdmin.id, name: subAdmin.name, role: 'sub_admin' },
@@ -490,10 +918,9 @@ export async function handleLocalApiRequest<T = any>(
         'Sub-Admin पैनल लॉगिन'
       );
       saveLocalDb(db);
-      return { user: sanitizeUser(subAdmin) } as T;
+      return { user: sanitizeSelfOrAdminUser(subAdmin) } as T;
     }
 
-    // Master Admin login path
     if (typeof passcode !== 'string' || passcode.trim().length < 4) {
       throw new Error('कृपया Master Admin पासकोड डालें / Enter Master Admin passcode');
     }
@@ -514,7 +941,7 @@ export async function handleLocalApiRequest<T = any>(
     }
 
     const masterUser = createMasterAdminAccount(new Date().toISOString());
-    activeLocalAdmin = masterUser;
+    activeLocalSessionUser = masterUser;
     addAudit(
       db,
       { id: masterUser.id, name: masterUser.name, role: 'master_admin' },
@@ -522,12 +949,1354 @@ export async function handleLocalApiRequest<T = any>(
       'Master Admin पैनल खोला गया'
     );
     saveLocalDb(db);
-    return { user: sanitizeUser(masterUser) } as T;
+    return { user: sanitizeSelfOrAdminUser(masterUser) } as T;
+  }
+
+  // --- Profile Update (Self-Only: Bank/UPI/QR, Shop, Service, Calling Hours, Address, Favorites) ---
+  if (pathname === '/api/profile' && upperMethod === 'PATCH') {
+    const user = requireLocalAuth(db);
+    const {
+      userId,
+      name,
+      photo,
+      address,
+      shopProfile,
+      serviceProfile,
+      bankUpi,
+      contactEnabled,
+      callingStartTime,
+      callingEndTime,
+      privateDocs,
+      favoriteShopIds,
+      favoriteProductIds,
+    } = body || {};
+    const now = new Date().toISOString();
+
+    if (typeof userId === 'string' && userId.trim() && userId.trim() !== user.id) {
+      throw new Error(
+        'आप केवल अपना खुद का प्रोफ़ाइल व बैंक/UPI बदल सकते हैं, किसी दूसरे का नहीं / You can only modify your own profile and Bank/UPI'
+      );
+    }
+
+    if (Array.isArray(favoriteShopIds)) {
+      user.favoriteShopIds = Array.from(
+        new Set(
+          favoriteShopIds
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .map((id) => id.trim().slice(0, 80))
+        )
+      ).slice(0, 200);
+    }
+    if (Array.isArray(favoriteProductIds)) {
+      user.favoriteProductIds = Array.from(
+        new Set(
+          favoriteProductIds
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .map((id) => id.trim().slice(0, 80))
+        )
+      ).slice(0, 200);
+    }
+
+    if (typeof contactEnabled === 'boolean') {
+      user.contactEnabled = contactEnabled;
+      addAudit(
+        db,
+        { id: user.id, name: user.name, role: user.role },
+        'CONTACT_TOGGLE_UPDATED',
+        `ग्राहक कॉल व WhatsApp संपर्क ${contactEnabled ? 'चालू (ON)' : 'बंद (OFF)'} किया गया`,
+        user.id
+      );
+    }
+
+    const hhmmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (typeof callingStartTime === 'string' && hhmmRe.test(callingStartTime.trim())) {
+      user.callingStartTime = callingStartTime.trim();
+    }
+    if (typeof callingEndTime === 'string' && hhmmRe.test(callingEndTime.trim())) {
+      user.callingEndTime = callingEndTime.trim();
+    }
+
+    if (privateDocs && typeof privateDocs === 'object') {
+      if (
+        user.role === 'employee' &&
+        user.employeeCategory &&
+        AADHAAR_PHOTO_ONLY_CATEGORIES.includes(user.employeeCategory)
+      ) {
+        if (privateDocs.aadhaarPhoto === '') {
+          user.privateDocs = { ...(user.privateDocs || {}), aadhaarPhoto: undefined };
+        } else if (typeof privateDocs.aadhaarPhoto === 'string' && privateDocs.aadhaarPhoto.trim()) {
+          if (!isValidImageUrl(privateDocs.aadhaarPhoto)) {
+            throw new Error('अमान्य आधार कार्ड फ़ोटो फ़ॉर्मेट / Invalid Aadhaar card photo format');
+          }
+          user.privateDocs = { ...(user.privateDocs || {}), aadhaarPhoto: privateDocs.aadhaarPhoto.trim() };
+          addAudit(
+            db,
+            { id: user.id, name: user.name, role: user.role },
+            'AADHAAR_PHOTO_UPDATED',
+            'राइडर / डिलीवरी मैन द्वारा आधार कार्ड फ़ोटो अपडेट की गई',
+            user.id
+          );
+        }
+      }
+    }
+
+    if (typeof name === 'string' && name.trim().length >= 2) {
+      user.name = name.trim().slice(0, 80);
+    }
+    if (photo && isValidImageUrl(photo)) {
+      user.photo = photo;
+    }
+    if (address && typeof address === 'object') {
+      user.address = {
+        ...user.address,
+        state: String(address.state || user.address.state).slice(0, 80),
+        district: String(address.district || user.address.district).slice(0, 80),
+        city: String(address.city ?? user.address.city).slice(0, 80),
+        village: String(address.village ?? user.address.village).slice(0, 80),
+        pincode: typeof address.pincode === 'string' ? address.pincode.replace(/\D/g, '').slice(0, 6) : user.address.pincode,
+        street: typeof address.street === 'string' ? address.street.trim().slice(0, 120) : user.address.street,
+        street2: typeof address.street2 === 'string' ? address.street2.trim().slice(0, 120) : user.address.street2,
+        landmark: typeof address.landmark === 'string' ? address.landmark.trim().slice(0, 120) : user.address.landmark,
+        gpsCoords: typeof address.gpsCoords === 'string' ? address.gpsCoords.slice(0, 60) : user.address.gpsCoords,
+        lat: typeof address.lat === 'number' && Number.isFinite(address.lat) ? address.lat : user.address.lat,
+        lng: typeof address.lng === 'number' && Number.isFinite(address.lng) ? address.lng : user.address.lng,
+      };
+    }
+
+    if (user.employeeCategory === 'shopkeeper' && shopProfile && typeof shopProfile === 'object') {
+      const prevShopName = user.shopProfile?.shopName;
+      const prevIsOpen = user.shopProfile?.isOpen !== false;
+      const nextIsOpen = typeof shopProfile.isOpen === 'boolean' ? shopProfile.isOpen : prevIsOpen;
+      user.shopProfile = {
+        shopName: String(shopProfile.shopName || user.shopProfile?.shopName || user.name).slice(0, 100),
+        shopPhoto: isValidImageUrl(shopProfile.shopPhoto) ? shopProfile.shopPhoto : user.shopProfile?.shopPhoto,
+        categoryId: String(shopProfile.categoryId || user.shopProfile?.categoryId || 'kirana'),
+        openTime: String(shopProfile.openTime || user.shopProfile?.openTime || '08:00'),
+        closeTime: String(shopProfile.closeTime || user.shopProfile?.closeTime || '21:00'),
+        deliveryArea: String(shopProfile.deliveryArea || user.shopProfile?.deliveryArea || '').slice(0, 120),
+        codEnabled: typeof shopProfile.codEnabled === 'boolean' ? shopProfile.codEnabled : (user.shopProfile?.codEnabled ?? true),
+        isOpen: nextIsOpen,
+        subTypes: Array.isArray(shopProfile.subTypes)
+          ? shopProfile.subTypes.slice(0, 10).map(String)
+          : user.shopProfile?.subTypes,
+        description: typeof shopProfile.description === 'string' ? shopProfile.description.slice(0, 300) : user.shopProfile?.description,
+      };
+      if (typeof shopProfile.isOpen === 'boolean' && shopProfile.isOpen !== prevIsOpen) {
+        addAudit(
+          db,
+          { id: user.id, name: user.name, role: user.role },
+          'SHOP_OPEN_STATUS_UPDATED',
+          `दुकानदार ने दुकान "${user.shopProfile.shopName}" को ${nextIsOpen ? 'चालू (ON)' : 'बंद (OFF)'} किया`,
+          user.id
+        );
+      }
+      if (prevShopName !== user.shopProfile.shopName) {
+        db.products.forEach((p) => {
+          if (p.shopkeeperId === user.id) {
+            p.shopName = user.shopProfile!.shopName;
+            p.categoryId = user.shopProfile!.categoryId;
+          }
+        });
+      }
+    }
+
+    if (user.role === 'employee' && user.employeeCategory !== 'shopkeeper' && serviceProfile && typeof serviceProfile === 'object') {
+      user.serviceProfile = {
+        ...(user.serviceProfile || {
+          serviceTitle: user.name,
+          subTypes: [],
+          rateAmount: 100,
+          rateUnit: 'per_visit',
+          availability: 'available',
+        }),
+        ...serviceProfile,
+        availability: serviceProfile.availability === 'busy' ? 'busy' : 'available',
+        rateAmount: Math.max(0, Number(serviceProfile.rateAmount ?? user.serviceProfile?.rateAmount ?? 100)),
+      };
+    }
+
+    if (bankUpi && typeof bankUpi === 'object') {
+      const cleanHolder = typeof bankUpi.accountHolder === 'string' ? bankUpi.accountHolder.trim().slice(0, 100) : '';
+      const cleanBank = typeof bankUpi.bankName === 'string' ? bankUpi.bankName.trim().slice(0, 100) : '';
+      const cleanAccount = typeof bankUpi.accountNumber === 'string' ? bankUpi.accountNumber.replace(/\D/g, '').trim() : '';
+      const cleanIfsc = typeof bankUpi.ifsc === 'string' ? bankUpi.ifsc.replace(/\s+/g, '').trim().toUpperCase() : '';
+      const cleanBranch = typeof bankUpi.branchName === 'string' ? bankUpi.branchName.trim().slice(0, 120) : '';
+      const cleanNotes = typeof bankUpi.notes === 'string' ? bankUpi.notes.trim().slice(0, 240) : '';
+      const cleanUpi = typeof bankUpi.upiId === 'string' ? bankUpi.upiId.replace(/\s+/g, '').trim().slice(0, 100) : '';
+
+      let validatedQr = user.bankUpi?.qrImage;
+      if (bankUpi.qrImage === '') {
+        validatedQr = undefined;
+      } else if (typeof bankUpi.qrImage === 'string' && bankUpi.qrImage.trim()) {
+        if (!isValidImageUrl(bankUpi.qrImage)) {
+          throw new Error('अमान्य QR कोड इमेज फ़ॉर्मेट / Invalid QR code image format');
+        }
+        validatedQr = bankUpi.qrImage.trim();
+      }
+
+      if (!cleanAccount && !cleanUpi && !validatedQr) {
+        throw new Error(
+          'कृपया अपना बैंक खाता नंबर, UPI ID या QR कोड में से कम से कम एक विवरण जोड़ें / Enter Bank Account, UPI ID, or QR image'
+        );
+      }
+      if (cleanAccount && !/^\d{6,20}$/.test(cleanAccount)) {
+        throw new Error('कृपया सही बैंक खाता नंबर (6 से 20 अंक) लिखें / Enter valid account number (6–20 digits)');
+      }
+      if (cleanIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+        throw new Error('कृपया सही 11-अक्षर का IFSC कोड लिखें / Enter valid 11-character IFSC code');
+      }
+      if (cleanUpi && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(cleanUpi)) {
+        throw new Error('कृपया सही UPI ID लिखें (जैसे name@upi) / Enter valid UPI ID');
+      }
+
+      const nextBank: BankUpiDetails = {
+        accountHolder: cleanHolder || user.name,
+        bankName: cleanBank || undefined,
+        accountNumber: cleanAccount || undefined,
+        ifsc: cleanIfsc || undefined,
+        branchName: cleanBranch || undefined,
+        notes: cleanNotes || undefined,
+        upiId: cleanUpi || undefined,
+        qrImage: validatedQr,
+        updatedAt: now,
+      };
+      user.bankUpi = nextBank;
+      addAudit(
+        db,
+        { id: user.id, name: user.name, role: user.role },
+        'SELF_BANK_UPI_UPDATED',
+        `स्वयं का बैंक/UPI विवरण अपडेट किया गया (बैंक: ${nextBank.bankName || 'N/A'}, खाता: ${maskAccountNumber(nextBank.accountNumber)}, UPI: ${nextBank.upiId || 'N/A'})`,
+        user.id
+      );
+    }
+
+    saveLocalDb(db);
+    activeLocalSessionUser = user;
+    return { user: sanitizeSelfOrAdminUser(user) } as T;
+  }
+
+  // --- Self Mobile Number Change ---
+  if (pathname === '/api/account/change-mobile' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    if (user.role === 'master_admin') {
+      throw new Error('Master Admin खाता मोबाइल नंबर से नहीं जुड़ा है');
+    }
+    const { currentPin, newMobile } = body || {};
+    if (!isValidPin(currentPin)) {
+      throw new Error('कृपया अपना वर्तमान 4-अंक पासवर्ड (PIN) डालें / Enter your current 4-digit PIN');
+    }
+    if (!(await verifyLocalPin(currentPin.trim(), user.pinHash, user.pinSalt))) {
+      throw new Error('वर्तमान 4-अंक पासवर्ड गलत है / Current 4-digit PIN is incorrect');
+    }
+    if (!isValidMobile(newMobile)) {
+      throw new Error('कृपया सही 10 अंकों का नया मोबाइल नंबर लिखें / Enter a valid 10-digit new mobile number');
+    }
+    const cleanMobile = newMobile.trim();
+    if (cleanMobile === user.mobile) {
+      throw new Error('नया मोबाइल नंबर पहले जैसा ही है / New mobile number is same as current');
+    }
+    if (db.users.some((u) => u.id !== user.id && u.mobile === cleanMobile)) {
+      throw new Error('यह मोबाइल नंबर किसी दूसरे खाते में पहले से पंजीकृत है / Mobile number already in use');
+    }
+    const oldMobile = user.mobile;
+    user.mobile = cleanMobile;
+    addAudit(
+      db,
+      { id: user.id, name: user.name, role: user.role },
+      'SELF_MOBILE_CHANGED',
+      `पासवर्ड सत्यापन के बाद मोबाइल नंबर बदला गया: ${oldMobile} → ${cleanMobile}`,
+      user.id
+    );
+    saveLocalDb(db);
+    activeLocalSessionUser = user;
+    return { user: sanitizeSelfOrAdminUser(user) } as T;
+  }
+
+  // --- Self Category Change ---
+  if (pathname === '/api/account/change-category' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    if (user.role === 'master_admin') {
+      throw new Error('Master Admin की श्रेणी बदली नहीं जा सकती');
+    }
+    const { currentPin, employeeCategory, shopCategoryId, customCategoryName } = body || {};
+    if (!isValidPin(currentPin)) {
+      throw new Error('कृपया अपना वर्तमान 4-अंक पासवर्ड (PIN) डालें / Enter your current 4-digit PIN');
+    }
+    if (!(await verifyLocalPin(currentPin.trim(), user.pinHash, user.pinSalt))) {
+      throw new Error('वर्तमान 4-अंक पासवर्ड गलत है / Current 4-digit PIN is incorrect');
+    }
+
+    const cleanCustom =
+      typeof customCategoryName === 'string' && customCategoryName.trim().length >= 2
+        ? customCategoryName.trim().slice(0, 80)
+        : '';
+    const prevSummary = `${user.employeeCategory || user.role}${user.shopProfile?.categoryId ? `/${user.shopProfile.categoryId}` : ''}`;
+
+    if (typeof employeeCategory === 'string' && employeeCategory.trim()) {
+      if (!VALID_EMPLOYEE_CATEGORIES.includes(employeeCategory as EmployeeCategory)) {
+        throw new Error('कृपया सही श्रेणी चुनें / Invalid employee category');
+      }
+      const nextEmpCat = employeeCategory as EmployeeCategory;
+      if (user.role === 'customer') {
+        user.role = 'employee';
+      }
+      user.employeeCategory = nextEmpCat;
+      if (!AADHAAR_PHOTO_ONLY_CATEGORIES.includes(nextEmpCat) && user.privateDocs?.aadhaarPhoto) {
+        user.privateDocs = { ...user.privateDocs, aadhaarPhoto: undefined };
+      }
+
+      if (nextEmpCat === 'shopkeeper') {
+        if (!user.shopProfile) {
+          user.shopProfile = {
+            shopName: `${user.name} स्टोर`,
+            categoryId:
+              typeof shopCategoryId === 'string' && shopCategoryId && shopCategoryId !== '__custom__'
+                ? shopCategoryId
+                : 'kirana',
+            openTime: '08:00',
+            closeTime: '21:00',
+            deliveryArea: user.address.village || user.address.city || 'आसपास का क्षेत्र',
+            codEnabled: true,
+            isOpen: true,
+          };
+        }
+      } else {
+        const defaultVehicleType =
+          nextEmpCat === 'cycle_rider'
+            ? 'साइकिल'
+            : nextEmpCat === 'cycle_rickshaw'
+            ? 'साइकिल रिक्शा'
+            : nextEmpCat === 'divyang_tricycle_delivery'
+            ? 'दिव्यांग मोटरराइज़्ड ट्राइसाइकिल'
+            : nextEmpCat === 'vehicle_driver' || nextEmpCat === 'delivery_partner'
+            ? user.serviceProfile?.vehicleType || 'बाइक'
+            : user.serviceProfile?.vehicleType;
+        if (!user.serviceProfile) {
+          user.serviceProfile = {
+            serviceTitle: cleanCustom || (defaultVehicleType ? `${defaultVehicleType} (${user.name})` : user.name),
+            subTypes: defaultVehicleType ? [defaultVehicleType] : [],
+            vehicleType: defaultVehicleType,
+            rateAmount: 100,
+            rateUnit:
+              nextEmpCat === 'vehicle_driver' ||
+              nextEmpCat === 'cycle_rider' ||
+              nextEmpCat === 'cycle_rickshaw' ||
+              nextEmpCat === 'delivery_partner' ||
+              nextEmpCat === 'divyang_tricycle_delivery'
+                ? 'per_trip'
+                : 'per_visit',
+            availability: 'available',
+            timings: '08:00 - 20:00',
+          };
+        } else if (defaultVehicleType && !user.serviceProfile.vehicleType) {
+          user.serviceProfile.vehicleType = defaultVehicleType;
+          if (!user.serviceProfile.subTypes || user.serviceProfile.subTypes.length === 0) {
+            user.serviceProfile.subTypes = [defaultVehicleType];
+          }
+        }
+      }
+    }
+
+    if (
+      user.employeeCategory === 'shopkeeper' &&
+      typeof shopCategoryId === 'string' &&
+      shopCategoryId.trim() &&
+      shopCategoryId !== '__custom__'
+    ) {
+      if (!user.shopProfile) {
+        user.shopProfile = {
+          shopName: `${user.name} स्टोर`,
+          categoryId: shopCategoryId.trim(),
+          openTime: '08:00',
+          closeTime: '21:00',
+          deliveryArea: user.address.village || user.address.city || 'आसपास का क्षेत्र',
+          codEnabled: true,
+          isOpen: true,
+        };
+      } else {
+        user.shopProfile.categoryId = shopCategoryId.trim();
+      }
+      db.products.forEach((p) => {
+        if (p.shopkeeperId === user.id) {
+          p.categoryId = user.shopProfile!.categoryId;
+        }
+      });
+    }
+
+    let createdRequest: CategoryRequest | null = null;
+    if (cleanCustom) {
+      user.customCategoryName = cleanCustom;
+      if (user.serviceProfile && user.employeeCategory !== 'shopkeeper') {
+        user.serviceProfile.serviceTitle = cleanCustom;
+      }
+      const alreadyPending = db.categoryRequests.some(
+        (r) => r.status === 'pending' && r.requestedName.toLowerCase() === cleanCustom.toLowerCase()
+      );
+      if (!alreadyPending) {
+        createdRequest = {
+          id: generateId('catreq'),
+          requestedName: cleanCustom,
+          requestedByUserId: user.id,
+          requestedByName: user.name,
+          requestedByMobile: user.mobile,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        };
+        db.categoryRequests.unshift(createdRequest);
+      }
+    } else if (typeof customCategoryName === 'string' && customCategoryName.trim() === '') {
+      user.customCategoryName = undefined;
+    }
+
+    const nextSummary = `${user.employeeCategory || user.role}${user.shopProfile?.categoryId ? `/${user.shopProfile.categoryId}` : ''}${user.customCategoryName ? ` (${user.customCategoryName})` : ''}`;
+    addAudit(
+      db,
+      { id: user.id, name: user.name, role: user.role },
+      'SELF_CATEGORY_CHANGED',
+      `पासवर्ड सत्यापन के बाद श्रेणी बदली गई: ${prevSummary} → ${nextSummary}`,
+      user.id
+    );
+    saveLocalDb(db);
+    activeLocalSessionUser = user;
+    return { user: sanitizeSelfOrAdminUser(user), categoryRequest: createdRequest } as T;
+  }
+
+  // --- Customer Become Employee ---
+  if (pathname === '/api/account/become-employee' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    if (user.role === 'master_admin' || user.role === 'sub_admin') {
+      throw new Error('Admin खाते को बदला नहीं जा सकता / Admin account cannot be converted');
+    }
+    if (user.role !== 'customer') {
+      throw new Error(
+        'आपका खाता पहले से कर्मचारी / दुकानदार है — श्रेणी बदलने के लिए नीचे श्रेणी बदलाव विकल्प का उपयोग करें।'
+      );
+    }
+
+    const {
+      currentPin,
+      employeeCategory,
+      shopProfile,
+      serviceProfile,
+      customCategoryName,
+      bankUpi,
+      privateDocs,
+    } = body || {};
+
+    if (!isValidPin(currentPin)) {
+      throw new Error('कृपया अपना वर्तमान 4-अंक पासवर्ड (PIN) डालें / Enter your current 4-digit PIN');
+    }
+    if (!(await verifyLocalPin(currentPin.trim(), user.pinHash, user.pinSalt))) {
+      throw new Error('वर्तमान 4-अंक पासवर्ड गलत है / Current 4-digit PIN is incorrect');
+    }
+    if (typeof employeeCategory !== 'string' || !VALID_EMPLOYEE_CATEGORIES.includes(employeeCategory as EmployeeCategory)) {
+      throw new Error('कृपया दुकानदार या कर्मचारी की सही श्रेणी चुनें / Select a valid employee category');
+    }
+
+    const nextEmpCat = employeeCategory as EmployeeCategory;
+    const cleanCustom =
+      typeof customCategoryName === 'string' && customCategoryName.trim().length >= 2
+        ? customCategoryName.trim().slice(0, 80)
+        : undefined;
+
+    let nextAadhaarPhoto: string | undefined;
+    if (AADHAAR_PHOTO_ONLY_CATEGORIES.includes(nextEmpCat) && privateDocs?.aadhaarPhoto) {
+      if (!isValidImageUrl(privateDocs.aadhaarPhoto)) {
+        throw new Error('अमान्य आधार फ़ोटो फ़ॉर्मेट / Invalid Aadhaar photo format');
+      }
+      nextAadhaarPhoto = privateDocs.aadhaarPhoto.trim();
+    }
+
+    let validatedQr = user.bankUpi?.qrImage;
+    if (bankUpi && typeof bankUpi === 'object' && typeof bankUpi.qrImage === 'string' && bankUpi.qrImage.trim()) {
+      if (!isValidImageUrl(bankUpi.qrImage)) {
+        throw new Error('अमान्य QR स्कैनर फ़ोटो फ़ॉर्मेट / Invalid QR scanner photo format');
+      }
+      validatedQr = bankUpi.qrImage.trim();
+    }
+
+    const now = new Date().toISOString();
+    user.role = 'employee';
+    user.employeeCategory = nextEmpCat;
+    user.contactEnabled = true;
+    if (cleanCustom) user.customCategoryName = cleanCustom;
+
+    if (nextEmpCat === 'shopkeeper') {
+      user.shopProfile = {
+        shopName:
+          typeof shopProfile?.shopName === 'string' && shopProfile.shopName.trim()
+            ? shopProfile.shopName.trim().slice(0, 100)
+            : `${user.name} स्टोर`,
+        shopPhoto: isValidImageUrl(shopProfile?.shopPhoto) ? shopProfile.shopPhoto : undefined,
+        categoryId:
+          typeof shopProfile?.categoryId === 'string' &&
+          shopProfile.categoryId.trim() &&
+          shopProfile.categoryId !== '__custom__'
+            ? shopProfile.categoryId.trim()
+            : 'kirana',
+        openTime: String(shopProfile?.openTime || '08:00').slice(0, 10),
+        closeTime: String(shopProfile?.closeTime || '21:00').slice(0, 10),
+        deliveryArea: String(
+          shopProfile?.deliveryArea || user.address.village || user.address.city || 'आसपास का क्षेत्र'
+        ).slice(0, 120),
+        codEnabled: shopProfile?.codEnabled !== false,
+        isOpen: true,
+        subTypes: Array.isArray(shopProfile?.subTypes) ? shopProfile.subTypes.slice(0, 10).map(String) : undefined,
+        description: typeof shopProfile?.description === 'string' ? shopProfile.description.slice(0, 300) : '',
+      };
+      user.serviceProfile = undefined;
+    } else {
+      user.shopProfile = undefined;
+      user.serviceProfile = {
+        serviceTitle: String(serviceProfile?.serviceTitle || cleanCustom || user.name).slice(0, 120),
+        subTypes: Array.isArray(serviceProfile?.subTypes) ? serviceProfile.subTypes.slice(0, 12).map(String) : [],
+        rateAmount: Math.max(0, Number(serviceProfile?.rateAmount) || 100),
+        rateUnit: serviceProfile?.rateUnit || 'per_visit',
+        availability: 'available',
+        experience: typeof serviceProfile?.experience === 'string' ? serviceProfile.experience.slice(0, 80) : '',
+        timings: typeof serviceProfile?.timings === 'string' ? serviceProfile.timings.slice(0, 60) : '08:00 - 20:00',
+        classes: Array.isArray(serviceProfile?.classes) ? serviceProfile.classes.slice(0, 10).map(String) : undefined,
+        vehicleType: typeof serviceProfile?.vehicleType === 'string' ? serviceProfile.vehicleType.slice(0, 60) : undefined,
+        bio: typeof serviceProfile?.bio === 'string' ? serviceProfile.bio.slice(0, 300) : '',
+      };
+    }
+
+    if (AADHAAR_PHOTO_ONLY_CATEGORIES.includes(nextEmpCat)) {
+      user.privateDocs = {
+        ...user.privateDocs,
+        aadhaarPhoto: nextAadhaarPhoto || user.privateDocs?.aadhaarPhoto,
+      };
+    } else if (user.privateDocs?.aadhaarPhoto) {
+      user.privateDocs = { ...user.privateDocs, aadhaarPhoto: undefined };
+    }
+
+    if (bankUpi && typeof bankUpi === 'object') {
+      const cleanUpi = typeof bankUpi.upiId === 'string' ? bankUpi.upiId.trim().slice(0, 80) : user.bankUpi?.upiId || '';
+      if (cleanUpi || validatedQr) {
+        user.bankUpi = {
+          ...user.bankUpi,
+          accountHolder:
+            typeof bankUpi.accountHolder === 'string' && bankUpi.accountHolder.trim()
+              ? bankUpi.accountHolder.trim().slice(0, 80)
+              : user.bankUpi?.accountHolder || user.name,
+          upiId: cleanUpi,
+          qrImage: validatedQr,
+          updatedAt: now,
+        };
+      }
+    }
+
+    if (cleanCustom) {
+      const alreadyPending = db.categoryRequests.some(
+        (r) => r.status === 'pending' && r.requestedName.toLowerCase() === cleanCustom.toLowerCase()
+      );
+      if (!alreadyPending) {
+        db.categoryRequests.unshift({
+          id: generateId('catreq'),
+          requestedName: cleanCustom,
+          requestedByUserId: user.id,
+          requestedByName: user.name,
+          requestedByMobile: user.mobile,
+          status: 'pending',
+          createdAt: now,
+        });
+      }
+    }
+
+    addAudit(
+      db,
+      { id: user.id, name: user.name, role: user.role },
+      'CUSTOMER_BECAME_EMPLOYEE',
+      `ग्राहक ने अपने Account से ${nextEmpCat === 'shopkeeper' ? `दुकानदार (${user.shopProfile?.shopName})` : `कर्मचारी (${nextEmpCat})`} खाता बनाया`,
+      user.id
+    );
+    saveLocalDb(db);
+    activeLocalSessionUser = user;
+    return { user: sanitizeSelfOrAdminUser(user) } as T;
+  }
+
+  // --- Categories & Category Requests ---
+  if (pathname === '/api/categories' && upperMethod === 'GET') {
+    return { categories: db.categories } as T;
+  }
+  if (pathname === '/api/category-requests' && upperMethod === 'POST') {
+    const { requestedName, requesterName } = body || {};
+    if (!requestedName || typeof requestedName !== 'string' || requestedName.trim().length < 2) {
+      throw new Error('कृपया नई श्रेणी का नाम लिखें या बोलें / Enter a category name');
+    }
+    const current = resolveActiveLocalUser(db);
+    const item: CategoryRequest = {
+      id: generateId('catreq'),
+      requestedName: requestedName.trim().slice(0, 80),
+      requestedByUserId: current?.id,
+      requestedByName:
+        current?.name ||
+        (typeof requesterName === 'string' && requesterName.trim() ? requesterName.trim().slice(0, 60) : 'अतिथि यूज़र'),
+      requestedByMobile: current?.mobile,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    db.categoryRequests.unshift(item);
+    addAudit(
+      db,
+      { id: current?.id || 'guest', name: item.requestedByName, role: current?.role || 'guest' },
+      'CATEGORY_REQUESTED',
+      `नई श्रेणी जोड़ने का अनुरोध: "${item.requestedName}"`
+    );
+    saveLocalDb(db);
+    return { request: item } as T;
+  }
+
+  // --- Shops & Products ---
+  if (pathname === '/api/shops' && upperMethod === 'GET') {
+    const categoryId = (params.get('categoryId') || '').trim();
+    const q = (params.get('q') || '').trim().toLowerCase();
+    const district = (params.get('district') || '').trim().toLowerCase();
+
+    const shopkeepers = db.users
+      .filter((u) => {
+        if (u.role !== 'employee' || u.status !== 'active') return false;
+        const isDirectShop = u.employeeCategory === 'shopkeeper' && Boolean(u.shopProfile);
+        const isBridgedParlour = u.employeeCategory === 'beauty_parlour';
+        const isBridgedCsc = u.employeeCategory === 'csc_operator';
+        if (!isDirectShop && !isBridgedParlour && !isBridgedCsc) return false;
+
+        const effectiveCatId = isDirectShop
+          ? u.shopProfile!.categoryId
+          : isBridgedParlour
+          ? 'all_beauty_parlour_shop'
+          : 'all_csc_center_shop';
+
+        if (categoryId && effectiveCatId !== categoryId) return false;
+        if (
+          district &&
+          !u.address.district.toLowerCase().includes(district) &&
+          !u.address.village.toLowerCase().includes(district) &&
+          !u.address.city.toLowerCase().includes(district)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((u) => {
+        const pub = sanitizePublicUser(u);
+        if (!pub.shopProfile) {
+          pub.shopProfile = {
+            shopName: u.serviceProfile?.serviceTitle || u.name,
+            categoryId:
+              u.employeeCategory === 'beauty_parlour' ? 'all_beauty_parlour_shop' : 'all_csc_center_shop',
+            openTime: '09:00',
+            closeTime: '21:00',
+            deliveryArea: u.address.village || u.address.district || 'आसपास का क्षेत्र',
+            codEnabled: true,
+            isOpen: true,
+            subTypes: u.serviceProfile?.subTypes,
+            description: u.serviceProfile?.bio || '',
+            publicUpiId: u.bankUpi?.upiId || undefined,
+            publicQrImage: u.bankUpi?.qrImage || undefined,
+          };
+        }
+        if (getSalonOrCscKind(pub)) {
+          pub.tokenQueue = buildTokenQueueSummary(db, u.id);
+        }
+        return pub;
+      });
+
+    const activeShopIds = new Set(shopkeepers.map((s) => s.id));
+    const products = db.products.filter((p) => {
+      if (!activeShopIds.has(p.shopkeeperId)) return false;
+      if (categoryId && p.categoryId !== categoryId) return false;
+      if (q) {
+        const hay = `${p.name} ${p.description} ${p.shopName} ${p.unitWeight}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+
+    const filteredShops = q
+      ? shopkeepers.filter((s) => {
+          const hay = `${s.shopProfile?.shopName} ${s.shopProfile?.description} ${s.name} ${s.address.village} ${s.address.city}`.toLowerCase();
+          return hay.includes(q) || products.some((p) => p.shopkeeperId === s.id);
+        })
+      : shopkeepers;
+
+    return { shops: filteredShops, products } as T;
+  }
+
+  if (pathname === '/api/my-products' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    return { products: db.products.filter((p) => p.shopkeeperId === user.id) } as T;
+  }
+
+  if (pathname === '/api/products' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    if (user.role !== 'employee') {
+      throw new Error('केवल पंजीकृत कर्मचारी / दुकानदार ही सामान जोड़ सकते हैं / Only registered employees can add products');
+    }
+    const { name, price, mrp, unitWeight, description, stock, available, photoData } = body || {};
+    if (!isValidImageUrl(photoData)) {
+      throw new Error(
+        'बिना फोटो के सामान नहीं जोड़ा जा सकता — कृपया कैमरे से फोटो खींचें या गैलरी से चुनें / Photo from camera or gallery is required'
+      );
+    }
+    if (!name || typeof name !== 'string' || name.trim().length < 2) {
+      throw new Error('सामान का नाम आवश्यक है / Product name is required');
+    }
+    const numPrice = Number(price);
+    const numMrp = Number(mrp) || numPrice;
+    if (!Number.isFinite(numPrice) || numPrice <= 0) {
+      throw new Error('सही कीमत दर्ज करें / Enter a valid price');
+    }
+
+    const now = new Date().toISOString();
+    const product: Product = {
+      id: generateId('prod'),
+      shopkeeperId: user.id,
+      shopName: user.shopProfile?.shopName || user.serviceProfile?.serviceTitle || user.name,
+      categoryId: user.shopProfile?.categoryId || user.employeeCategory || 'other_provider',
+      name: name.trim().slice(0, 100),
+      price: Math.round(numPrice),
+      mrp: Math.max(Math.round(numPrice), Math.round(numMrp)),
+      unitWeight: String(unitWeight || '1 पीस').slice(0, 40),
+      description: String(description || '').slice(0, 300),
+      stock: Math.max(0, Math.round(Number(stock) || 10)),
+      available: available !== false,
+      photoData,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.products.unshift(product);
+    saveLocalDb(db);
+    return { product } as T;
+  }
+
+  const productIdMatch = pathname.match(/^\/api\/products\/([^/]+)$/);
+  if (productIdMatch && upperMethod === 'PATCH') {
+    const user = requireLocalAuth(db);
+    const prod = db.products.find((p) => p.id === productIdMatch[1]);
+    if (!prod) throw new Error('सामान नहीं मिला / Product not found');
+    if (prod.shopkeeperId !== user.id && user.role !== 'master_admin') {
+      throw new Error('अनुमति नहीं है / Forbidden');
+    }
+    const { name, price, mrp, unitWeight, description, stock, available, photoData } = body || {};
+    if (typeof name === 'string' && name.trim().length >= 2) prod.name = name.trim().slice(0, 100);
+    if (price !== undefined && Number(price) > 0) prod.price = Math.round(Number(price));
+    if (mrp !== undefined && Number(mrp) >= prod.price) prod.mrp = Math.round(Number(mrp));
+    if (typeof unitWeight === 'string') prod.unitWeight = unitWeight.slice(0, 40);
+    if (typeof description === 'string') prod.description = description.slice(0, 300);
+    if (stock !== undefined && Number(stock) >= 0) prod.stock = Math.round(Number(stock));
+    if (typeof available === 'boolean') prod.available = available;
+    if (photoData && isValidImageUrl(photoData)) prod.photoData = photoData;
+    prod.updatedAt = new Date().toISOString();
+    saveLocalDb(db);
+    return { product: prod } as T;
+  }
+
+  if (productIdMatch && upperMethod === 'DELETE') {
+    const user = requireLocalAuth(db);
+    const idx = db.products.findIndex((p) => p.id === productIdMatch[1]);
+    if (idx === -1) throw new Error('सामान नहीं मिला / Product not found');
+    if (db.products[idx].shopkeeperId !== user.id && user.role !== 'master_admin') {
+      throw new Error('अनुमति नहीं है / Forbidden');
+    }
+    db.products.splice(idx, 1);
+    saveLocalDb(db);
+    return { ok: true } as T;
+  }
+
+  // --- Providers (Services & Vehicles) ---
+  if (pathname === '/api/providers' && upperMethod === 'GET') {
+    const category = (params.get('category') || '').trim();
+    const q = (params.get('q') || '').trim().toLowerCase();
+    const district = (params.get('district') || '').trim().toLowerCase();
+
+    const providers = db.users
+      .filter((u) => {
+        if (u.role !== 'employee' || u.status !== 'active') return false;
+        const isDirectProvider = u.employeeCategory && u.employeeCategory !== 'shopkeeper';
+        const isBridgedParlourShop =
+          u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_beauty_parlour_shop';
+        const isBridgedCscShop =
+          u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_csc_center_shop';
+        if (!isDirectProvider && !isBridgedParlourShop && !isBridgedCscShop) return false;
+
+        const effectiveCat: EmployeeCategory = isBridgedParlourShop
+          ? 'beauty_parlour'
+          : isBridgedCscShop
+          ? 'csc_operator'
+          : u.employeeCategory!;
+
+        if (category && effectiveCat !== category) return false;
+        if (
+          district &&
+          !u.address.district.toLowerCase().includes(district) &&
+          !u.address.village.toLowerCase().includes(district) &&
+          !u.address.city.toLowerCase().includes(district)
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${u.name} ${u.shopProfile?.shopName || ''} ${u.serviceProfile?.serviceTitle || ''} ${u.serviceProfile?.subTypes?.join(' ') || ''} ${u.shopProfile?.subTypes?.join(' ') || ''} ${u.serviceProfile?.subjects?.join(' ') || ''} ${u.serviceProfile?.vehicleType || ''} ${u.address.village} ${u.address.city}`.toLowerCase();
+          return hay.includes(q);
+        }
+        return true;
+      })
+      .map((u) => {
+        const pub = sanitizePublicUser(u);
+        const isBridgedParlourShop =
+          u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_beauty_parlour_shop';
+        const isBridgedCscShop =
+          u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_csc_center_shop';
+
+        if (isBridgedParlourShop || isBridgedCscShop) {
+          pub.employeeCategory = isBridgedParlourShop ? 'beauty_parlour' : 'csc_operator';
+          if (!pub.serviceProfile) {
+            pub.serviceProfile = {
+              serviceTitle: u.shopProfile?.shopName || u.name,
+              subTypes: u.shopProfile?.subTypes || [],
+              rateAmount: 100,
+              rateUnit: 'per_visit',
+              availability: u.shopProfile?.isOpen === false ? 'busy' : 'available',
+              timings: `${u.shopProfile?.openTime || '09:00'} - ${u.shopProfile?.closeTime || '21:00'}`,
+              bio: u.shopProfile?.description || '',
+              publicUpiId: u.bankUpi?.upiId || undefined,
+              publicQrImage: u.bankUpi?.qrImage || undefined,
+            };
+          }
+        }
+        if (getSalonOrCscKind(pub)) {
+          pub.tokenQueue = buildTokenQueueSummary(db, u.id);
+        }
+        return pub;
+      });
+
+    const activeProviderIds = new Set(providers.map((p) => p.id));
+    const providerProducts = db.products.filter((prod) => activeProviderIds.has(prod.shopkeeperId));
+    return { providers, providerProducts } as T;
+  }
+
+  // --- Orders ---
+  if (pathname === '/api/orders' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    let orders: Order[] = [];
+    if (user.role === 'master_admin' || user.role === 'sub_admin') {
+      orders = db.orders;
+    } else if (user.role === 'customer') {
+      orders = db.orders.filter((o) => o.customerId === user.id);
+    } else if (
+      user.employeeCategory === 'delivery_partner' ||
+      user.employeeCategory === 'cycle_rider' ||
+      user.employeeCategory === 'divyang_tricycle_delivery' ||
+      user.employeeCategory === 'thela_delivery'
+    ) {
+      orders = db.orders.filter(
+        (o) =>
+          o.shopkeeperId === user.id ||
+          o.customerId === user.id ||
+          o.deliveryPartnerId === user.id ||
+          (o.deliveryMethod === 'delivery_partner' && !o.deliveryPartnerId && o.status !== 'cancelled' && o.status !== 'delivered')
+      );
+    } else {
+      orders = db.orders.filter((o) => o.shopkeeperId === user.id || o.customerId === user.id);
+    }
+    return { orders: orders.map((o) => sanitizeOrderForViewer(o, user)) } as T;
+  }
+
+  if (pathname === '/api/orders' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference } = body || {};
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new Error('कार्ट खाली है / Cart is empty');
+    }
+
+    const byShop = new Map<string, { prod: Product; qty: number }[]>();
+    for (const row of items) {
+      const prod = db.products.find((p) => p.id === row.productId && p.available);
+      if (!prod) continue;
+      const qty = Math.max(1, Math.min(50, Math.round(Number(row.qty) || 1)));
+      const list = byShop.get(prod.shopkeeperId) || [];
+      list.push({ prod, qty });
+      byShop.set(prod.shopkeeperId, list);
+    }
+    if (byShop.size === 0) {
+      throw new Error('कोई उपलब्ध सामान नहीं मिला / No available items found');
+    }
+
+    const createdOrders: Order[] = [];
+    const now = new Date().toISOString();
+    const validDelivery: DeliveryMethod = deliveryMethod === 'shopkeeper_self' ? 'shopkeeper_self' : 'delivery_partner';
+    const validPay: PaymentMethod =
+      paymentMethod === 'upi_on_delivery' || paymentMethod === 'upi_direct' || paymentMethod === 'online_demo'
+        ? paymentMethod
+        : 'cod';
+    const cleanUpiRef = typeof upiReference === 'string' ? upiReference.trim().slice(0, 60) : '';
+
+    for (const [shopkeeperId, shopItems] of byShop.entries()) {
+      if (shopkeeperId === user.id) {
+        throw new Error(
+          'आप अपनी खुद की दुकान से ऑर्डर नहीं कर सकते — किसी दूसरे दुकानदार से सामान खरीदें / You cannot order from your own shop; you can buy from any other shopkeeper.'
+        );
+      }
+      const shopUser = db.users.find((u) => u.id === shopkeeperId);
+      if (!shopUser || shopUser.status !== 'active') continue;
+      const sellerDisplayName =
+        shopUser.shopProfile?.shopName || shopUser.serviceProfile?.serviceTitle || shopUser.name;
+      if (shopUser.shopProfile?.isOpen === false) {
+        throw new Error(
+          `${sellerDisplayName} अभी दुकानदार द्वारा बंद (Off) की गई है — कृपया दुकान चालू (On) होने पर ऑर्डर करें`
+        );
+      }
+      if (validPay === 'cod' && shopUser.shopProfile && !shopUser.shopProfile.codEnabled) {
+        throw new Error(`${sellerDisplayName} में अभी COD बंद है, कृपया UPI चुनें / COD disabled at this shop`);
+      }
+
+      const subtotal = shopItems.reduce((acc, r) => acc + r.prod.price * r.qty, 0);
+      const deliveryFee = validDelivery === 'shopkeeper_self' ? 0 : 20;
+      const totalAmount = subtotal + deliveryFee;
+      const assignedPartner =
+        validDelivery === 'delivery_partner'
+          ? db.users.find(
+              (u) =>
+                (u.employeeCategory === 'delivery_partner' ||
+                  u.employeeCategory === 'divyang_tricycle_delivery' ||
+                  u.employeeCategory === 'thela_delivery' ||
+                  u.employeeCategory === 'cycle_rider') &&
+                u.status === 'active'
+            )
+          : undefined;
+
+      const receiptNo = `DB-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const order: Order = {
+        id: generateId('ord'),
+        receiptNo,
+        customerId: user.id,
+        customerName: user.name,
+        customerMobile: user.mobile,
+        deliveryAddress: deliveryAddress || user.address,
+        shopkeeperId,
+        shopName: sellerDisplayName,
+        items: shopItems.map((r) => ({
+          productId: r.prod.id,
+          name: r.prod.name,
+          price: r.prod.price,
+          mrp: r.prod.mrp,
+          unitWeight: r.prod.unitWeight,
+          qty: r.qty,
+          photoData: r.prod.photoData,
+        })),
+        subtotal,
+        commissionAmount: 0,
+        deliveryFee,
+        totalAmount,
+        deliveryMethod: validDelivery,
+        deliveryPartnerId: assignedPartner?.id,
+        deliveryPartnerName: assignedPartner?.name,
+        paymentMethod: validPay,
+        paymentStatus: validPay === 'online_demo' ? 'paid_demo' : 'pending',
+        transactionId:
+          validPay === 'upi_direct'
+            ? cleanUpiRef || 'UPI-DIRECT-PENDING'
+            : validPay === 'online_demo'
+            ? `DEMO-ONL-${Date.now().toString().slice(-6)}`
+            : undefined,
+        settlementStatus: 'not_applicable',
+        status: 'placed',
+        timeline: [
+          {
+            status: 'placed',
+            at: now,
+            note:
+              validPay === 'upi_direct'
+                ? `ग्राहक द्वारा सीधा UPI/QR ऑर्डर (संदर्भ: ${cleanUpiRef || 'दुकानदार पुष्टि लंबित'}, 0% कमीशन)`
+                : 'ग्राहक द्वारा ऑर्डर किया गया (0% कमीशन)',
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.orders.unshift(order);
+      createdOrders.push(order);
+      for (const r of shopItems) {
+        r.prod.stock = Math.max(0, r.prod.stock - r.qty);
+      }
+    }
+
+    saveLocalDb(db);
+    return { orders: createdOrders } as T;
+  }
+
+  const orderStatusMatch = pathname.match(/^\/api\/orders\/([^/]+)\/status$/);
+  if (orderStatusMatch && upperMethod === 'PATCH') {
+    const user = requireLocalAuth(db);
+    const order = db.orders.find((o) => o.id === orderStatusMatch[1]);
+    if (!order) throw new Error('ऑर्डर नहीं मिला / Order not found');
+    const isDeliveryWorker =
+      user.employeeCategory === 'delivery_partner' ||
+      user.employeeCategory === 'cycle_rider' ||
+      user.employeeCategory === 'divyang_tricycle_delivery' ||
+      user.employeeCategory === 'thela_delivery';
+    const canUpdate =
+      user.role === 'master_admin' ||
+      user.role === 'sub_admin' ||
+      order.shopkeeperId === user.id ||
+      order.deliveryPartnerId === user.id ||
+      (isDeliveryWorker && order.deliveryMethod === 'delivery_partner');
+    if (!canUpdate) throw new Error('अनुमति नहीं है / Forbidden');
+
+    const { status, note, deliveryMethod, confirmPayment, transactionId } = body || {};
+    const allowed: OrderStatus[] = [
+      'placed',
+      'accepted',
+      'preparing',
+      'out_for_delivery',
+      'on_the_way',
+      'delivered',
+      'cancelled',
+    ];
+    const now = new Date().toISOString();
+    if (deliveryMethod === 'shopkeeper_self' || deliveryMethod === 'delivery_partner') {
+      order.deliveryMethod = deliveryMethod;
+    }
+    if (isDeliveryWorker && !order.deliveryPartnerId) {
+      order.deliveryPartnerId = user.id;
+      order.deliveryPartnerName = user.name;
+    }
+    if (status && allowed.includes(status)) {
+      order.status = status;
+      order.timeline.push({
+        status,
+        at: now,
+        note: typeof note === 'string' && note.trim() ? note.trim().slice(0, 140) : `${user.name} द्वारा अपडेट`,
+      });
+    }
+    if (
+      confirmPayment &&
+      (order.paymentMethod === 'cod' || order.paymentMethod === 'upi_on_delivery' || order.paymentMethod === 'upi_direct')
+    ) {
+      order.paymentStatus = 'confirmed_at_delivery';
+      order.collectedAmount = order.totalAmount;
+      order.transactionId =
+        typeof transactionId === 'string' && transactionId.trim()
+          ? transactionId.trim().slice(0, 60)
+          : order.transactionId && !order.transactionId.includes('PENDING')
+          ? order.transactionId
+          : `${order.paymentMethod === 'cod' ? 'COD' : 'UPI'}-${Date.now().toString().slice(-6)}`;
+      order.settlementStatus =
+        order.paymentMethod === 'upi_direct'
+          ? 'settled'
+          : order.deliveryMethod === 'delivery_partner'
+          ? 'pending_settlement'
+          : 'settled';
+      db.ledger.unshift({
+        id: generateId('led'),
+        userId:
+          order.paymentMethod === 'upi_direct'
+            ? order.shopkeeperId
+            : order.deliveryMethod === 'delivery_partner'
+            ? order.deliveryPartnerId || user.id
+            : order.shopkeeperId,
+        userName:
+          order.paymentMethod === 'upi_direct'
+            ? order.shopName
+            : order.deliveryMethod === 'delivery_partner'
+            ? order.deliveryPartnerName || user.name
+            : order.shopName,
+        direction: 'received',
+        amount: order.totalAmount,
+        method:
+          order.paymentMethod === 'cod'
+            ? 'COD'
+            : order.paymentMethod === 'upi_direct'
+            ? 'Direct UPI / QR'
+            : 'UPI on Delivery',
+        transactionId: order.transactionId,
+        counterparty: `${order.customerName} (${order.receiptNo})`,
+        note: `भुगतान पुष्टि (${order.paymentMethod.toUpperCase()})`,
+        isDemoMode: true,
+        createdAt: now,
+      });
+    }
+    order.updatedAt = now;
+    saveLocalDb(db);
+    return { order: sanitizeOrderForViewer(order, user) } as T;
+  }
+
+  const settleMatch = pathname.match(/^\/api\/orders\/([^/]+)\/settle$/);
+  if (settleMatch && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const order = db.orders.find((o) => o.id === settleMatch[1]);
+    if (!order) throw new Error('ऑर्डर नहीं मिला');
+    const canSettle =
+      user.role === 'master_admin' ||
+      user.role === 'sub_admin' ||
+      order.shopkeeperId === user.id ||
+      order.deliveryPartnerId === user.id;
+    if (!canSettle) throw new Error('अनुमति नहीं है');
+
+    const now = new Date().toISOString();
+    const txnId = `SETL-${Date.now().toString().slice(-6)}`;
+    order.settlementStatus = 'settled';
+    order.settlementTxnId = txnId;
+    order.settledAt = now;
+    order.updatedAt = now;
+    db.ledger.unshift({
+      id: generateId('led'),
+      userId: order.shopkeeperId,
+      userName: order.shopName,
+      direction: 'settlement',
+      amount: order.subtotal,
+      method: order.paymentMethod === 'cod' ? 'COD Settlement' : 'UPI Settlement',
+      transactionId: txnId,
+      counterparty: `${order.deliveryPartnerName || 'डिलीवरी पार्टनर'} → ${order.shopName}`,
+      note: `ऑर्डर ${order.receiptNo} की राशि दुकानदार को सेटल की गई (0% कमीशन)`,
+      isDemoMode: true,
+      createdAt: now,
+    });
+    addAudit(
+      db,
+      { id: user.id, name: user.name, role: user.role },
+      'COD_SETTLED',
+      `ऑर्डर ${order.receiptNo} का ₹${order.subtotal} सेटलमेंट पूर्ण (Txn: ${txnId})`,
+      order.id
+    );
+    saveLocalDb(db);
+    return { order: sanitizeOrderForViewer(order, user) } as T;
+  }
+
+  // --- Bookings ---
+  if (pathname === '/api/bookings' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const visible =
+      user.role === 'master_admin' || user.role === 'sub_admin'
+        ? db.bookings
+        : user.role === 'customer'
+        ? db.bookings.filter((b) => b.customerId === user.id)
+        : db.bookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
+    return { bookings: visible.map((b) => sanitizeBookingForViewer(b, user)) } as T;
+  }
+
+  if (pathname === '/api/bookings' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod } = body || {};
+    const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
+    if (!provider || !provider.employeeCategory) {
+      throw new Error('सेवा प्रदाता उपलब्ध नहीं है / Provider not found');
+    }
+    const now = new Date().toISOString();
+    const booking: ServiceBooking = {
+      id: generateId('bk'),
+      bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
+      customerId: user.id,
+      customerName: user.name,
+      customerMobile: user.mobile,
+      customerAddress: user.address,
+      providerId: provider.id,
+      providerName: provider.name,
+      providerCategory: provider.employeeCategory,
+      serviceSummary: String(serviceSummary || provider.serviceProfile?.serviceTitle || 'सेवा बुकिंग').slice(0, 140),
+      scheduledDate: String(scheduledDate || new Date().toISOString().slice(0, 10)),
+      notes: typeof notes === 'string' ? notes.slice(0, 240) : '',
+      quotedFee: provider.serviceProfile?.rateAmount || 100,
+      paymentMethod: paymentMethod === 'upi_on_delivery' ? 'upi_on_delivery' : 'cod',
+      paymentStatus: 'pending',
+      status: 'requested',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.bookings.unshift(booking);
+    saveLocalDb(db);
+    return { booking } as T;
+  }
+
+  const bookingMatch = pathname.match(/^\/api\/bookings\/([^/]+)$/);
+  if (bookingMatch && upperMethod === 'PATCH') {
+    const user = requireLocalAuth(db);
+    const booking = db.bookings.find((b) => b.id === bookingMatch[1]);
+    if (!booking) throw new Error('बुकिंग नहीं मिली');
+    if (booking.providerId !== user.id && booking.customerId !== user.id && user.role !== 'master_admin') {
+      throw new Error('अनुमति नहीं है');
+    }
+    const { status, confirmPayment } = body || {};
+    const now = new Date().toISOString();
+    if (['requested', 'accepted', 'in_progress', 'completed', 'cancelled'].includes(status)) {
+      booking.status = status;
+    }
+    if (confirmPayment) {
+      booking.paymentStatus = 'confirmed_at_delivery';
+      booking.transactionId = `SRV-${Date.now().toString().slice(-6)}`;
+      db.ledger.unshift({
+        id: generateId('led'),
+        userId: booking.providerId,
+        userName: booking.providerName,
+        direction: 'received',
+        amount: booking.quotedFee,
+        method: booking.paymentMethod === 'cod' ? 'Cash' : 'UPI',
+        transactionId: booking.transactionId,
+        counterparty: `${booking.customerName} (${booking.bookingNo})`,
+        note: `सेवा भुगतान प्राप्त: ${booking.serviceSummary}`,
+        isDemoMode: true,
+        createdAt: now,
+      });
+    }
+    booking.updatedAt = now;
+    saveLocalDb(db);
+    return { booking: sanitizeBookingForViewer(booking, user) } as T;
+  }
+
+  // --- Salon & CSC Tokens ---
+  if (pathname === '/api/tokens' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const visible =
+      user.role === 'master_admin' || user.role === 'sub_admin'
+        ? db.tokens
+        : db.tokens.filter((tk) => tk.customerId === user.id || tk.targetId === user.id);
+    return { tokens: visible } as T;
+  }
+
+  if (pathname === '/api/tokens' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const { targetId, serviceNote } = body || {};
+    const target = db.users.find((u) => u.id === targetId && u.role === 'employee' && u.status === 'active');
+    if (!target) throw new Error('सैलून या CSC सेंटर नहीं मिला / Salon or CSC Center not found');
+    const kind = getSalonOrCscKind(target);
+    if (!kind) throw new Error('टोकन सुविधा केवल सैलून / ब्यूटी पार्लर और CSC सेंटर के लिए है');
+    if (target.id === user.id) throw new Error('आप अपने ही सेंटर से टोकन नहीं ले सकते');
+
+    const todayDate = getTodayIstDate();
+    const todayTokens = db.tokens.filter((tk) => tk.targetId === target.id && tk.tokenDate === todayDate);
+    const nextNumber = todayTokens.length > 0 ? Math.max(...todayTokens.map((tk) => tk.tokenNumber)) + 1 : 1;
+    const now = new Date().toISOString();
+
+    const token: QueueToken = {
+      id: generateId('tkn'),
+      tokenNumber: nextNumber,
+      tokenDate: todayDate,
+      targetId: target.id,
+      targetName: target.shopProfile?.shopName || target.serviceProfile?.serviceTitle || target.name,
+      targetKind: kind,
+      customerId: user.id,
+      customerName: user.name,
+      serviceNote: typeof serviceNote === 'string' && serviceNote.trim() ? serviceNote.trim().slice(0, 120) : undefined,
+      status: 'waiting',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.tokens.unshift(token);
+    saveLocalDb(db);
+    return { token, queueSummary: buildTokenQueueSummary(db, target.id) } as T;
+  }
+
+  const tokenStatusMatch = pathname.match(/^\/api\/tokens\/([^/]+)\/status$/);
+  if (tokenStatusMatch && upperMethod === 'PATCH') {
+    const user = requireLocalAuth(db);
+    const token = db.tokens.find((tk) => tk.id === tokenStatusMatch[1]);
+    if (!token) throw new Error('टोकन नहीं मिला / Token not found');
+    const isOwner = token.targetId === user.id;
+    const isCustomer = token.customerId === user.id;
+    const isAdmin = user.role === 'master_admin' || user.role === 'sub_admin';
+    const nextStatus = body?.status as TokenStatus;
+    if (!['waiting', 'called', 'completed', 'cancelled'].includes(nextStatus)) {
+      throw new Error('अमान्य टोकन स्थिति');
+    }
+    if (!isOwner && !isAdmin && !(isCustomer && nextStatus === 'cancelled')) {
+      throw new Error('अनुमति नहीं है / Forbidden');
+    }
+    token.status = nextStatus;
+    token.updatedAt = new Date().toISOString();
+    saveLocalDb(db);
+    return { token, queueSummary: buildTokenQueueSummary(db, token.targetId) } as T;
+  }
+
+  // --- Ledger ---
+  if (pathname === '/api/ledger' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const entries =
+      user.role === 'master_admin' || user.role === 'sub_admin'
+        ? db.ledger
+        : db.ledger.filter((l) => l.userId === user.id);
+    return { ledger: entries } as T;
+  }
+
+  if (pathname === '/api/ledger' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const { direction, amount, method: payMethod, counterparty, note, transactionId } = body || {};
+    const cleanedAmt = typeof amount === 'number' ? amount : Number(String(amount ?? '').replace(/[^\d.]/g, ''));
+    if (!Number.isFinite(cleanedAmt) || cleanedAmt <= 0 || cleanedAmt > 10_000_000) {
+      throw new Error('कृपया सही राशि (₹1 या अधिक) दर्ज करें / Enter a valid positive amount');
+    }
+    const now = new Date().toISOString();
+    const cleanTxId =
+      typeof transactionId === 'string' && transactionId.trim()
+        ? transactionId.trim().slice(0, 40)
+        : `UPI-${Date.now().toString().slice(-6)}`;
+    const entry: PaymentLedgerEntry = {
+      id: generateId('led'),
+      userId: user.id,
+      userName: user.name,
+      direction: ['received', 'sent', 'subscription', 'settlement'].includes(direction) ? direction : 'received',
+      amount: Math.round(cleanedAmt),
+      method: String(payMethod || 'UPI / QR').slice(0, 40),
+      transactionId: cleanTxId,
+      counterparty: String(counterparty || 'स्थानीय लेन-देन').slice(0, 80),
+      note: String(note || '').slice(0, 160),
+      isDemoMode: false,
+      createdAt: now,
+    };
+    db.ledger.unshift(entry);
+    if (entry.direction === 'subscription') {
+      const nextMonth = new Date();
+      nextMonth.setDate(nextMonth.getDate() + 30);
+      user.subscriptionValidUntil = nextMonth.toISOString().slice(0, 10);
+      addAudit(
+        db,
+        { id: user.id, name: user.name, role: user.role },
+        'SUBSCRIPTION_RECORDED',
+        `कर्मचारी सदस्यता भुगतान दर्ज: ₹${entry.amount} (${entry.method} · ${entry.transactionId})`,
+        user.id
+      );
+    }
+    saveLocalDb(db);
+    activeLocalSessionUser = user;
+    return { entry, user: sanitizeSelfOrAdminUser(user) } as T;
+  }
+
+  // --- Complaints ---
+  if (pathname === '/api/complaints' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const items =
+      user.role === 'master_admin' || user.role === 'sub_admin'
+        ? db.complaints
+        : db.complaints.filter((c) => c.userId === user.id);
+    return { complaints: items } as T;
+  }
+
+  if (pathname === '/api/complaints' && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const { subject, details, orderOrBookingId } = body || {};
+    if (!subject || typeof subject !== 'string' || subject.trim().length < 3) {
+      throw new Error('कृपया शिकायत का विषय लिखें');
+    }
+    const now = new Date().toISOString();
+    const complaint: Complaint = {
+      id: generateId('cmp'),
+      userId: user.id,
+      userName: user.name,
+      userMobile: user.mobile,
+      orderOrBookingId: typeof orderOrBookingId === 'string' ? orderOrBookingId.slice(0, 40) : undefined,
+      subject: subject.trim().slice(0, 100),
+      details: String(details || '').slice(0, 500),
+      status: 'open',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.complaints.unshift(complaint);
+    saveLocalDb(db);
+    return { complaint } as T;
   }
 
   // --- Admin Overview ---
   if (pathname === '/api/admin/overview' && upperMethod === 'GET') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const now = new Date();
     const todayStr = now.toISOString().slice(0, 10);
     const monthStr = now.toISOString().slice(0, 7);
@@ -545,7 +2314,7 @@ export async function handleLocalApiRequest<T = any>(
     };
 
     return {
-      users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeUser),
+      users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeSelfOrAdminUser),
       categories: db.categories,
       categoryRequests: db.categoryRequests,
       products: db.products,
@@ -571,7 +2340,7 @@ export async function handleLocalApiRequest<T = any>(
 
   // --- Master Admin Bank Account ---
   if (pathname === '/api/admin/bank-account' && upperMethod === 'PUT') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin अपना बैंक खाता जोड़ या बदल सकते हैं');
     }
@@ -647,7 +2416,7 @@ export async function handleLocalApiRequest<T = any>(
 
   // --- Master Admin Direct Received Payment ---
   if (pathname === '/api/admin/received-payments' && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin प्राप्त राशि का रिकॉर्ड दर्ज कर सकते हैं');
     }
@@ -698,7 +2467,7 @@ export async function handleLocalApiRequest<T = any>(
 
   // --- Create Limited Sub-Admin ---
   if (pathname === '/api/admin/sub-admins' && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin नए सीमित Admin जोड़ सकते हैं');
     }
@@ -730,13 +2499,13 @@ export async function handleLocalApiRequest<T = any>(
       `सीमित Admin बनाया गया: ${sub.name} (${sub.mobile})`
     );
     saveLocalDb(db);
-    return { subAdmin: sanitizeUser(sub) } as T;
+    return { subAdmin: sanitizeSelfOrAdminUser(sub) } as T;
   }
 
   // --- User PIN Reset ---
   const resetPinMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/reset-pin$/);
   if (resetPinMatch && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin पासवर्ड रीसेट कर सकते हैं');
     }
@@ -745,9 +2514,7 @@ export async function handleLocalApiRequest<T = any>(
       throw new Error('नया पासवर्ड ठीक 4 अंकों का होना चाहिए / New PIN must be 4 digits');
     }
     const target = db.users.find((u) => u.id === resetPinMatch[1] && u.role !== 'master_admin');
-    if (!target) {
-      throw new Error('यूज़र नहीं मिला');
-    }
+    if (!target) throw new Error('यूज़र नहीं मिला');
     const sec = await hashLocalPin(newPin.trim());
     target.pinHash = sec.hash;
     target.pinSalt = sec.salt;
@@ -765,19 +2532,15 @@ export async function handleLocalApiRequest<T = any>(
   // --- User Status ---
   const userStatusMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
   if (userStatusMatch && upperMethod === 'PATCH') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin खाता स्थिति बदल सकते हैं');
     }
     const { status } = body || {};
     const allowed: AccountStatus[] = ['active', 'suspended', 'blocked'];
-    if (!allowed.includes(status)) {
-      throw new Error('अमान्य स्थिति');
-    }
+    if (!allowed.includes(status)) throw new Error('अमान्य स्थिति');
     const target = db.users.find((u) => u.id === userStatusMatch[1] && u.role !== 'master_admin');
-    if (!target) {
-      throw new Error('यूज़र नहीं मिला');
-    }
+    if (!target) throw new Error('यूज़र नहीं मिला');
     target.status = status;
     addAudit(
       db,
@@ -787,17 +2550,15 @@ export async function handleLocalApiRequest<T = any>(
       target.id
     );
     saveLocalDb(db);
-    return { user: sanitizeUser(target) } as T;
+    return { user: sanitizeSelfOrAdminUser(target) } as T;
   }
 
   // --- User Subscription Override ---
   const userSubMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/subscription$/);
   if (userSubMatch && upperMethod === 'PATCH') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const target = db.users.find((u) => u.id === userSubMatch[1] && u.role === 'employee');
-    if (!target) {
-      throw new Error('कर्मचारी नहीं मिला');
-    }
+    if (!target) throw new Error('कर्मचारी नहीं मिला');
     const { subscriptionFreeOverride, subscriptionValidUntil } = body || {};
     if (typeof subscriptionFreeOverride === 'boolean') {
       target.subscriptionFreeOverride = subscriptionFreeOverride;
@@ -813,12 +2574,12 @@ export async function handleLocalApiRequest<T = any>(
       target.id
     );
     saveLocalDb(db);
-    return { user: sanitizeUser(target) } as T;
+    return { user: sanitizeSelfOrAdminUser(target) } as T;
   }
 
   // --- Subscription Config ---
   if (pathname === '/api/admin/subscription-config' && upperMethod === 'PATCH') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin सदस्यता शुल्क नीति बदल सकते हैं');
     }
@@ -849,11 +2610,9 @@ export async function handleLocalApiRequest<T = any>(
   // --- Category Request Review ---
   const catReqMatch = pathname.match(/^\/api\/admin\/category-requests\/([^/]+)\/review$/);
   if (catReqMatch && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const item = db.categoryRequests.find((r) => r.id === catReqMatch[1]);
-    if (!item) {
-      throw new Error('अनुरोध नहीं मिला');
-    }
+    if (!item) throw new Error('अनुरोध नहीं मिला');
     const { decision, reviewNote } = body || {};
     if (decision !== 'approved' && decision !== 'rejected') {
       throw new Error('कृपया approved या rejected चुनें');
@@ -886,7 +2645,7 @@ export async function handleLocalApiRequest<T = any>(
 
   // --- Add / Delete Category ---
   if (pathname === '/api/admin/categories' && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const { nameHi, nameEn, sampleDescriptionHi } = body || {};
     if (!nameHi || typeof nameHi !== 'string' || !nameHi.trim()) {
       throw new Error('श्रेणी का नाम लिखें');
@@ -909,11 +2668,9 @@ export async function handleLocalApiRequest<T = any>(
 
   const delCatMatch = pathname.match(/^\/api\/admin\/categories\/([^/]+)$/);
   if (delCatMatch && upperMethod === 'DELETE') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const idx = db.categories.findIndex((c) => c.id === delCatMatch[1]);
-    if (idx === -1) {
-      throw new Error('श्रेणी नहीं मिली');
-    }
+    if (idx === -1) throw new Error('श्रेणी नहीं मिली');
     const [removed] = db.categories.splice(idx, 1);
     addAudit(db, { id: admin.id, name: admin.name, role: admin.role }, 'CATEGORY_DELETED', `श्रेणी हटाई गई: ${removed.nameHi}`);
     saveLocalDb(db);
@@ -923,11 +2680,9 @@ export async function handleLocalApiRequest<T = any>(
   // --- Resolve Complaint ---
   const cmpMatch = pathname.match(/^\/api\/admin\/complaints\/([^/]+)$/);
   if (cmpMatch && upperMethod === 'PATCH') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     const cmp = db.complaints.find((c) => c.id === cmpMatch[1]);
-    if (!cmp) {
-      throw new Error('शिकायत नहीं मिली');
-    }
+    if (!cmp) throw new Error('शिकायत नहीं मिली');
     const { status, adminNote } = body || {};
     if (['open', 'in_review', 'resolved'].includes(status)) cmp.status = status;
     if (typeof adminNote === 'string') cmp.adminNote = adminNote.slice(0, 300);
@@ -937,24 +2692,9 @@ export async function handleLocalApiRequest<T = any>(
     return { complaint: cmp } as T;
   }
 
-  // --- Settle Order ---
-  const settleMatch = pathname.match(/^\/api\/orders\/([^/]+)\/settle$/);
-  if (settleMatch && upperMethod === 'POST') {
-    const admin = requireLocalAdmin();
-    const order = db.orders.find((o) => o.id === settleMatch[1]);
-    if (!order) {
-      throw new Error('ऑर्डर नहीं मिला');
-    }
-    order.settlementStatus = 'settled';
-    order.updatedAt = new Date().toISOString();
-    addAudit(db, { id: admin.id, name: admin.name, role: admin.role }, 'ORDER_SETTLED', `ऑर्डर ${order.receiptNo} सेटल किया गया`, order.id);
-    saveLocalDb(db);
-    return { order } as T;
-  }
-
   // --- Admin Backup JSON ---
   if (pathname === '/api/admin/backup' && upperMethod === 'GET') {
-    const admin = requireLocalAdmin();
+    const admin = requireLocalAdmin(db);
     if (admin.role !== 'master_admin') {
       throw new Error('केवल Master Admin डेटा बैकअप डाउनलोड कर सकते हैं');
     }
@@ -964,7 +2704,7 @@ export async function handleLocalApiRequest<T = any>(
       exportedAt: new Date().toISOString(),
       masterAdminBank: db.masterAdminBank || null,
       masterAdminReceipts: db.masterAdminReceipts || [],
-      users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeUser),
+      users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeSelfOrAdminUser),
       categories: db.categories,
       categoryRequests: db.categoryRequests,
       products: db.products,
@@ -977,52 +2717,10 @@ export async function handleLocalApiRequest<T = any>(
     } as T;
   }
 
-  // --- Read-only catalog & user data endpoints when running on static host ---
-  if (pathname === '/api/shops' && upperMethod === 'GET') {
-    return { shops: [], products: db.products } as T;
-  }
-  if (pathname === '/api/providers' && upperMethod === 'GET') {
-    return { providers: [], providerProducts: [] } as T;
-  }
-  if (pathname === '/api/orders' && upperMethod === 'GET') {
-    return { orders: db.orders } as T;
-  }
-  if (pathname === '/api/bookings' && upperMethod === 'GET') {
-    return { bookings: db.bookings } as T;
-  }
-  if (pathname === '/api/tokens' && upperMethod === 'GET') {
-    return { tokens: db.tokens } as T;
-  }
-  if (pathname === '/api/ledger' && upperMethod === 'GET') {
-    return { ledger: db.ledger } as T;
-  }
-  if (pathname === '/api/complaints' && upperMethod === 'GET') {
-    return { complaints: db.complaints } as T;
-  }
-
   throw new Error('यह सुविधा इस समय उपलब्ध नहीं है / Service currently unavailable');
 }
 
-export function canHandleLocally(rawUrl: string, method: string): boolean {
+export function canHandleLocally(rawUrl: string, _method: string): boolean {
   const pathname = rawUrl.split('?')[0];
-  const upperMethod = method.toUpperCase();
-  if (pathname.startsWith('/api/admin/')) return true;
-  if (pathname === '/api/bootstrap' && upperMethod === 'GET') return true;
-  if (pathname === '/api/auth/logout' && upperMethod === 'POST') return true;
-  if (/^\/api\/orders\/[^/]+\/settle$/.test(pathname) && upperMethod === 'POST') return true;
-  if (
-    upperMethod === 'GET' &&
-    [
-      '/api/shops',
-      '/api/providers',
-      '/api/orders',
-      '/api/bookings',
-      '/api/tokens',
-      '/api/ledger',
-      '/api/complaints',
-    ].includes(pathname)
-  ) {
-    return true;
-  }
-  return false;
+  return pathname.startsWith('/api/');
 }

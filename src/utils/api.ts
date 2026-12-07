@@ -15,18 +15,42 @@ export function getInMemoryToken(): string | null {
   return inMemoryToken;
 }
 
-function isStaticHostResponse(res: Response, parsedBody: any): boolean {
+const CORE_NON_404_API_PATHS = new Set([
+  '/api/bootstrap',
+  '/api/auth/register',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/admin/login',
+  '/api/admin/overview',
+  '/api/profile',
+  '/api/shops',
+  '/api/providers',
+  '/api/my-products',
+  '/api/products',
+  '/api/orders',
+  '/api/ledger',
+  '/api/complaints',
+  '/api/categories',
+  '/api/category-requests',
+]);
+
+function isStaticHostResponse(url: string, res: Response, parsedBody: any): boolean {
+  const pathname = url.split('?')[0];
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   // SPA fallback rewrite (e.g. Vercel rewrite -> index.html) returns 200 text/html for /api/*
   if (res.ok && contentType.includes('text/html')) {
     return true;
   }
-  // Static deployment without Express /api backend returns 404 or 405 without our API JSON error string
+  // Static deployment without Express /api backend returns 404 or 405
   if (res.status === 404 || res.status === 405) {
+    if (CORE_NON_404_API_PATHS.has(pathname)) {
+      return true;
+    }
     const hasAppJsonError =
       contentType.includes('application/json') &&
       typeof parsedBody?.error === 'string' &&
-      parsedBody.error.trim().length > 0;
+      parsedBody.error.trim().length > 0 &&
+      !/^(not found|404)$/i.test(parsedBody.error.trim());
     if (!hasAppJsonError) {
       return true;
     }
@@ -78,7 +102,7 @@ export async function apiRequest<T = any>(
     ? await res.json().catch(() => ({}))
     : await res.clone().json().catch(() => ({}));
 
-  if (isStaticHostResponse(res, data)) {
+  if (isStaticHostResponse(url, res, data)) {
     staticClientOnly = true;
     if (canHandleLocally(url, method)) {
       return handleLocalApiRequest<T>(url, method, options.body);
