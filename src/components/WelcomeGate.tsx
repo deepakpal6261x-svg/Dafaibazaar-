@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Briefcase,
+  Download,
   Globe,
   LogIn,
   Shield,
@@ -9,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { APK_DOWNLOAD_LINK } from '../data/constants';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
 import type { Language } from '../types';
 
@@ -47,12 +49,22 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
     >
       {/* Clean Opening Header */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-[56px] py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="text-lg sm:text-xl font-bold tracking-tight text-emerald-800 whitespace-nowrap">
             {t(lang, 'brandShort')}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={APK_DOWNLOAD_LINK}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
+            </a>
+
             <button
               type="button"
               onClick={isSpeaking ? onStopSpeaking : onSpeakWelcome}

@@ -1,5 +1,8 @@
 import type { EmployeeCategory, OrderStatus, ShopCategory } from '../types.ts';
 
+export const APK_DOWNLOAD_LINK =
+  'https://github.com/deepakpal6261x-svg/Dafaibazaar-/releases/download/v1.0/DafaiBazaar.apk';
+
 export const GENERATED_ASSETS = {
   heroMarket: '/src/assets/images/hero_dafaibazaar_market_clean.jpg',
   catKirana: '/src/assets/images/cat_kirana_v2.jpg',

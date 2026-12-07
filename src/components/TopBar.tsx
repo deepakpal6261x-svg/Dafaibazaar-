@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Briefcase,
+  Download,
   Globe,
   Home,
   LayoutDashboard,
@@ -9,6 +10,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { APK_DOWNLOAD_LINK } from '../data/constants';
 import type { Language, UserAccount } from '../types';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
 
@@ -104,8 +106,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Language Selector (भाषा — Hindi Default + Bhojpuri & Indian Languages) */}
-          <div className="shrink-0">
+          {/* Download App & Language Selector */}
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={APK_DOWNLOAD_LINK}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
+            </a>
+
             <button
               type="button"
               onClick={() => setShowLangModal(true)}
