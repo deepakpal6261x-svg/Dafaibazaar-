@@ -13,6 +13,7 @@ import {
 import { APK_DOWNLOAD_LINK } from '../data/constants';
 import type { Language, UserAccount } from '../types';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 
 export type ActiveTab = 'market' | 'services' | 'vehicles' | 'orders' | 'dashboard' | 'admin';
 
@@ -37,6 +38,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const isHi = isIndicLanguage(lang);
   const currentLangMeta = getLanguageMeta(lang);
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLangModal, setShowLangModal] = useState(false);
 
   const isEmployee = user?.role === 'employee';
@@ -106,17 +108,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Download App & Language Selector */}
+          {/* Download App (Web mode only) & Language Selector */}
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={APK_DOWNLOAD_LINK}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
-            </a>
+            {!isNativeApp && (
+              <a
+                href={APK_DOWNLOAD_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
+              </a>
+            )}
 
             <button
               type="button"

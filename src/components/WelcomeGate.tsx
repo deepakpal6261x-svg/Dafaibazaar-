@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { APK_DOWNLOAD_LINK } from '../data/constants';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { Language } from '../types';
 
 interface WelcomeGateProps {
@@ -40,6 +41,7 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
   const isHi = isIndicLanguage(lang);
   const isBho = lang === 'bho';
   const currentLangMeta = getLanguageMeta(lang);
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLangModal, setShowLangModal] = useState(false);
 
   return (
@@ -55,15 +57,17 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={APK_DOWNLOAD_LINK}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
-            </a>
+            {!isNativeApp && (
+              <a
+                href={APK_DOWNLOAD_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
+              </a>
+            )}
 
             <button
               type="button"

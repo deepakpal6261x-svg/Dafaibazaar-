@@ -100,7 +100,7 @@ export type UiTextKey =
 type PartialDict = Partial<Record<UiTextKey, string>>;
 
 const HI_DICT: Record<UiTextKey, string> = {
-  brandShort: 'दफाई बाज़ार · DafaiBazaar',
+  brandShort: 'दफ़ाई बाज़ार · DafaiBazaar',
   tagline: 'हर गाँव की दुकान, हर शहर का दफाई बाज़ार',
   navMarket: 'होम स्क्रीन',
   navServices: 'सेवा',
@@ -160,7 +160,7 @@ const HI_DICT: Record<UiTextKey, string> = {
 };
 
 const EN_DICT: Record<UiTextKey, string> = {
-  brandShort: 'DafaiBazaar',
+  brandShort: 'दफ़ाई बाज़ार · DafaiBazaar',
   tagline: 'Every Village Shop, Every City’s DafaiBazaar',
   navMarket: 'Shops',
   navServices: 'Services',
