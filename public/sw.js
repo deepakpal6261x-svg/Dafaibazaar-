@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dafaibazaar-v1';
+const CACHE_NAME = 'dafaibazaar-v2';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png'];
 
 self.addEventListener('install', (event) => {
@@ -26,6 +26,22 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Network-first for HTML navigations so Android APK / browsers always get the latest deployed UI
+  if (request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

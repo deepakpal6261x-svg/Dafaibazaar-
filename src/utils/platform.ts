@@ -2,17 +2,36 @@ import { useEffect, useState } from 'react';
 
 const NATIVE_APP_SESSION_KEY = 'dafaibazaar_native_app_mode';
 
+function persistNativeSessionFlag() {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(NATIVE_APP_SESSION_KEY, '1');
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
 /**
  * Detects whether DafaiBazaar is running inside a Native Android APK (WebView / TWA /
- * Capacitor / Cordova) or an installed standalone app mode.
+ * Capacitor / Cordova / APK wrapper) or an installed standalone app mode.
  * Returns false in regular web browsers so the manual "ऐप डाउनलोड करें" button
- * is shown strictly in web mode only.
+ * is shown strictly in web mode only, and never auto-triggers downloads.
  */
 export function isNativeOrStandaloneApp(): boolean {
   if (typeof window === 'undefined') return false;
 
   try {
-    // 1. Explicit native/app launch query params (persisted for current session)
+    // 1. Persisted native-session flag (survives in-app reloads when referrer resets)
+    try {
+      if (window.sessionStorage.getItem(NATIVE_APP_SESSION_KEY) === '1') {
+        return true;
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+
+    // 2. Explicit native/app launch query params
     const params = new URLSearchParams(window.location.search);
     const appFlag = (
       params.get('app') ||
@@ -28,23 +47,11 @@ export function isNativeOrStandaloneApp(): boolean {
       params.get('native') === '1' ||
       params.get('standalone') === '1'
     ) {
-      try {
-        window.sessionStorage.setItem(NATIVE_APP_SESSION_KEY, '1');
-      } catch {
-        // ignore storage restrictions
-      }
+      persistNativeSessionFlag();
       return true;
     }
 
-    try {
-      if (window.sessionStorage.getItem(NATIVE_APP_SESSION_KEY) === '1') {
-        return true;
-      }
-    } catch {
-      // ignore storage restrictions
-    }
-
-    // 2. Standalone / TWA / Fullscreen app display modes
+    // 3. Standalone / TWA / Fullscreen app display modes
     if (
       typeof window.matchMedia === 'function' &&
       (window.matchMedia('(display-mode: standalone)').matches ||
@@ -52,22 +59,25 @@ export function isNativeOrStandaloneApp(): boolean {
         window.matchMedia('(display-mode: minimal-ui)').matches ||
         window.matchMedia('(display-mode: window-controls-overlay)').matches)
     ) {
+      persistNativeSessionFlag();
       return true;
     }
 
-    // 3. iOS standalone or Android Trusted Web Activity / Android app referrer
+    // 4. iOS standalone or Android Trusted Web Activity / Android App referrer
     if ((window.navigator as { standalone?: boolean }).standalone === true) {
+      persistNativeSessionFlag();
       return true;
     }
     if (
       typeof document !== 'undefined' &&
       typeof document.referrer === 'string' &&
-      document.referrer.toLowerCase().startsWith('android-app://')
+      document.referrer.toLowerCase().includes('android-app://')
     ) {
+      persistNativeSessionFlag();
       return true;
     }
 
-    // 4. Native Android / Hybrid JS bridge globals
+    // 5. Native Android / Hybrid JS bridge objects
     const win = window as unknown as Record<string, any>;
     if (
       Boolean(win.Capacitor?.isNativePlatform?.()) ||
@@ -82,10 +92,11 @@ export function isNativeOrStandaloneApp(): boolean {
       Boolean(win.gonative) ||
       Boolean(win.webkit?.messageHandlers)
     ) {
+      persistNativeSessionFlag();
       return true;
     }
 
-    // 5. Android WebView / APK wrapper User-Agent markers
+    // 6. Android WebView / APK wrapper User-Agent markers
     const ua = window.navigator.userAgent || '';
     const isAndroid = /\bAndroid\b/i.test(ua);
     if (
@@ -93,11 +104,18 @@ export function isNativeOrStandaloneApp(): boolean {
       (/;\s*wv\)/i.test(ua) ||
         /\bwv\b/i.test(ua) ||
         /\bVersion\/\d+\.\d+\b/i.test(ua) ||
-        /\bWebView\b/i.test(ua))
+        /\bWebView\b/i.test(ua) ||
+        /\bCrosswalk\b/i.test(ua))
     ) {
+      persistNativeSessionFlag();
       return true;
     }
-    if (/\b(DafaiBazaarApp|DafaiBazaar|Capacitor|Cordova|Median|GoNative)\b/i.test(ua)) {
+    if (
+      /\b(DafaiBazaarApp|DafaiBazaar|Capacitor|Cordova|Median|GoNative|WebIntoApp|Website2APK|AppCreator|Kodular|Niotron|Sketchware)\b/i.test(
+        ua
+      )
+    ) {
+      persistNativeSessionFlag();
       return true;
     }
   } catch {

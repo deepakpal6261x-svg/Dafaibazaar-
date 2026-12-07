@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isNativeOrStandaloneApp } from '../utils/platform';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -11,9 +12,7 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    const isStandalone = isNativeOrStandaloneApp();
     setIsInstalled(isStandalone);
 
     const ua = window.navigator.userAgent.toLowerCase();
@@ -21,7 +20,9 @@ export function usePWAInstall() {
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      if (!isNativeOrStandaloneApp()) {
+        setDeferredPrompt(e as BeforeInstallPromptEvent);
+      }
     };
     const onInstalled = () => {
       setIsInstalled(true);

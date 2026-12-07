@@ -54,8 +54,8 @@ export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
     ? buildSafeWhatsAppHref(
         mobile,
         isHi
-          ? `नमस्ते${recipientName ? ` ${recipientName}` : ''}, मैंने दफाई बाज़ार (DafaiBazaar) पर आपकी सेवा/दुकान देखी है।`
-          : `Hello${recipientName ? ` ${recipientName}` : ''}, I found your shop/service on DafaiBazaar.`
+          ? `नमस्ते${recipientName ? ` ${recipientName}` : ''}, मैंने दफ़ाई बाज़ार · DafaiBazaar पर आपकी सेवा/दुकान देखी है।`
+          : `Hello${recipientName ? ` ${recipientName}` : ''}, I found your shop/service on दफ़ाई बाज़ार · DafaiBazaar.`
       )
     : null;
 

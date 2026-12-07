@@ -221,7 +221,7 @@ const EN_DICT: Record<UiTextKey, string> = {
 
 const INDIC_DICTS: Partial<Record<Language, PartialDict>> = {
   mr: {
-    brandShort: 'दफाई बाज़ार · DafaiBazaar',
+    brandShort: 'दफ़ाई बाज़ार · DafaiBazaar',
     tagline: 'प्रत्येक गावाचे दुकान, प्रत्येक शहराचा दफाई बाज़ार',
     navMarket: 'बाजार',
     navServices: 'सेवा',
@@ -567,7 +567,7 @@ const INDIC_DICTS: Partial<Record<Language, PartialDict>> = {
     addToCart: 'شامل کریں',
   },
   mai: {
-    brandShort: 'दफाई बाज़ार · DafaiBazaar',
+    brandShort: 'दफ़ाई बाज़ार · DafaiBazaar',
     tagline: 'हर गामक दोकान, हर शहरक दफाई बाज़ार',
     navMarket: 'बाजार',
     navServices: 'सेवा',
@@ -595,7 +595,7 @@ const INDIC_DICTS: Partial<Record<Language, PartialDict>> = {
     addToCart: 'जोड़ू',
   },
   bho: {
-    brandShort: 'दफाई बाज़ार · DafaiBazaar',
+    brandShort: 'दफ़ाई बाज़ार · DafaiBazaar',
     tagline: 'हर गाँव के दुकान, हर शहर के दफाई बाज़ार',
     navMarket: 'दुकान',
     navServices: 'सेवा',
