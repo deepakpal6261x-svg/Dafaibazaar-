@@ -538,7 +538,7 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                 {isHi ? 'Master Admin सुरक्षा प्रवेश' : 'Master Admin Secure Access'}
               </h1>
               <p className="text-xs text-slate-500">
-                {isHi ? 'सत्यापन सर्वर पर सुरक्षित रूप से किया जाता है' : 'Passcode verified securely on server'}
+                {isHi ? 'सुरक्षित पासकोड सत्यापन (Master Admin व Sub-Admin)' : 'Secure passcode verification (Master & Sub-Admin)'}
               </p>
             </div>
           </div>
@@ -546,7 +546,10 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
           <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100">
             <button
               type="button"
-              onClick={() => setLoginMode('master')}
+              onClick={() => {
+                setLoginMode('master');
+                setLoginError(null);
+              }}
               className={`min-h-[40px] rounded-lg text-xs font-semibold cursor-pointer ${
                 loginMode === 'master' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
@@ -555,7 +558,10 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setLoginMode('sub')}
+              onClick={() => {
+                setLoginMode('sub');
+                setLoginError(null);
+              }}
               className={`min-h-[40px] rounded-lg text-xs font-semibold cursor-pointer ${
                 loginMode === 'sub' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
               }`}
@@ -632,6 +638,10 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                 ? isHi
                   ? 'सत्यापन हो रहा है...'
                   : 'Verifying...'
+                : loginMode === 'sub'
+                ? isHi
+                  ? 'Sub-Admin पैनल खोलें'
+                  : 'Unlock Sub-Admin Panel'
                 : isHi
                 ? 'Master Admin पैनल खोलें'
                 : 'Unlock Master Admin Panel'}
