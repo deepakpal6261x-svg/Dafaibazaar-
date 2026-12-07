@@ -1,0 +1,2304 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Calendar,
+  Check,
+  Clock,
+  Map,
+  MapPin,
+  Minus,
+  Phone,
+  Plus,
+  ShoppingBag,
+  Ticket,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {
+  EMPLOYEE_ROLE_PHOTOS,
+  EMPLOYEE_ROLES,
+  INDIAN_BIKE_DELIVERY_PHOTO,
+  INDIAN_DIVYANG_TRICYCLE_PHOTO,
+  INDIAN_RIDER_PILLION_PHOTO,
+  RATE_UNIT_LABELS,
+  SERVICE_SUB_OPTIONS_MAP,
+  VEHICLE_MAIN_GROUPS,
+  VEHICLE_SUB_PHOTOS,
+  type ServiceSubOptionMeta,
+  type VehicleMainGroupId,
+  type VehicleSubOptionMeta,
+} from '../data/constants';
+import { apiRequest } from '../utils/api';
+import {
+  formatDistanceLabel,
+  formatHomeDistanceLabel,
+  haversineDistanceKm,
+  resolveAddressPoint,
+  type GeoPoint,
+} from '../utils/geo';
+import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
+import { CategoryArtwork } from './CategoryArtwork';
+import { ContactActionButtons } from './ContactActionButtons';
+import { TokenModal } from './TokenModal';
+import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
+import { isIndicLanguage, t } from '../utils/i18n';
+import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
+
+interface ServicesAndVehiclesViewProps {
+  mode: 'services' | 'vehicles';
+  lang: Language;
+  user: UserAccount | null;
+  providers: UserAccount[];
+  providerProducts?: Product[];
+  cart?: CartItem[];
+  onAddToCart?: (product: Product) => void;
+  onUpdateCartQty?: (productId: string, delta: number) => void;
+  userPoint: GeoPoint;
+  initialServiceCat?: EmployeeCategory | null;
+  initialVehicleGroup?: VehicleMainGroupId | null;
+  initialVehicleSubId?: string | null;
+  cameFromHome?: boolean;
+  searchQuery?: string;
+  onOpenAuth: () => void;
+  onBookingCreated: () => void;
+  onSpeak: (text: string) => void;
+  onBackToHome?: () => void;
+}
+
+const SERVICE_CATS: EmployeeCategory[] = [
+  'beauty_parlour',
+  'csc_operator',
+  'boys_salon',
+  'goat_herder',
+  'cow_herder',
+  'labour',
+  'mechanic',
+  'tuition_teacher',
+  'lawyer',
+  'thela_rental',
+  'wedding_tent_house',
+  'wedding_cook',
+  'catering_labour',
+  'thela_delivery',
+  'jcb_machine',
+  'borewell_machine',
+  'doctor',
+  'other_provider',
+];
+
+const VEHICLE_CATS: EmployeeCategory[] = [
+  'divyang_tricycle_delivery',
+  'thela_delivery',
+  'cycle_rider',
+  'cycle_rickshaw',
+  'delivery_partner',
+  'vehicle_driver',
+];
+
+const DELIVERY_CARGO_KEYWORDS = [
+  'पिकअप',
+  'छोटा पिकअप',
+  'ट्रक',
+  'ट्रैक्टर',
+  'ट्रॉली',
+  'मालवाहक',
+  'ढुलाई',
+  'pickup',
+  'truck',
+  'tractor',
+  'trolley',
+  'cargo',
+  'delivery',
+  'डिलीवरी',
+];
+
+function buildProviderSearchText(p: UserAccount): string {
+  const sp = p.serviceProfile;
+  return [
+    sp?.vehicleType || '',
+    sp?.serviceTitle || '',
+    sp?.bio || '',
+    ...(sp?.subTypes || []),
+    p.customCategoryName || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+}
+
+function providerBelongsToVehicleGroup(p: UserAccount, groupId: VehicleMainGroupId): boolean {
+  const cat = p.employeeCategory;
+  if (!cat) return false;
+  const text = buildProviderSearchText(p);
+
+  if (groupId === 'delivery_partner') {
+    if (
+      cat === 'delivery_partner' ||
+      cat === 'divyang_tricycle_delivery' ||
+      cat === 'thela_delivery'
+    ) {
+      return true;
+    }
+    if (cat === 'vehicle_driver' && DELIVERY_CARGO_KEYWORDS.some((kw) => text.includes(kw.toLowerCase()))) {
+      return true;
+    }
+    return false;
+  }
+
+  // 'rider'
+  if (cat === 'cycle_rider' || cat === 'cycle_rickshaw') return true;
+  if (cat === 'vehicle_driver') {
+    // Keep pure cargo trucks/pickups/tractors under delivery_partner unless they also list a rider vehicle
+    const isPureCargo =
+      (text.includes('ट्रक') ||
+        text.includes('truck') ||
+        text.includes('पिकअप') ||
+        text.includes('pickup') ||
+        text.includes('ट्रैक्टर') ||
+        text.includes('tractor')) &&
+      !(
+        text.includes('बाइक') ||
+        text.includes('स्कूटी') ||
+        text.includes('ऑटो') ||
+        text.includes('कार') ||
+        text.includes('जीप') ||
+        text.includes('jeep') ||
+        text.includes('सवारी जीप') ||
+        text.includes('टैक्सी') ||
+        text.includes('taxi') ||
+        text.includes('बस') ||
+        text.includes('bus') ||
+        text.includes('बोलेरो') ||
+        text.includes('टोटो') ||
+        text.includes('toto') ||
+        text.includes('बैटरी') ||
+        text.includes('battery')
+      );
+    return !isPureCargo;
+  }
+  return false;
+}
+
+function providerMatchesVehicleSub(p: UserAccount, sub: VehicleSubOptionMeta): boolean {
+  if (!providerBelongsToVehicleGroup(p, sub.groupId)) return false;
+  const cat = p.employeeCategory;
+  if (sub.id === 'rider_cycle') return cat === 'cycle_rider';
+  if (sub.id === 'rider_cycle_rickshaw') {
+    if (cat === 'cycle_rickshaw') return true;
+    const tText = buildProviderSearchText(p);
+    return tText.includes('साइकिल रिक्शा') || tText.includes('cycle rickshaw');
+  }
+  if (sub.id === 'delivery_divyang_tricycle') return cat === 'divyang_tricycle_delivery';
+  if (sub.id === 'delivery_thela') return cat === 'thela_delivery';
+
+  const text = buildProviderSearchText(p);
+  if (sub.id === 'delivery_cycle') {
+    return (
+      cat === 'delivery_partner' &&
+      (text.includes('साइकिल') || text.includes('cycle')) &&
+      !(text.includes('ट्राइसाइकिल') || text.includes('tricycle') || text.includes('दिव्यांग'))
+    );
+  }
+  if (sub.excludeKeywords && sub.excludeKeywords.some((kw) => text.includes(kw.toLowerCase()))) {
+    return false;
+  }
+  return sub.matchKeywords.some((kw) => text.includes(kw.toLowerCase()));
+}
+
+function providerMatchesServiceSub(p: UserAccount, sub: ServiceSubOptionMeta): boolean {
+  if (p.employeeCategory !== sub.parentCategory) return false;
+  const sp = p.serviceProfile;
+  const text = [
+    sp?.serviceTitle || '',
+    sp?.bio || '',
+    ...(sp?.subTypes || []),
+    ...(sp?.classes || []),
+    ...(sp?.subjects || []),
+    p.customCategoryName || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  return sub.matchKeywords.some((kw) => text.includes(kw.toLowerCase()));
+}
+
+/**
+ * Picks the clearest 100% Indian real work photograph for a registered employee
+ * matching their exact Rider, Delivery, Mechanic, or Tuition sub-option.
+ */
+function resolveProviderWorkPhoto(prov: UserAccount): string {
+  const cat = prov.employeeCategory;
+  const text = buildProviderSearchText(prov);
+
+  if (cat && SERVICE_SUB_OPTIONS_MAP[cat]) {
+    const matchedSub = SERVICE_SUB_OPTIONS_MAP[cat]!.find((sub) => providerMatchesServiceSub(prov, sub));
+    if (matchedSub) return matchedSub.photo;
+  }
+
+  if (cat === 'divyang_tricycle_delivery') return VEHICLE_SUB_PHOTOS.delivery_divyang_tricycle;
+  if (cat === 'thela_delivery') return VEHICLE_SUB_PHOTOS.delivery_thela;
+  if (cat === 'cycle_rider') return VEHICLE_SUB_PHOTOS.rider_cycle;
+  if (cat === 'cycle_rickshaw') return VEHICLE_SUB_PHOTOS.rider_cycle_rickshaw;
+
+  if (cat === 'delivery_partner') {
+    if (text.includes('सवारी जीप') || text.includes('sawari jeep') || text.includes('passenger jeep')) {
+      return VEHICLE_SUB_PHOTOS.delivery_sawari_jeep;
+    }
+    if (text.includes('साइकिल') || text.includes('cycle')) {
+      return VEHICLE_SUB_PHOTOS.delivery_cycle;
+    }
+    if (text.includes('ट्रैक्टर') || text.includes('tractor') || text.includes('ट्रॉली') || text.includes('trolley')) {
+      return VEHICLE_SUB_PHOTOS.delivery_tractor;
+    }
+    if (text.includes('छोटा पिकअप') || text.includes('chhota pickup') || text.includes('छोटा हाथी')) {
+      return VEHICLE_SUB_PHOTOS.delivery_chhota_pickup;
+    }
+    if (text.includes('ट्रक') || text.includes('truck')) return VEHICLE_SUB_PHOTOS.delivery_truck;
+    if (text.includes('पिकअप') || text.includes('pickup')) return VEHICLE_SUB_PHOTOS.delivery_pickup;
+    if (text.includes('स्कूटी') || text.includes('scooty') || text.includes('scooter')) {
+      return VEHICLE_SUB_PHOTOS.delivery_scooty;
+    }
+    return INDIAN_BIKE_DELIVERY_PHOTO;
+  }
+
+  if (cat === 'vehicle_driver') {
+    if (text.includes('साइकिल रिक्शा') || text.includes('cycle rickshaw')) {
+      return VEHICLE_SUB_PHOTOS.rider_cycle_rickshaw;
+    }
+    if (text.includes('सवारी जीप') || text.includes('sawari jeep') || text.includes('passenger jeep')) {
+      return VEHICLE_SUB_PHOTOS.rider_sawari_jeep;
+    }
+    if (text.includes('जीप') || text.includes('jeep')) {
+      return VEHICLE_SUB_PHOTOS.rider_jeep;
+    }
+    if (text.includes('बस') || text.includes('bus')) {
+      return VEHICLE_SUB_PHOTOS.rider_bus;
+    }
+    if (text.includes('ट्रैक्टर') || text.includes('tractor') || text.includes('ट्रॉली') || text.includes('trolley')) {
+      return VEHICLE_SUB_PHOTOS.delivery_tractor;
+    }
+    if (text.includes('छोटा पिकअप') || text.includes('chhota pickup')) {
+      return VEHICLE_SUB_PHOTOS.delivery_chhota_pickup;
+    }
+    if (text.includes('ट्रक') || text.includes('truck')) return VEHICLE_SUB_PHOTOS.delivery_truck;
+    if (text.includes('पिकअप') || text.includes('pickup')) return VEHICLE_SUB_PHOTOS.delivery_pickup;
+    if (text.includes('टोटो') || text.includes('toto') || text.includes('बैटरी') || text.includes('battery') || text.includes('ई-रिक्शा')) {
+      return VEHICLE_SUB_PHOTOS.rider_toto;
+    }
+    if (text.includes('टैक्सी') || text.includes('taxi') || text.includes('cab')) {
+      return VEHICLE_SUB_PHOTOS.rider_taxi;
+    }
+    if (text.includes('बोलेरो') || text.includes('bolero')) return VEHICLE_SUB_PHOTOS.rider_bolero;
+    if (text.includes('कार') || text.includes('car') || text.includes('sedan')) {
+      return VEHICLE_SUB_PHOTOS.rider_car;
+    }
+    if (text.includes('स्कूटी') || text.includes('scooty') || text.includes('scooter')) {
+      return VEHICLE_SUB_PHOTOS.rider_scooty;
+    }
+    if (text.includes('बाइक') || text.includes('bike') || text.includes('motorcycle')) {
+      return INDIAN_RIDER_PILLION_PHOTO;
+    }
+    return VEHICLE_SUB_PHOTOS.rider_auto;
+  }
+
+  if (cat && EMPLOYEE_ROLE_PHOTOS[cat]) return EMPLOYEE_ROLE_PHOTOS[cat];
+  return EMPLOYEE_ROLE_PHOTOS.other_provider;
+}
+
+export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = ({
+  mode,
+  lang,
+  user,
+  providers,
+  providerProducts = [],
+  cart = [],
+  onAddToCart,
+  onUpdateCartQty,
+  userPoint,
+  initialServiceCat = null,
+  initialVehicleGroup = null,
+  initialVehicleSubId = null,
+  cameFromHome = false,
+  searchQuery = '',
+  onOpenAuth,
+  onBookingCreated,
+  onSpeak,
+  onBackToHome,
+}) => {
+  const isHi = isIndicLanguage(lang);
+  const isBho = lang === 'bho';
+  const allowedCats = mode === 'services' ? SERVICE_CATS : VEHICLE_CATS;
+
+  const [openedServiceCat, setOpenedServiceCat] = useState<EmployeeCategory | null>(
+    mode === 'services' ? initialServiceCat : null
+  );
+  const [openedVehicleGroup, setOpenedVehicleGroup] = useState<VehicleMainGroupId | null>(
+    mode === 'vehicles' ? initialVehicleGroup : null
+  );
+  const [openedVehicleSubId, setOpenedVehicleSubId] = useState<string | null>(
+    mode === 'vehicles' ? initialVehicleSubId : null
+  );
+  const [openedServiceSubId, setOpenedServiceSubId] = useState<string | null>(null);
+  const [selectedSubOption, setSelectedSubOption] = useState<string | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<UserAccount | null>(null);
+  const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
+  const [showMap, setShowMap] = useState(false);
+
+  const [bookingProvider, setBookingProvider] = useState<UserAccount | null>(null);
+  const [serviceSummary, setServiceSummary] = useState('');
+  const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
+  const [notes, setNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'upi_on_delivery'>('cod');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppChoice>('PhonePe');
+  const [submitting, setSubmitting] = useState(false);
+  const [bookingDone, setBookingDone] = useState<string | null>(null);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [tokenModalTarget, setTokenModalTarget] = useState<{
+    provider: UserAccount;
+    kind: 'salon' | 'csc';
+  } | null>(null);
+
+  const getProviderTokenKind = (prov: UserAccount): 'salon' | 'csc' | null => {
+    if (
+      prov.employeeCategory === 'boys_salon' ||
+      prov.employeeCategory === 'beauty_parlour' ||
+      prov.shopProfile?.categoryId === 'all_beauty_parlour_shop'
+    ) {
+      return 'salon';
+    }
+    if (
+      prov.employeeCategory === 'csc_operator' ||
+      prov.shopProfile?.categoryId === 'all_csc_center_shop'
+    ) {
+      return 'csc';
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    setOpenedServiceCat(mode === 'services' ? initialServiceCat : null);
+    setOpenedServiceSubId(null);
+    setOpenedVehicleGroup(mode === 'vehicles' ? initialVehicleGroup : null);
+    setOpenedVehicleSubId(mode === 'vehicles' ? initialVehicleSubId : null);
+    setSelectedSubOption(null);
+    setSelectedProvider(null);
+    setShowMap(false);
+  }, [mode, initialServiceCat, initialVehicleGroup, initialVehicleSubId]);
+
+  const sortByDistance = (list: UserAccount[]) =>
+    [...list].sort((a, b) => {
+      const ptA = resolveAddressPoint(a.address);
+      const ptB = resolveAddressPoint(b.address);
+      const dA = ptA ? haversineDistanceKm(userPoint, ptA) : 9999;
+      const dB = ptB ? haversineDistanceKm(userPoint, ptB) : 9999;
+      return dA - dB;
+    });
+
+  const modeProviders = useMemo(() => {
+    const filtered = providers.filter(
+      (p) => p.employeeCategory && allowedCats.includes(p.employeeCategory)
+    );
+    return sortByDistance(filtered);
+  }, [providers, allowedCats, userPoint]);
+
+  const matchesTextFilter = (p: UserAccount, needle: string) => {
+    const lower = needle.toLowerCase();
+    const sp = p.serviceProfile;
+    const roleMeta = EMPLOYEE_ROLES.find((r) => r.id === p.employeeCategory);
+    const haystack = [
+      sp?.serviceTitle || '',
+      sp?.bio || '',
+      roleMeta?.labelHi || '',
+      roleMeta?.labelEn || '',
+      ...(sp?.subTypes || []),
+      ...(sp?.subjects || []),
+      ...(sp?.cscServices?.map((c) => c.name) || []),
+      p.customCategoryName || '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(lower);
+  };
+
+  const openedServiceVisualSubs = useMemo(() => {
+    if (!openedServiceCat) return null;
+    return SERVICE_SUB_OPTIONS_MAP[openedServiceCat] || null;
+  }, [openedServiceCat]);
+
+  const openedServiceSubMeta = useMemo(() => {
+    if (!openedServiceVisualSubs || !openedServiceSubId) return null;
+    return openedServiceVisualSubs.find((s) => s.id === openedServiceSubId) || null;
+  }, [openedServiceVisualSubs, openedServiceSubId]);
+
+  const openedServiceProviders = useMemo(() => {
+    if (!openedServiceCat) return [];
+    const inCat = modeProviders.filter((p) => p.employeeCategory === openedServiceCat);
+    if (openedServiceSubMeta) {
+      return inCat.filter((p) => providerMatchesServiceSub(p, openedServiceSubMeta));
+    }
+    if (!selectedSubOption) return inCat;
+    return inCat.filter((p) => matchesTextFilter(p, selectedSubOption));
+  }, [modeProviders, openedServiceCat, openedServiceSubMeta, selectedSubOption]);
+
+  const openedVehicleGroupMeta = useMemo(() => {
+    if (!openedVehicleGroup) return null;
+    return VEHICLE_MAIN_GROUPS.find((g) => g.id === openedVehicleGroup) || null;
+  }, [openedVehicleGroup]);
+
+  const openedVehicleSubMeta = useMemo(() => {
+    if (!openedVehicleGroupMeta || !openedVehicleSubId) return null;
+    return openedVehicleGroupMeta.vehicles.find((v) => v.id === openedVehicleSubId) || null;
+  }, [openedVehicleGroupMeta, openedVehicleSubId]);
+
+  const openedVehicleGroupAllProviders = useMemo(() => {
+    if (!openedVehicleGroup) return [];
+    return modeProviders.filter((p) => providerBelongsToVehicleGroup(p, openedVehicleGroup));
+  }, [modeProviders, openedVehicleGroup]);
+
+  const openedVehicleSubProviders = useMemo(() => {
+    if (!openedVehicleSubMeta) return [];
+    return modeProviders.filter((p) => providerMatchesVehicleSub(p, openedVehicleSubMeta));
+  }, [modeProviders, openedVehicleSubMeta]);
+
+  const activeMapProviders = openedVehicleSubMeta
+    ? openedVehicleSubProviders
+    : openedVehicleGroup
+    ? openedVehicleGroupAllProviders
+    : openedServiceCat
+    ? openedServiceProviders
+    : modeProviders;
+
+  const filteredServiceCatIds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return SERVICE_CATS;
+    return SERVICE_CATS.filter((catId) => {
+      const meta = EMPLOYEE_ROLES.find((r) => r.id === catId);
+      if (!meta) return false;
+      return (
+        meta.labelHi.toLowerCase().includes(q) ||
+        meta.labelEn.toLowerCase().includes(q) ||
+        meta.shortDescHi.toLowerCase().includes(q) ||
+        meta.shortDescEn.toLowerCase().includes(q) ||
+        meta.subOptionsHi.some((s) => s.toLowerCase().includes(q))
+      );
+    });
+  }, [searchQuery]);
+
+  const filteredVehicleGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return VEHICLE_MAIN_GROUPS;
+    return VEHICLE_MAIN_GROUPS.filter(
+      (g) =>
+        g.labelHi.toLowerCase().includes(q) ||
+        g.labelEn.toLowerCase().includes(q) ||
+        g.shortDescHi.toLowerCase().includes(q) ||
+        g.shortDescEn.toLowerCase().includes(q) ||
+        g.vehicles.some(
+          (v) => v.labelHi.toLowerCase().includes(q) || v.labelEn.toLowerCase().includes(q)
+        )
+    );
+  }, [searchQuery]);
+
+  const providerMapMarkers = useMemo<MapMarkerItem[]>(() => {
+    return activeMapProviders
+      .map((p) => {
+        const pt = resolveAddressPoint(p.address);
+        if (!pt) return null;
+        const km = haversineDistanceKm(userPoint, pt);
+        return {
+          id: p.id,
+          label: p.serviceProfile?.serviceTitle || p.name,
+          sublabel: `${p.address.village} · ${formatDistanceLabel(km, lang)}`,
+          lat: pt.lat,
+          lng: pt.lng,
+        };
+      })
+      .filter(Boolean) as MapMarkerItem[];
+  }, [activeMapProviders, userPoint, lang]);
+
+  const getCategoryCardLabel = (catId: EmployeeCategory, fallbackHi: string, fallbackEn: string) => {
+    if (catId === 'divyang_tricycle_delivery') return t(lang, 'divyangTricycleTitle');
+    if (catId === 'cycle_rider') return t(lang, 'cycleRiderTitle');
+    if (catId === 'delivery_partner') return t(lang, 'deliveryPartnerTitle');
+    if (catId === 'vehicle_driver') return t(lang, 'vehicleDriverTitle');
+    if (catId === 'beauty_parlour') return t(lang, 'allBeautyParlourTitle');
+    if (catId === 'csc_operator') return t(lang, 'allCscCenterTitle');
+    if (catId === 'boys_salon') return t(lang, 'boysSalonTitle');
+    if (catId === 'goat_herder') return t(lang, 'goatHerderTitle');
+    if (catId === 'cow_herder') return t(lang, 'cowHerderTitle');
+    if (catId === 'lawyer') return t(lang, 'lawyerTitle');
+    return isHi ? fallbackHi : fallbackEn;
+  };
+
+  const getVehicleGroupLabel = (groupId: VehicleMainGroupId) => {
+    if (groupId === 'delivery_partner') return t(lang, 'deliveryPartnerTitle');
+    return t(lang, 'riderTitle');
+  };
+
+  const getVehicleSubLabel = (sub: VehicleSubOptionMeta) => {
+    if (isBho) return sub.labelBho;
+    return isHi ? sub.labelHi : sub.labelEn;
+  };
+
+  const renderPhoto = (
+    photoKey: string,
+    photoUrl: string | undefined,
+    fallbackArtworkId: EmployeeCategory,
+    alt: string,
+    imgClassName: string
+  ) => {
+    if (!photoUrl || failedPhotos[photoKey]) {
+      return <CategoryArtwork id={fallbackArtworkId} className={imgClassName} />;
+    }
+    return (
+      <img
+        src={photoUrl}
+        alt={alt}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailedPhotos((prev) => ({ ...prev, [photoKey]: true }))}
+        className={imgClassName}
+      />
+    );
+  };
+
+  const renderRolePhoto = (catId: EmployeeCategory, alt: string, imgClassName: string) =>
+    renderPhoto(`role_${catId}`, EMPLOYEE_ROLE_PHOTOS[catId], catId, alt, imgClassName);
+
+  const openServiceCategory = (catId: EmployeeCategory) => {
+    setOpenedServiceCat(catId);
+    setOpenedServiceSubId(null);
+    setSelectedSubOption(null);
+    setSelectedProvider(null);
+    setShowMap(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openVehicleGroup = (groupId: VehicleMainGroupId) => {
+    setOpenedVehicleGroup(groupId);
+    setOpenedVehicleSubId(null);
+    setSelectedSubOption(null);
+    setSelectedProvider(null);
+    setShowMap(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openVehicleSub = (subId: string) => {
+    setOpenedVehicleSubId(subId);
+    setSelectedProvider(null);
+    setShowMap(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openProviderDetail = (prov: UserAccount) => {
+    if (prov.employeeCategory && VEHICLE_CATS.includes(prov.employeeCategory)) {
+      if (!openedVehicleGroup) {
+        setOpenedVehicleGroup(
+          providerBelongsToVehicleGroup(prov, 'delivery_partner') ? 'delivery_partner' : 'rider'
+        );
+      }
+    } else if (prov.employeeCategory && SERVICE_CATS.includes(prov.employeeCategory)) {
+      setOpenedServiceCat(prov.employeeCategory);
+    }
+    setSelectedProvider(prov);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openBookModal = (provider: UserAccount, defaultSubOption?: string | null) => {
+    if (!user) {
+      onOpenAuth();
+      return;
+    }
+    setBookingProvider(provider);
+    setServiceSummary(
+      defaultSubOption
+        ? `${provider.serviceProfile?.serviceTitle || provider.name} — ${defaultSubOption}`
+        : provider.serviceProfile?.serviceTitle || provider.name
+    );
+    setNotes('');
+    setBookingDone(null);
+    setBookingError(null);
+  };
+
+  const handleConfirmBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bookingProvider) return;
+    setSubmitting(true);
+    setBookingError(null);
+    try {
+      const res = await apiRequest<{ booking: { bookingNo: string } }>('/api/bookings', {
+        method: 'POST',
+        body: {
+          providerId: bookingProvider.id,
+          serviceSummary,
+          scheduledDate,
+          notes,
+          paymentMethod,
+        },
+      });
+      setBookingDone(
+        isBho
+          ? `बुकिंग हो गइल! बुकिंग नंबर: ${res.booking.bookingNo} — "ऑर्डर" में स्थिति देखीं।`
+          : isHi
+          ? `बुकिंग सफल! बुकिंग नंबर: ${res.booking.bookingNo} — आप "ऑर्डर" टैब में स्थिति देख सकते हैं।`
+          : `Booking confirmed! Ref: ${res.booking.bookingNo} — Track status in Orders tab.`
+      );
+      onBookingCreated();
+    } catch (err: any) {
+      setBookingError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const renderProviderCard = (prov: UserAccount) => {
+    const sp = prov.serviceProfile;
+    const catId = prov.employeeCategory || allowedCats[0];
+    const roleMeta = EMPLOYEE_ROLES.find((r) => r.id === catId);
+    const unitLabel = RATE_UNIT_LABELS[sp?.rateUnit || 'per_visit'];
+    const isAvailable = sp?.availability !== 'busy';
+    const provPt = resolveAddressPoint(prov.address);
+    const distanceKm = provPt ? haversineDistanceKm(userPoint, provPt) : null;
+    const roleLabel = roleMeta
+      ? getCategoryCardLabel(catId, roleMeta.labelHi, roleMeta.labelEn)
+      : '';
+    const workPhoto = resolveProviderWorkPhoto(prov);
+    const tokenKind = getProviderTokenKind(prov);
+
+    return (
+      <article
+        key={prov.id}
+        className="rounded-2xl bg-white border border-slate-200 hover:border-emerald-700 transition-colors overflow-hidden flex flex-col justify-between shadow-xs"
+      >
+        <div>
+          {/* Large Clean Real Indian Photograph Showing What Work the Employee Does — Zero Text Overlay */}
+          <button
+            type="button"
+            onClick={() => openProviderDetail(prov)}
+            className="block w-full aspect-4/3 overflow-hidden bg-slate-100 border-b border-slate-100 cursor-pointer"
+            aria-label={sp?.serviceTitle || prov.name}
+          >
+            {renderPhoto(
+              `prov_${prov.id}`,
+              workPhoto,
+              catId,
+              `${roleLabel} — ${prov.name}`,
+              'w-full h-full object-cover hover:scale-[1.02] transition-transform duration-200'
+            )}
+          </button>
+
+          {/* Clean Concise Info Strictly Below the Photo */}
+          <div className="p-4 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-semibold text-emerald-800 truncate">{roleLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openProviderDetail(prov)}
+                  className="text-left text-base font-bold text-slate-900 hover:text-emerald-800 leading-snug line-clamp-1 cursor-pointer mt-0.5"
+                >
+                  {prov.name}
+                </button>
+                {sp?.serviceTitle && sp.serviceTitle !== prov.name && (
+                  <div className="text-xs text-slate-600 truncate mt-0.5">{sp.serviceTitle}</div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    isBho
+                      ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
+                      : isHi
+                      ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
+                      : `${prov.name}, ${roleLabel} in ${prov.address.village}, ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
+                  )
+                }
+                aria-label={t(lang, 'listen')}
+                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                {prov.address.village}, {prov.address.district}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={isAvailable ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>
+                {isAvailable
+                  ? isBho
+                    ? 'उपलब्ध बाड़ें'
+                    : isHi
+                    ? 'उपलब्ध'
+                    : 'Available'
+                  : isBho
+                  ? 'व्यस्त बाड़ें'
+                  : isHi
+                  ? 'व्यस्त'
+                  : 'Busy'}
+              </span>
+            </div>
+
+            {sp?.subTypes && sp.subTypes.length > 0 && (
+              <div className="text-xs text-slate-600 line-clamp-1">
+                {sp.subTypes.slice(0, 3).join(' · ')}
+              </div>
+            )}
+
+            {tokenKind && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                <span className="text-xs font-semibold text-amber-900 inline-flex items-center gap-1">
+                  <Ticket className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  {prov.tokenQueue && prov.tokenQueue.totalToday > 0
+                    ? isHi
+                      ? `चालू टोकन: #${prov.tokenQueue.currentTokenNumber || 1} (कुल ${prov.tokenQueue.totalToday})`
+                      : `Current Token: #${prov.tokenQueue.currentTokenNumber || 1}`
+                    : isHi
+                    ? 'टोकन सुविधा उपलब्ध'
+                    : 'Token Available'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) {
+                      onOpenAuth();
+                      return;
+                    }
+                    setTokenModalTarget({ provider: prov, kind: tokenKind });
+                  }}
+                  className="min-h-[34px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Ticket className="w-3.5 h-3.5" />
+                  <span>{isHi ? 'टोकन लें' : 'Get Token'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900">
+              ₹{sp?.rateAmount || 100}
+            </div>
+            <div className="text-[11px] text-slate-500">{isHi ? unitLabel.hi : unitLabel.en}</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openProviderDetail(prov)}
+              className="min-h-[40px] px-3 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {t(lang, 'detailsBtn')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openBookModal(prov, selectedSubOption)}
+              className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {t(lang, 'bookNow')}
+            </button>
+          </div>
+        </div>
+        <div className="px-4 py-2 border-t border-slate-100">
+          <ContactActionButtons
+            lang={lang}
+            mobile={prov.mobile}
+            contactEnabled={prov.contactEnabled}
+            callingStartTime={prov.callingStartTime}
+            callingEndTime={prov.callingEndTime}
+            recipientName={prov.name}
+            compact
+          />
+        </div>
+        {/* Clear Home-to-Vehicle / Provider Distance (km) Strip Below Every Card */}
+        {distanceKm !== null && (
+          <div className="px-4 py-2 border-t border-emerald-100 bg-emerald-50/70 flex items-center justify-between gap-2 text-xs font-bold text-emerald-900">
+            <span className="inline-flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span className="font-mono tabular-nums">{formatHomeDistanceLabel(distanceKm, lang)}</span>
+            </span>
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  const renderBookingModal = () => {
+    const tokenOverlay = tokenModalTarget ? (
+      <TokenModal
+        lang={lang}
+        target={tokenModalTarget.provider}
+        kind={tokenModalTarget.kind}
+        onClose={() => setTokenModalTarget(null)}
+        onTokenIssued={() => {
+          onBookingCreated();
+        }}
+      />
+    ) : null;
+
+    if (!bookingProvider) return tokenOverlay;
+    return (
+      <>
+      {tokenOverlay}
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-slate-900">
+              {isHi ? 'सेवा / वाहन बुकिंग' : 'Book Service / Vehicle'}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setBookingProvider(null)}
+              className="min-h-[40px] min-w-[40px] rounded-lg hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {bookingDone ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex items-start gap-2.5">
+                <Check className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <span>{bookingDone}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingProvider(null)}
+                className="w-full min-h-[44px] rounded-xl bg-emerald-700 text-white font-semibold text-sm cursor-pointer"
+              >
+                {isHi ? 'ठीक है' : 'Done'}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleConfirmBooking} className="space-y-4">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm">
+                <div className="font-bold text-slate-900">
+                  {bookingProvider.serviceProfile?.serviceTitle || bookingProvider.name}
+                </div>
+                <div className="text-xs text-slate-600 mt-0.5">
+                  {bookingProvider.name} · {bookingProvider.address.village} · ₹
+                  {bookingProvider.serviceProfile?.rateAmount || 100}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isBho ? 'काम / सेवा के विवरण *' : isHi ? 'काम / सेवा का विवरण *' : 'Service / Trip Details *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={serviceSummary}
+                  onChange={(e) => setServiceSummary(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isBho ? 'तारीख चुनीं *' : isHi ? 'तारीख चुनें *' : 'Preferred Date *'}
+                </label>
+                <div className="relative">
+                  <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                  <input
+                    type="date"
+                    required
+                    value={scheduledDate}
+                    onChange={(e) => setScheduledDate(e.target.value)}
+                    className="w-full min-h-[44px] pl-10 pr-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isBho ? 'भुगतान के तरीका' : isHi ? 'भुगतान का तरीका' : 'Payment Mode'}
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('cod')}
+                    className={`min-h-[42px] rounded-xl border text-xs font-semibold cursor-pointer ${
+                      paymentMethod === 'cod'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {isHi ? 'काम पर नकद (Cash)' : 'Cash on Service'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('upi_on_delivery')}
+                    className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                      paymentMethod === 'upi_on_delivery'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    UPI (Paytm · PhonePe · GPay)
+                  </button>
+                </div>
+
+                {paymentMethod === 'upi_on_delivery' &&
+                  (bookingProvider.serviceProfile?.publicUpiId ||
+                    bookingProvider.serviceProfile?.publicQrImage) && (
+                    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200">
+                      <UpiAppSelector
+                        lang={lang}
+                        amount={bookingProvider.serviceProfile?.rateAmount || 100}
+                        payeeName={bookingProvider.name}
+                        payeeUpiId={bookingProvider.serviceProfile?.publicUpiId}
+                        payeeQrImage={bookingProvider.serviceProfile?.publicQrImage}
+                        transactionNote={`DafaiBazaar Service ${bookingProvider.name}`}
+                        selectedApp={selectedUpiApp}
+                        onSelectApp={setSelectedUpiApp}
+                      />
+                    </div>
+                  )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isBho ? 'पता भा जरूरी बात (वैकल्पिक)' : isHi ? 'अतिरिक्त निर्देश / पता (वैकल्पिक)' : 'Notes / Pickup Address (Optional)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder={isBho ? 'समय भा पता लिखीं...' : isHi ? 'समय या विशेष जानकारी लिखें...' : 'Preferred time or location notes...'}
+                  className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              {bookingError && <p className="text-sm text-red-700 font-medium">{bookingError}</p>}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer"
+              >
+                {submitting
+                  ? isBho
+                    ? 'बुकिंग हो रहल बा...'
+                    : isHi
+                    ? 'बुकिंग हो रही है...'
+                    : 'Booking...'
+                  : isBho
+                  ? 'बुकिंग पक्का करीं (₹0 ग्राहक शुल्क)'
+                  : isHi
+                  ? 'बुकिंग कन्फर्म करें (₹0 ग्राहक शुल्क)'
+                  : 'Confirm Booking (₹0 Customer Fee)'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+      </>
+    );
+  };
+
+  /* ============================================================================
+     LEVEL 3: INDIVIDUAL PROVIDER DETAIL SCREEN (Prominent Top Back Button)
+  ============================================================================ */
+  if (selectedProvider) {
+    const sp = selectedProvider.serviceProfile;
+    const catId = selectedProvider.employeeCategory || openedServiceCat || allowedCats[0];
+    const roleMeta = EMPLOYEE_ROLES.find((r) => r.id === catId);
+    const roleLabel = roleMeta
+      ? getCategoryCardLabel(catId, roleMeta.labelHi, roleMeta.labelEn)
+      : '';
+    const backTargetLabel =
+      mode === 'vehicles' && openedVehicleSubMeta
+        ? getVehicleSubLabel(openedVehicleSubMeta)
+        : mode === 'vehicles' && openedVehicleGroup
+        ? getVehicleGroupLabel(openedVehicleGroup)
+        : mode === 'services' && openedServiceSubMeta
+        ? isBho
+          ? openedServiceSubMeta.labelBho
+          : isHi
+          ? openedServiceSubMeta.labelHi
+          : openedServiceSubMeta.labelEn
+        : roleLabel || (isHi ? 'श्रेणी' : 'Category');
+    const unitLabel = RATE_UNIT_LABELS[sp?.rateUnit || 'per_visit'];
+    const isAvailable = sp?.availability !== 'busy';
+    const provPt = resolveAddressPoint(selectedProvider.address);
+    const distanceKm = provPt ? haversineDistanceKm(userPoint, provPt) : null;
+    const workPhoto = resolveProviderWorkPhoto(selectedProvider);
+
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setSelectedProvider(null)}
+            className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>
+              {isHi ? `वापस / Back (${backTargetLabel})` : `Back to ${backTargetLabel}`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onSpeak(
+                isBho
+                  ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
+                  : isHi
+                  ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
+                  : `${selectedProvider.name}, ${roleLabel} in ${selectedProvider.address.village}, fee ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
+              )
+            }
+            className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-sm font-semibold text-emerald-900 inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Volume2 className="w-4 h-4" />
+            <span>{t(lang, 'listen')}</span>
+          </button>
+        </div>
+
+        <section className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-12">
+            <div className="md:col-span-5 aspect-4/3 md:aspect-auto bg-slate-100 overflow-hidden border-b md:border-b-0 md:border-r border-slate-200">
+              {renderPhoto(
+                `detail_${selectedProvider.id}`,
+                workPhoto,
+                catId,
+                `${roleLabel} — ${selectedProvider.name}`,
+                'w-full h-full object-cover'
+              )}
+            </div>
+
+            <div className="md:col-span-7 p-6 space-y-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-emerald-800">{roleLabel}</span>
+                </div>
+                <h1 className="text-2xl font-bold text-slate-900 mt-1">
+                  {selectedProvider.name}
+                </h1>
+                {sp?.serviceTitle && sp.serviceTitle !== selectedProvider.name && (
+                  <p className="text-sm text-slate-600 mt-1">{sp.serviceTitle}</p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-700">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+                  {selectedProvider.address.village}, {selectedProvider.address.district}
+                  {selectedProvider.address.state ? `, ${selectedProvider.address.state}` : ''}
+                  {selectedProvider.address.pincode ? ` (${selectedProvider.address.pincode})` : ''}
+                </span>
+                {distanceKm !== null && (
+                  <span className="font-mono tabular-nums font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg text-xs">
+                    {formatHomeDistanceLabel(distanceKm, lang)}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-sm">
+                <span className={isAvailable ? 'font-bold text-emerald-700' : 'font-bold text-amber-700'}>
+                  {isAvailable
+                    ? isBho
+                      ? 'स्थिति: अभी उपलब्ध बाड़ें'
+                      : isHi
+                      ? 'स्थिति: अभी उपलब्ध'
+                      : 'Status: Available Now'
+                    : isBho
+                    ? 'स्थिति: अभी व्यस्त बाड़ें'
+                    : isHi
+                    ? 'स्थिति: अभी व्यस्त'
+                    : 'Status: Currently Busy'}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-slate-600">
+                  <Clock className="w-4 h-4" />
+                  {sp?.timings || '08:00 - 20:00'}
+                </span>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100">
+                <ContactActionButtons
+                  lang={lang}
+                  mobile={selectedProvider.mobile}
+                  contactEnabled={selectedProvider.contactEnabled}
+                  callingStartTime={selectedProvider.callingStartTime}
+                  callingEndTime={selectedProvider.callingEndTime}
+                  recipientName={selectedProvider.name}
+                />
+              </div>
+
+              {sp?.bio && (
+                <p className="text-sm text-slate-700 leading-relaxed pt-2 border-t border-slate-100">
+                  {sp.bio}
+                </p>
+              )}
+
+              {sp?.subTypes && sp.subTypes.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                  <div className="text-xs font-bold text-slate-900">
+                    {isBho ? 'उपलब्ध काम / सेवा:' : isHi ? 'उपलब्ध सेवाएँ / कार्य:' : 'Services / Work Offered:'}
+                  </div>
+                  <div className="text-sm text-slate-700">{sp.subTypes.join(' · ')}</div>
+                </div>
+              )}
+
+              {selectedProvider.employeeCategory === 'csc_operator' &&
+                sp?.cscServices &&
+                sp.cscServices.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="text-xs font-bold text-slate-900">
+                      {isHi ? 'CSC सेवाएँ व निर्धारित शुल्क:' : 'CSC Services & Fees:'}
+                    </div>
+                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                      {sp.cscServices.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="px-3 py-2 flex items-center justify-between text-xs sm:text-sm bg-slate-50/50"
+                        >
+                          <span className="text-slate-800">{item.name}</span>
+                          <span className="font-mono tabular-nums font-bold text-slate-900">
+                            ₹{item.fee}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              {selectedProvider.employeeCategory === 'tuition_teacher' && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5 text-sm text-slate-700">
+                  {sp?.subjects && sp.subjects.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>
+                        <strong className="text-slate-900">{isHi ? 'विषय: ' : 'Subjects: '}</strong>
+                        {sp.subjects.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {sp?.teachingModes && sp.teachingModes.length > 0 && (
+                    <div>
+                      <strong className="text-slate-900">
+                        {isHi ? 'पढ़ाने का माध्यम: ' : 'Teaching Mode: '}
+                      </strong>
+                      {sp.teachingModes
+                        .map((m) =>
+                          m === 'student_home'
+                            ? isHi
+                              ? 'विद्यार्थी के घर'
+                              : 'Student Home'
+                            : m === 'teacher_home'
+                            ? isHi
+                              ? 'टीचर के घर'
+                              : 'Teacher Home'
+                            : isHi
+                            ? 'ऑनलाइन'
+                            : 'Online'
+                        )
+                        .join(' / ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                    ₹{sp?.rateAmount || 100}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {isHi ? unitLabel.hi : unitLabel.en} · {isHi ? '₹0 ग्राहक शुल्क' : '₹0 customer fee'}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {getProviderTokenKind(selectedProvider) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!user) {
+                          onOpenAuth();
+                          return;
+                        }
+                        const tk = getProviderTokenKind(selectedProvider);
+                        if (tk) setTokenModalTarget({ provider: selectedProvider, kind: tk });
+                      }}
+                      className="min-h-[48px] px-5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <Ticket className="w-4 h-4" />
+                      <span>{isHi ? 'टोकन लें (₹0)' : 'Get Token (₹0)'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openBookModal(selectedProvider, selectedSubOption)}
+                    className="min-h-[48px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    {t(lang, 'bookNow')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Provider's Listed Products (Unlimited Products Added via Camera or Gallery) */}
+        {(() => {
+          const items = providerProducts.filter((p) => p.shopkeeperId === selectedProvider.id);
+          if (items.length === 0) return null;
+          return (
+            <section className="space-y-4">
+              <h2 className="text-lg font-bold text-slate-900">
+                {isHi
+                  ? `उपलब्ध सामान / प्रोडक्ट (${items.length})`
+                  : `Available Products (${items.length})`}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {items.map((prod) => {
+                  const qty = cart.find((c) => c.product.id === prod.id)?.qty || 0;
+                  return (
+                    <article
+                      key={prod.id}
+                      className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="aspect-4/3 bg-slate-100 overflow-hidden">
+                          <img
+                            src={prod.photoData}
+                            alt={prod.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-4 space-y-1">
+                          <div className="text-xs text-slate-500">
+                            {prod.unitWeight} ·{' '}
+                            {prod.available && prod.stock > 0
+                              ? isHi
+                                ? `स्टॉक: ${prod.stock}`
+                                : `In stock: ${prod.stock}`
+                              : isHi
+                              ? 'अनुपलब्ध'
+                              : 'Unavailable'}
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900">{prod.name}</h3>
+                          {prod.description && (
+                            <p className="text-xs text-slate-600 line-clamp-2">{prod.description}</p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <div className="font-mono tabular-nums">
+                          <span className="text-lg font-bold text-slate-900">₹{prod.price}</span>
+                          {prod.mrp > prod.price && (
+                            <span className="ml-2 text-xs text-slate-400 line-through">₹{prod.mrp}</span>
+                          )}
+                        </div>
+                        {user?.id === prod.shopkeeperId ? (
+                          <span className="text-xs font-semibold text-slate-500">
+                            {isHi ? 'आपका सामान' : 'Your item'}
+                          </span>
+                        ) : !prod.available || prod.stock <= 0 ? (
+                          <span className="text-xs font-semibold text-red-700">
+                            {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
+                          </span>
+                        ) : qty > 0 && onUpdateCartQty ? (
+                          <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCartQty(prod.id, -1)}
+                              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+                            <span className="px-2 text-sm font-bold font-mono tabular-nums text-emerald-900">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCartQty(prod.id, 1)}
+                              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : onAddToCart ? (
+                          <button
+                            type="button"
+                            onClick={() => onAddToCart(prod)}
+                            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <ShoppingBag className="w-4 h-4" />
+                            <span>{isHi ? 'जोड़ें' : 'Add'}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     VEHICLES MODE — LEVEL 3: INSIDE A SPECIFIC VEHICLE (e.g., राइडर → बोलेरो
+     OR डिलीवरी पार्टनर → दिव्यांग मोटरराइज़्ड ट्राइसाइकिल / छोटा पिकअप)
+     - Shows ONLY REAL joined employees for this vehicle (cleanly EMPTY if 0)
+     - Prominent top "← वापस / Back" button back to Rider / Delivery Partner
+  ============================================================================ */
+  if (openedVehicleGroupMeta && openedVehicleSubMeta) {
+    const groupLabel = getVehicleGroupLabel(openedVehicleGroupMeta.id);
+    const subLabel = getVehicleSubLabel(openedVehicleSubMeta);
+    const count = openedVehicleSubProviders.length;
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (cameFromHome && initialVehicleSubId && openedVehicleSubId === initialVehicleSubId && onBackToHome) {
+                  onBackToHome();
+                  return;
+                }
+                setOpenedVehicleSubId(null);
+                setShowMap(false);
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>
+                {cameFromHome && initialVehicleSubId && openedVehicleSubId === initialVehicleSubId
+                  ? t(lang, 'backHomeLabel')
+                  : isHi
+                  ? `वापस / Back (${groupLabel})`
+                  : `Back to ${groupLabel}`}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <div>
+                <div className="text-xs font-semibold text-emerald-800">{groupLabel}</div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{subLabel}</h1>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    count > 0
+                      ? isBho
+                        ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़ल बाड़ें।`
+                        : isHi
+                        ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़े हैं।`
+                        : `${count} providers available in ${groupLabel} — ${subLabel}.`
+                      : isBho
+                      ? `${groupLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
+                      : isHi
+                      ? `${groupLabel} के ${subLabel} में अभी कोई कर्मचारी जुड़ा नहीं है।`
+                      : `No provider has joined in ${groupLabel} — ${subLabel} yet.`
+                  )
+                }
+                aria-label={t(lang, 'listen')}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {providerMapMarkers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMap((v) => !v)}
+                className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  showMap
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-700'
+                }`}
+              >
+                <Map className="w-4 h-4" />
+                <span>
+                  {showMap
+                    ? isHi
+                      ? 'मैप बंद करें'
+                      : 'Hide Map'
+                    : isHi
+                    ? 'मैप पर देखें'
+                    : 'View on Map'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showMap && providerMapMarkers.length > 0 && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="font-semibold text-slate-900">
+                {isHi
+                  ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: कर्मचारी'
+                  : 'Free OpenStreetMap — Green pin: your location · Orange pins: workers'}
+              </span>
+              <span className="font-mono tabular-nums text-emerald-800">
+                {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+              </span>
+            </div>
+            <FreeOsmMap
+              center={userPoint}
+              selectedPoint={userPoint}
+              markers={providerMapMarkers}
+              heightClass="h-60"
+            />
+          </div>
+        )}
+
+        {/* STRICT EMPTY vs REAL JOINED EMPLOYEES ONLY */}
+        {openedVehicleSubProviders.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-dashed border-slate-300 py-14 px-6 text-center space-y-3">
+            <p className="text-base sm:text-lg font-semibold text-slate-800">
+              {t(lang, 'noWorkerJoined')}
+            </p>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              {isBho
+                ? `जब ${subLabel} के असली कर्मचारी जुड़ीहें, त उनकर काम के असली फोटो इहाँ दिखी।`
+                : isHi
+                ? `जब ${subLabel} के असली कर्मचारी जुड़ेंगे, तो उनकी फ़ोटो व विवरण यहाँ दिखाई देगा।`
+                : `When real ${subLabel} workers join, their photo and details will appear here.`}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {openedVehicleSubProviders.map((prov) => renderProviderCard(prov))}
+          </div>
+        )}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     VEHICLES MODE — LEVEL 2: INSIDE "राइडर (Rider)" OR "डिलीवरी पार्टनर"
+     - Rider: 8 Indian vehicles (साइकिल, बाइक, स्कूटी, ऑटो, कार, जीप, बस, बोलेरो)
+     - Delivery Partner: 6 Indian vehicles (बाइक, स्कूटी, दिव्यांग मोटरराइज़्ड ट्राइसाइकिल, पिकअप, ट्रक, छोटा पिकअप)
+     - Zero text inside photos; clear Hindi names strictly below each photo
+     - Prominent top "← वापस / Back (वाहन)" button
+  ============================================================================ */
+  if (openedVehicleGroupMeta) {
+    const groupLabel = getVehicleGroupLabel(openedVehicleGroupMeta.id);
+    const totalInGroup = openedVehicleGroupAllProviders.length;
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (cameFromHome && !initialVehicleSubId && onBackToHome) {
+                  onBackToHome();
+                  return;
+                }
+                setOpenedVehicleGroup(null);
+                setOpenedVehicleSubId(null);
+                setShowMap(false);
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>
+                {cameFromHome && !initialVehicleSubId
+                  ? t(lang, 'backHomeLabel')
+                  : mode === 'services'
+                  ? t(lang, 'backServicesLabel')
+                  : t(lang, 'backVehiclesLabel')}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{groupLabel}</h1>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                  {isBho
+                    ? 'गाड़ी के फोटो प टैप कर के भीतर उपलब्ध कर्मचारी देखीं'
+                    : isHi
+                    ? 'अपनी ज़रूरत की गाड़ी के फ़ोटो पर टैप करें और अंदर उपलब्ध विकल्प देखें'
+                    : 'Tap any vehicle photo to see available registered workers inside'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    isBho
+                      ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelBho).join(', ')} उपलब्ध बा।`
+                      : isHi
+                      ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelHi).join(', ')} विकल्प उपलब्ध हैं।`
+                      : `${groupLabel} includes ${openedVehicleGroupMeta.vehicles.map((v) => v.labelEn).join(', ')}.`
+                  )
+                }
+                aria-label={t(lang, 'listen')}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {providerMapMarkers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMap((v) => !v)}
+                className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  showMap
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-700'
+                }`}
+              >
+                <Map className="w-4 h-4" />
+                <span>
+                  {showMap
+                    ? isHi
+                      ? 'मैप बंद करें'
+                      : 'Hide Map'
+                    : isHi
+                    ? 'मैप पर देखें'
+                    : 'View on Map'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* All Vehicles Grid inside Rider (8) or Delivery Partner (6) — Clean Indian Photos, Hindi Name Strictly Below */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+          {openedVehicleGroupMeta.vehicles.map((veh) => {
+            const label = getVehicleSubLabel(veh);
+            const vehCount = modeProviders.filter((p) => providerMatchesVehicleSub(p, veh)).length;
+            return (
+              <button
+                key={veh.id}
+                type="button"
+                onClick={() => openVehicleSub(veh.id)}
+                className="group rounded-2xl overflow-hidden text-left flex flex-col border border-slate-200 hover:border-emerald-700 transition-all cursor-pointer bg-white shadow-xs hover:shadow-md"
+              >
+                {/* Clean Authentic Indian Vehicle Photo — Zero Text Inside Photo */}
+                <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  {renderPhoto(
+                    `veh_${veh.id}`,
+                    veh.photo,
+                    veh.registerCategory,
+                    label,
+                    'w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200'
+                  )}
+                </div>
+
+                {/* Clear Hindi Vehicle Name Strictly Below Photo */}
+                <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                  <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
+                    {label}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                    <span className="font-semibold text-emerald-800">
+                      {vehCount > 0
+                        ? isBho
+                          ? `${vehCount} जुड़ल बाड़ें`
+                          : isHi
+                          ? `${vehCount} जुड़े हैं`
+                          : `${vehCount} joined`
+                        : ''}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                      <span>{t(lang, 'openInside')}</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </section>
+
+        {showMap && providerMapMarkers.length > 0 && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="font-semibold text-slate-900">
+                {isHi
+                  ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: कर्मचारी'
+                  : 'Free OpenStreetMap — Green pin: your location · Orange pins: workers'}
+              </span>
+              <span className="font-mono tabular-nums text-emerald-800">
+                {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+              </span>
+            </div>
+            <FreeOsmMap
+              center={userPoint}
+              selectedPoint={userPoint}
+              markers={providerMapMarkers}
+              heightClass="h-60"
+            />
+          </div>
+        )}
+
+        {/* Show real joined employees in this group ONLY when >= 1 exists */}
+        {totalInGroup > 0 && (
+          <section className="space-y-4 pt-2">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900">
+              {isBho
+                ? `${groupLabel} में जुड़ल कर्मचारी (${totalInGroup})`
+                : isHi
+                ? `${groupLabel} में जुड़े कर्मचारी (${totalInGroup})`
+                : `Registered in ${groupLabel} (${totalInGroup})`}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {openedVehicleGroupAllProviders.map((prov) => renderProviderCard(prov))}
+            </div>
+          </section>
+        )}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     SERVICES MODE — LEVEL 2B: INSIDE A VISUAL SERVICE SUB-OPTION
+     (e.g., मैकेनिक -> कूलर मिस्त्री / कार मिस्त्री / साइकिल मिस्त्री / बाइक मिस्त्री / पाइप मिस्त्री
+      OR ट्यूशन टीचर -> 1 से 5 तक / 6 से 8 तक / 9 से 12 तक / सरकारी नौकरी की तैयारी कराना)
+     - Shows ONLY real joined workers/teachers (cleanly EMPTY if 0 — zero fake data!)
+     - Prominent top "← वापस / Back" button back to parent category
+  ============================================================================ */
+  if (mode === 'services' && openedServiceCat && openedServiceSubMeta) {
+    const meta = EMPLOYEE_ROLES.find((r) => r.id === openedServiceCat);
+    const parentLabel = meta ? getCategoryCardLabel(openedServiceCat, meta.labelHi, meta.labelEn) : '';
+    const subLabel = isBho
+      ? openedServiceSubMeta.labelBho
+      : isHi
+      ? openedServiceSubMeta.labelHi
+      : openedServiceSubMeta.labelEn;
+    const count = openedServiceProviders.length;
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenedServiceSubId(null);
+                setShowMap(false);
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>
+                {isHi ? `वापस / Back (${parentLabel})` : `Back to ${parentLabel}`}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <div>
+                <div className="text-xs font-semibold text-emerald-800">{parentLabel}</div>
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{subLabel}</h1>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    count > 0
+                      ? isBho
+                        ? `${parentLabel} के ${subLabel} में अभी ${count} लोग जुड़ल बाड़ें।`
+                        : isHi
+                        ? `${parentLabel} के ${subLabel} में अभी ${count} सेवा प्रदाता जुड़े हैं।`
+                        : `${count} providers available in ${parentLabel} — ${subLabel}.`
+                      : isBho
+                      ? `${parentLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
+                      : isHi
+                      ? `${parentLabel} के ${subLabel} में अभी कोई कर्मचारी या शिक्षक जुड़ा नहीं है।`
+                      : `No provider has joined in ${parentLabel} — ${subLabel} yet.`
+                  )
+                }
+                aria-label={t(lang, 'listen')}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {providerMapMarkers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowMap((v) => !v)}
+              className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                showMap
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-700'
+              }`}
+            >
+              <Map className="w-4 h-4" />
+              <span>
+                {showMap
+                  ? isHi
+                    ? 'मैप बंद करें'
+                    : 'Hide Map'
+                  : isHi
+                  ? 'मैप पर देखें'
+                  : 'View on Map'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {showMap && providerMapMarkers.length > 0 && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="font-semibold text-slate-900">
+                {isHi
+                  ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: सेवा प्रदाता'
+                  : 'Free OpenStreetMap — Green pin: your location · Orange pins: providers'}
+              </span>
+              <span className="font-mono tabular-nums text-emerald-800">
+                {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+              </span>
+            </div>
+            <FreeOsmMap
+              center={userPoint}
+              selectedPoint={userPoint}
+              markers={providerMapMarkers}
+              heightClass="h-60"
+            />
+          </div>
+        )}
+
+        {openedServiceProviders.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-dashed border-slate-300 py-14 px-6 text-center space-y-2">
+            <p className="text-base sm:text-lg font-semibold text-slate-800">
+              {openedServiceCat === 'tuition_teacher'
+                ? isBho
+                  ? 'अभी ई श्रेणी में कौनो शिक्षक जुड़ल नइखें।'
+                  : isHi
+                  ? 'अभी इस श्रेणी में कोई शिक्षक जुड़ा नहीं है।'
+                  : 'No teacher has joined in this option yet.'
+                : t(lang, 'noWorkerJoined')}
+            </p>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              {isHi
+                ? 'जैसे ही कोई असली कर्मचारी या शिक्षक जुड़ेंगे, उनका विवरण यहाँ अपने-आप दिखने लगेगा।'
+                : 'As soon as a real registered provider joins, their profile will appear here automatically.'}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+          </div>
+        )}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     SERVICES MODE — LEVEL 2: INSIDE AN OPENED SERVICE CATEGORY (Prominent Back)
+     - For Mechanic & Tuition Teacher: Authentic text-free Indian sub-option photo cards
+       with Hindi names strictly BELOW each photo!
+  ============================================================================ */
+  if (mode === 'services' && openedServiceCat) {
+    const meta = EMPLOYEE_ROLES.find((r) => r.id === openedServiceCat);
+    const catLabel = meta ? getCategoryCardLabel(openedServiceCat, meta.labelHi, meta.labelEn) : '';
+    const allInCatCount = modeProviders.filter((p) => p.employeeCategory === openedServiceCat).length;
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (cameFromHome && onBackToHome) {
+                  onBackToHome();
+                  return;
+                }
+                setOpenedServiceCat(null);
+                setOpenedServiceSubId(null);
+                setSelectedSubOption(null);
+                setShowMap(false);
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{cameFromHome ? t(lang, 'backHomeLabel') : t(lang, 'backServicesLabel')}</span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{catLabel}</h1>
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    openedServiceVisualSubs
+                      ? isBho
+                        ? `${catLabel} में नीचे दिहल विकल्प में से एगो चुनीं: ${openedServiceVisualSubs.map((s) => s.labelBho).join(', ')}।`
+                        : isHi
+                        ? `${catLabel} में नीचे दिए गए विकल्पों में से चुनें: ${openedServiceVisualSubs.map((s) => s.labelHi).join(', ')}।`
+                        : `Choose an option inside ${catLabel}: ${openedServiceVisualSubs.map((s) => s.labelEn).join(', ')}.`
+                      : allInCatCount > 0
+                      ? isBho
+                        ? `${catLabel} में अभी ${allInCatCount} कर्मचारी जुड़ल बाड़ें।`
+                        : isHi
+                        ? `${catLabel} में अभी ${allInCatCount} सेवा प्रदाता जुड़े हैं।`
+                        : `${allInCatCount} providers available in ${catLabel}.`
+                      : isBho
+                      ? `${catLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
+                      : isHi
+                      ? `${catLabel} में अभी कोई सेवा प्रदाता जुड़ा नहीं है।`
+                      : `No provider has joined in ${catLabel} yet.`
+                  )
+                }
+                aria-label={t(lang, 'listen')}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {providerMapMarkers.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMap((v) => !v)}
+                className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  showMap
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-700'
+                }`}
+              >
+                <Map className="w-4 h-4" />
+                <span>
+                  {showMap
+                    ? isHi
+                      ? 'मैप बंद करें'
+                      : 'Hide Map'
+                    : isHi
+                    ? 'मैप पर देखें'
+                    : 'View on Map'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Visual Sub-Option Photo Cards for Mechanic (5) & Tuition Teacher (4) — ZERO text inside photos, Hindi names strictly below! */}
+        {openedServiceVisualSubs && openedServiceVisualSubs.length > 0 ? (
+          <>
+            <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+              {openedServiceVisualSubs.map((sub) => {
+                const subLabel = isBho ? sub.labelBho : isHi ? sub.labelHi : sub.labelEn;
+                const subCount = modeProviders.filter((p) => providerMatchesServiceSub(p, sub)).length;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      setOpenedServiceSubId(sub.id);
+                      setShowMap(false);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                  >
+                    {/* 100% Text-Free Authentic Indian Photo Frame */}
+                    <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                      {renderPhoto(
+                        `svcsub_${sub.id}`,
+                        sub.photo,
+                        openedServiceCat,
+                        subLabel,
+                        'w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200'
+                      )}
+                    </div>
+
+                    {/* Hindi Name Strictly BELOW the Photo Frame */}
+                    <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                      <h2 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                        {subLabel}
+                      </h2>
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                        <span>
+                          {subCount > 0
+                            ? isBho
+                              ? `${subCount} जुड़ल`
+                              : isHi
+                              ? `${subCount} जुड़े हैं`
+                              : `${subCount} joined`
+                            : ''}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                          <span>{t(lang, 'openInside')}</span>
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </section>
+
+            {showMap && providerMapMarkers.length > 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <span className="font-semibold text-slate-900">
+                    {isHi
+                      ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: सेवा प्रदाता'
+                      : 'Free OpenStreetMap — Green pin: your location · Orange pins: providers'}
+                  </span>
+                  <span className="font-mono tabular-nums text-emerald-800">
+                    {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+                  </span>
+                </div>
+                <FreeOsmMap
+                  center={userPoint}
+                  selectedPoint={userPoint}
+                  markers={providerMapMarkers}
+                  heightClass="h-60"
+                />
+              </div>
+            )}
+
+            {/* Show real joined employees in this category ONLY when >= 1 exists */}
+            {allInCatCount > 0 && (
+              <section className="space-y-4 pt-2">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                  {isBho
+                    ? `${catLabel} में जुड़ल लोग (${allInCatCount})`
+                    : isHi
+                    ? `${catLabel} में जुड़े लोग (${allInCatCount})`
+                    : `Registered in ${catLabel} (${allInCatCount})`}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+                </div>
+              </section>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Sub-option filter shown when real providers exist */}
+            {allInCatCount > 0 && meta && meta.subOptionsHi.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubOption(null)}
+                  className={`min-h-[40px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    selectedSubOption === null
+                      ? 'bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-600'
+                  }`}
+                >
+                  {t(lang, 'showAll')} ({allInCatCount})
+                </button>
+                {meta.subOptionsHi.map((opt) => {
+                  const isSelected = selectedSubOption === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setSelectedSubOption(isSelected ? null : opt)}
+                      className={`min-h-[40px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-600'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showMap && providerMapMarkers.length > 0 && (
+              <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                  <span className="font-semibold text-slate-900">
+                    {isHi
+                      ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: सेवा प्रदाता'
+                      : 'Free OpenStreetMap — Green pin: your location · Orange pins: providers'}
+                  </span>
+                  <span className="font-mono tabular-nums text-emerald-800">
+                    {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+                  </span>
+                </div>
+                <FreeOsmMap
+                  center={userPoint}
+                  selectedPoint={userPoint}
+                  markers={providerMapMarkers}
+                  heightClass="h-60"
+                />
+              </div>
+            )}
+
+            {openedServiceProviders.length === 0 ? (
+              <div className="rounded-2xl bg-white border border-dashed border-slate-300 py-14 px-6 text-center space-y-3">
+                <p className="text-base sm:text-lg font-semibold text-slate-800">
+                  {t(lang, 'noWorkerJoined')}
+                </p>
+                {selectedSubOption && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubOption(null)}
+                    className="min-h-[42px] px-4 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-slate-800 text-sm font-semibold cursor-pointer"
+                  >
+                    {t(lang, 'showAll')}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+              </div>
+            )}
+          </>
+        )}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     LEVEL 1: MAIN CATEGORY GRID
+     - Vehicles Mode: Two Distinct Main Categories — "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)"
+     - Services Mode: All 6 Local Service Categories (100% Indian real photos)
+  ============================================================================ */
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Header with Prominent Top Back Button */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-200">
+        <div className="space-y-2.5">
+          {onBackToHome && (
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{t(lang, 'backHomeLabel')}</span>
+            </button>
+          )}
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
+              {mode === 'services' ? t(lang, 'servicesHeading') : t(lang, 'vehiclesHeading')}
+            </h1>
+            <p className="text-sm text-slate-600 mt-1">
+              {mode === 'services' ? t(lang, 'servicesSub') : t(lang, 'vehiclesSub')}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Category Cards Section */}
+      <section className="space-y-5">
+        {providerMapMarkers.length > 0 && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowMap((v) => !v)}
+              className={`min-h-[42px] px-4 py-2 rounded-xl text-sm font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                showMap
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-600'
+              }`}
+            >
+              <Map className="w-4 h-4" />
+              <span>
+                {showMap
+                  ? isHi
+                    ? 'मैप बंद करें'
+                    : 'Hide Map'
+                  : isHi
+                  ? 'मैप पर देखें'
+                  : 'View on Map'}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {mode === 'vehicles' ? (
+          /* Two Distinct Main Categories: "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)" */
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            {VEHICLE_MAIN_GROUPS.map((group) => {
+              const label = getVehicleGroupLabel(group.id);
+              const desc = isBho ? group.shortDescBho : isHi ? group.shortDescHi : group.shortDescEn;
+              const groupCount = modeProviders.filter((p) =>
+                providerBelongsToVehicleGroup(p, group.id)
+              ).length;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => openVehicleGroup(group.id)}
+                  className="group rounded-2xl overflow-hidden text-left flex flex-col border border-slate-200 hover:border-emerald-700 transition-all cursor-pointer bg-white shadow-xs hover:shadow-md"
+                >
+                  {/* Clean Authentic Indian Real Photograph — Strictly ZERO Text Inside Photo */}
+                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                    {renderPhoto(
+                      `main_${group.id}`,
+                      group.photo,
+                      group.defaultRegisterCategory,
+                      label,
+                      'w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200'
+                    )}
+                  </div>
+
+                  {/* Clear Hindi Name & Included Vehicles Strictly Below Photo */}
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <h3 className="text-lg sm:text-xl font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
+                        {label}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        {desc}
+                      </p>
+                    </div>
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                      <span className="text-xs font-semibold text-emerald-800">
+                        {groupCount > 0
+                          ? isBho
+                            ? `${groupCount} जुड़ल बाड़ें`
+                            : isHi
+                            ? `${groupCount} जुड़े हैं`
+                            : `${groupCount} joined`
+                          : isBho
+                          ? `${group.vehicles.length} गाड़ी विकल्प`
+                          : isHi
+                          ? `${group.vehicles.length} गाड़ियाँ उपलब्ध`
+                          : `${group.vehicles.length} vehicle options`}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800 shrink-0">
+                        <span>{t(lang, 'openInside')}</span>
+                        <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          /* Services Mode: Clean Local Services Grid (Zero Duplicates — Rider & Delivery live in वाहन tab) */
+          <div className="space-y-6">
+            {filteredServiceCatIds.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                {filteredServiceCatIds.map((catId) => {
+                  const meta = EMPLOYEE_ROLES.find((r) => r.id === catId);
+                  if (!meta) return null;
+                  const catCount = modeProviders.filter((p) => p.employeeCategory === catId).length;
+                  const label = getCategoryCardLabel(catId, meta.labelHi, meta.labelEn);
+                  return (
+                    <button
+                      key={catId}
+                      type="button"
+                      onClick={() => openServiceCategory(catId)}
+                      className="group rounded-2xl overflow-hidden text-left flex flex-col border border-slate-200 hover:border-emerald-700 transition-all cursor-pointer bg-white shadow-xs hover:shadow-md"
+                    >
+                      <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                        {renderRolePhoto(
+                          catId,
+                          label,
+                          'w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200'
+                        )}
+                      </div>
+
+                      <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                        <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
+                          {label}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                          <span className="font-semibold text-slate-600">
+                            {catCount > 0
+                              ? isBho
+                                ? `${catCount} जुड़ल बाड़ें`
+                                : isHi
+                                ? `${catCount} जुड़े हैं`
+                                : `${catCount} joined`
+                              : ''}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                            <span>{t(lang, 'openInside')}</span>
+                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {showMap && providerMapMarkers.length > 0 && (
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span className="font-semibold text-slate-900">
+              {isHi
+                ? 'मुफ्त OpenStreetMap नक्शा — हरा पिन: आपकी लोकेशन · नारंगी पिन: सेवा प्रदाता / वाहन'
+                : 'Free OpenStreetMap — Green pin: your location · Orange pins: providers / vehicles'}
+            </span>
+            <span className="font-mono tabular-nums text-emerald-800">
+              {userPoint.lat.toFixed(4)}, {userPoint.lng.toFixed(4)}
+            </span>
+          </div>
+          <FreeOsmMap
+            center={userPoint}
+            selectedPoint={userPoint}
+            markers={providerMapMarkers}
+            heightClass="h-60"
+          />
+        </div>
+      )}
+
+      {/* Registered Providers Quick List — ONLY renders if real providers exist */}
+      {modeProviders.length > 0 && (
+        <section className="space-y-4 pt-2">
+          <h2 className="text-base sm:text-lg font-bold text-slate-900">
+            {mode === 'vehicles'
+              ? isBho
+                ? `नज़दीकी जुड़ल डिलीवरी आ राइडर (${modeProviders.length})`
+                : isHi
+                ? `नज़दीकी जुड़े डिलीवरी व राइडर (${modeProviders.length})`
+                : `Nearby Registered Delivery & Riders (${modeProviders.length})`
+              : isBho
+              ? `नज़दीकी जुड़ल सेवा प्रदाता (${modeProviders.length})`
+              : isHi
+              ? `नज़दीकी जुड़े स्थानीय सेवा प्रदाता (${modeProviders.length})`
+              : `Nearby Registered Local Service Providers (${modeProviders.length})`}
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {modeProviders.map((prov) => renderProviderCard(prov))}
+          </div>
+        </section>
+      )}
+
+      {renderBookingModal()}
+    </div>
+  );
+};

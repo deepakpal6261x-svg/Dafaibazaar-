@@ -1,0 +1,806 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ActionToolbar } from './components/ActionToolbar';
+import { AuthModal } from './components/AuthModal';
+import { CartAndOrdersView } from './components/CartAndOrdersView';
+import { EmployeeDashboard } from './components/EmployeeDashboard';
+import { FavoritesModal } from './components/FavoritesModal';
+import { MarketplaceView } from './components/MarketplaceView';
+import { MasterAdminPanel } from './components/MasterAdminPanel';
+import { ServicesAndVehiclesView } from './components/ServicesAndVehiclesView';
+import { TopBar, type ActiveTab } from './components/TopBar';
+import { WelcomeGate } from './components/WelcomeGate';
+import { type VehicleMainGroupId } from './data/constants';
+import { useVoice } from './hooks/useVoice';
+import { apiRequest, setInMemoryToken } from './utils/api';
+import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
+import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
+import type {
+  CartItem,
+  Complaint,
+  EmployeeCategory,
+  Language,
+  Order,
+  PaymentLedgerEntry,
+  Product,
+  QueueToken,
+  ServiceBooking,
+  ShopCategory,
+  SubscriptionConfig,
+  SubscriptionPayeeInfo,
+  UserAccount,
+} from './types';
+
+export default function App() {
+  // Opens in Hindi by default; Bhojpuri and all Indian languages available anytime
+  const [lang, setLang] = useState<Language>('hi');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('market');
+
+  // Persistent authenticated user (restored automatically from HttpOnly session cookie on load)
+  const [user, setUser] = useState<UserAccount | null>(null);
+  const [bootLoading, setBootLoading] = useState(true);
+
+  // Full-screen Auth view state (Register Customer / Register Employee / Login Existing Account)
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
+  const [authInitialRole, setAuthInitialRole] = useState<'customer' | 'employee'>('customer');
+  const [authLoginOnly, setAuthLoginOnly] = useState(false);
+
+  // Search, location (100% free phone GPS + Haversine + pincode + OpenStreetMap) & category navigation
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDistrict, setSelectedDistrict] = useState('');
+  const [selectedPincode, setSelectedPincode] = useState('');
+  const [userPoint, setUserPoint] = useState<GeoPoint>(DEFAULT_INDIA_CENTER);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [deepLinkServiceCat, setDeepLinkServiceCat] = useState<EmployeeCategory | null>(null);
+  const [deepLinkVehicleGroup, setDeepLinkVehicleGroup] = useState<VehicleMainGroupId | null>(null);
+  const [deepLinkVehicleSubId, setDeepLinkVehicleSubId] = useState<string | null>(null);
+  const [navigatedFromHome, setNavigatedFromHome] = useState(false);
+
+  // Core data from server
+  const [categories, setCategories] = useState<ShopCategory[]>([]);
+  const [shops, setShops] = useState<UserAccount[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [allCatalogShops, setAllCatalogShops] = useState<UserAccount[]>([]);
+  const [allCatalogProducts, setAllCatalogProducts] = useState<Product[]>([]);
+  const [providers, setProviders] = useState<UserAccount[]>([]);
+  const [myProducts, setMyProducts] = useState<Product[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [bookings, setBookings] = useState<ServiceBooking[]>([]);
+  const [tokens, setTokens] = useState<QueueToken[]>([]);
+  const [ledger, setLedger] = useState<PaymentLedgerEntry[]>([]);
+  const [complaints, setComplaints] = useState<Complaint[]>([]);
+  const [subscriptionConfig, setSubscriptionConfig] = useState<SubscriptionConfig>({
+    mode: 'ON',
+    defaultMonthlyFee: 100,
+    categoryFees: {},
+    updatedAt: '',
+  });
+  const [subscriptionPayee, setSubscriptionPayee] = useState<SubscriptionPayeeInfo | null>(null);
+  const [paymentGatewayConfigured, setPaymentGatewayConfigured] = useState(false);
+
+  // Shopping Cart
+  const [cart, setCart] = useState<CartItem[]>([]);
+
+  // Favorites / Like List (for BOTH Shops & Products)
+  const [favoriteShopIds, setFavoriteShopIds] = useState<string[]>([]);
+  const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
+  const [showFavoritesModal, setShowFavoritesModal] = useState(false);
+  const [providerProducts, setProviderProducts] = useState<Product[]>([]);
+  const [deepLinkShopId, setDeepLinkShopId] = useState<string | null>(null);
+  const [deepLinkProduct, setDeepLinkProduct] = useState<Product | null>(null);
+
+  // Voice Search & Fast 1-2s Text-to-Speech
+  const {
+    isListening,
+    isSpeaking,
+    voiceError,
+    setVoiceError,
+    startListening,
+    stopListening,
+    speak,
+    stopSpeaking,
+  } = useVoice(lang);
+
+  const fetchBootstrap = useCallback(async () => {
+    try {
+      const boot = await apiRequest<{
+        user: UserAccount | null;
+        categories: ShopCategory[];
+        subscriptionConfig: SubscriptionConfig;
+        subscriptionPayee?: SubscriptionPayeeInfo | null;
+        stats: { activeShopCount: number; activeProviderCount: number; totalProducts: number };
+        integrations: { paymentGatewayConfigured: boolean };
+      }>('/api/bootstrap');
+      setUser(boot.user);
+      if (!boot.user) {
+        setInMemoryToken(null);
+      }
+      if (boot.user?.address) {
+        const pt = resolveAddressPoint(boot.user.address);
+        if (pt) setUserPoint(pt);
+        if (boot.user.address.pincode) setSelectedPincode(boot.user.address.pincode);
+      }
+      setCategories(boot.categories);
+      setSubscriptionConfig(boot.subscriptionConfig);
+      setSubscriptionPayee(boot.subscriptionPayee || null);
+      setPaymentGatewayConfigured(Boolean(boot.integrations?.paymentGatewayConfigured));
+    } catch {
+      // keep existing state if offline
+    } finally {
+      setBootLoading(false);
+    }
+  }, []);
+
+  const fetchCatalog = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (selectedCategoryId) qs.set('categoryId', selectedCategoryId);
+      if (searchQuery.trim()) qs.set('q', searchQuery.trim());
+      if (selectedDistrict.trim()) qs.set('district', selectedDistrict.trim());
+
+      const [shopRes, provRes] = await Promise.all([
+        apiRequest<{ shops: UserAccount[]; products: Product[] }>(`/api/shops?${qs.toString()}`),
+        apiRequest<{ providers: UserAccount[]; providerProducts?: Product[] }>(`/api/providers?${qs.toString()}`),
+      ]);
+      const provProds = provRes.providerProducts || [];
+      setShops(shopRes.shops);
+      setProducts(shopRes.products);
+      setProviders(provRes.providers);
+      setProviderProducts(provProds);
+      const combinedProducts = [...shopRes.products, ...provProds];
+      if (!selectedCategoryId && !searchQuery.trim() && !selectedDistrict.trim()) {
+        setAllCatalogShops(shopRes.shops);
+        setAllCatalogProducts(combinedProducts);
+      } else {
+        setAllCatalogShops((prev) => {
+          const map = new Map(prev.map((s) => [s.id, s]));
+          for (const s of shopRes.shops) map.set(s.id, s);
+          return Array.from(map.values());
+        });
+        setAllCatalogProducts((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          for (const p of combinedProducts) map.set(p.id, p);
+          return Array.from(map.values());
+        });
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, [selectedCategoryId, searchQuery, selectedDistrict]);
+
+  const fetchUserData = useCallback(async (currentUser: UserAccount | null) => {
+    if (!currentUser) {
+      setOrders([]);
+      setBookings([]);
+      setTokens([]);
+      setLedger([]);
+      setComplaints([]);
+      setMyProducts([]);
+      return;
+    }
+    try {
+      const reqs: Promise<any>[] = [
+        apiRequest<{ orders: Order[] }>('/api/orders'),
+        apiRequest<{ bookings: ServiceBooking[] }>('/api/bookings'),
+        apiRequest<{ ledger: PaymentLedgerEntry[] }>('/api/ledger'),
+        apiRequest<{ complaints: Complaint[] }>('/api/complaints'),
+        apiRequest<{ tokens: QueueToken[] }>('/api/tokens'),
+      ];
+      if (currentUser.role === 'employee') {
+        reqs.push(apiRequest<{ products: Product[] }>('/api/my-products'));
+      }
+      const results = await Promise.all(reqs);
+      setOrders(results[0].orders || []);
+      setBookings(results[1].bookings || []);
+      setLedger(results[2].ledger || []);
+      setComplaints(results[3].complaints || []);
+      setTokens(results[4].tokens || []);
+      if (results[5]) setMyProducts(results[5].products || []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBootstrap();
+  }, [fetchBootstrap]);
+
+  useEffect(() => {
+    fetchCatalog();
+  }, [fetchCatalog]);
+
+  useEffect(() => {
+    if (activeTab === 'market' || activeTab === 'services' || activeTab === 'vehicles') {
+      fetchCatalog();
+    }
+  }, [activeTab, fetchCatalog]);
+
+  useEffect(() => {
+    fetchUserData(user);
+  }, [user, fetchUserData]);
+
+  // Restore and merge Favorites / Like List from localStorage + authenticated user profile
+  const favStorageKey = `dafaibazaar_favorites_${user?.id || 'guest'}`;
+
+  useEffect(() => {
+    let localShops: string[] = [];
+    let localProducts: string[] = [];
+    try {
+      const raw = window.localStorage.getItem(favStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.shopIds)) {
+          localShops = parsed.shopIds.filter((v: unknown): v is string => typeof v === 'string');
+        }
+        if (Array.isArray(parsed?.productIds)) {
+          localProducts = parsed.productIds.filter((v: unknown): v is string => typeof v === 'string');
+        }
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
+    const serverShops = Array.isArray(user?.favoriteShopIds) ? user.favoriteShopIds : [];
+    const serverProducts = Array.isArray(user?.favoriteProductIds) ? user.favoriteProductIds : [];
+    const mergedShops = Array.from(new Set([...serverShops, ...localShops]));
+    const mergedProducts = Array.from(new Set([...serverProducts, ...localProducts]));
+    setFavoriteShopIds(mergedShops);
+    setFavoriteProductIds(mergedProducts);
+  }, [favStorageKey, user?.id, user?.favoriteShopIds, user?.favoriteProductIds]);
+
+  const persistFavorites = useCallback(
+    (nextShops: string[], nextProducts: string[]) => {
+      try {
+        window.localStorage.setItem(
+          favStorageKey,
+          JSON.stringify({ shopIds: nextShops, productIds: nextProducts })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      if (user) {
+        apiRequest<{ user: UserAccount }>('/api/profile', {
+          method: 'PATCH',
+          body: {
+            favoriteShopIds: nextShops,
+            favoriteProductIds: nextProducts,
+          },
+        }).catch(() => {});
+      }
+    },
+    [favStorageKey, user]
+  );
+
+  const handleToggleFavoriteShop = useCallback(
+    (shopId: string) => {
+      setFavoriteShopIds((prev) => {
+        const next = prev.includes(shopId) ? prev.filter((id) => id !== shopId) : [shopId, ...prev];
+        persistFavorites(next, favoriteProductIds);
+        return next;
+      });
+    },
+    [favoriteProductIds, persistFavorites]
+  );
+
+  const handleToggleFavoriteProduct = useCallback(
+    (productId: string) => {
+      setFavoriteProductIds((prev) => {
+        const next = prev.includes(productId) ? prev.filter((id) => id !== productId) : [productId, ...prev];
+        persistFavorites(favoriteShopIds, next);
+        return next;
+      });
+    },
+    [favoriteShopIds, persistFavorites]
+  );
+
+  const handleConsumeDeepLink = useCallback(() => {
+    setDeepLinkShopId(null);
+    setDeepLinkProduct(null);
+  }, []);
+
+  const refreshAll = useCallback(() => {
+    fetchBootstrap();
+    fetchCatalog();
+    fetchUserData(user);
+  }, [fetchBootstrap, fetchCatalog, fetchUserData, user]);
+
+  // Inside-app login trigger: strictly login-only so Register NEVER reappears inside the app!
+  const handleOpenInsideLogin = () => {
+    setAuthInitialMode('login');
+    setAuthInitialRole('customer');
+    setAuthLoginOnly(true);
+    setAuthOpen(true);
+  };
+
+  // Opening-screen 1: "पहले से अकाउंट है" -> Login modal
+  const handleGateExistingAccount = () => {
+    setAuthInitialMode('login');
+    setAuthInitialRole('customer');
+    setAuthLoginOnly(true);
+    setAuthOpen(true);
+  };
+
+  // Opening-screen 2: "ग्राहक का अकाउंट" -> Customer account registration
+  const handleGateCustomerAccount = () => {
+    setAuthInitialMode('register');
+    setAuthInitialRole('customer');
+    setAuthLoginOnly(false);
+    setAuthOpen(true);
+  };
+
+  // Opening-screen 3: "कर्मचारी का अकाउंट" -> Employee account registration (all 33 categories)
+  const handleGateEmployeeAccount = () => {
+    setAuthInitialMode('register');
+    setAuthInitialRole('employee');
+    setAuthLoginOnly(false);
+    setAuthOpen(true);
+  };
+
+  const handleAuthSuccess = (loggedUser: UserAccount) => {
+    setUser(loggedUser);
+    setSelectedDistrict('');
+    setSearchQuery('');
+    setSelectedCategoryId(null);
+    const pt = resolveAddressPoint(loggedUser.address);
+    if (pt) setUserPoint(pt);
+    if (loggedUser.address?.pincode) setSelectedPincode(loggedUser.address.pincode);
+    setAuthOpen(false);
+    if (loggedUser.role === 'employee') {
+      setActiveTab('dashboard');
+    } else if (loggedUser.role === 'master_admin' || loggedUser.role === 'sub_admin') {
+      setActiveTab('admin');
+    } else {
+      setActiveTab('market');
+    }
+    fetchCatalog();
+    fetchUserData(loggedUser);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setInMemoryToken(null);
+    setUser(null);
+    setAuthOpen(false);
+    setShowFavoritesModal(false);
+    setOrders([]);
+    setBookings([]);
+    setTokens([]);
+    setLedger([]);
+    setComplaints([]);
+    setMyProducts([]);
+    setActiveTab('market');
+  };
+
+  const handleAddToCart = (product: Product) => {
+    if (user && product.shopkeeperId === user.id) return;
+    setCart((prev) => {
+      const existing = prev.find((c) => c.product.id === product.id);
+      if (existing) {
+        return prev.map((c) => (c.product.id === product.id ? { ...c, qty: c.qty + 1 } : c));
+      }
+      return [...prev, { product, qty: 1 }];
+    });
+  };
+
+  const handleUpdateCartQty = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((c) => (c.product.id === productId ? { ...c, qty: c.qty + delta } : c))
+        .filter((c) => c.qty > 0)
+    );
+  };
+
+  const handleSpeakSummary = () => {
+    if (lang === 'bho') {
+      speak(
+        `दफाई बाज़ार में राउर स्वागत बा। हर गाँव के दुकान, हर शहर के दफाई बाज़ार। ऊपर होम स्क्रीन, सेवा, वाहन, ऑर्डर आ Account के विकल्प उपलब्ध बा।`
+      );
+    } else if (isIndicLanguage(lang)) {
+      speak(
+        `${t(lang, 'brandShort')} — ${t(lang, 'tagline')}. ऊपर होम स्क्रीन, सेवा, वाहन, ऑर्डर और Account के सभी विकल्प उपलब्ध हैं।`
+      );
+    } else {
+      speak(
+        `Welcome to DafaiBazaar. Every village shop, every city's DafaiBazaar. Browse Home Screen, Services, Vehicles, Orders, and Account above.`
+      );
+    }
+  };
+
+  const handleSpeakWelcomeGate = () => {
+    if (lang === 'bho') {
+      speak(
+        `दफाई बाज़ार में स्वागत बा। आगे बढ़े खातिर चुनीं: ग्राहक का अकाउंट बनाएं, कर्मचारी का अकाउंट बनाएं, भा पहले से अकाउंट है।`
+      );
+    } else if (isIndicLanguage(lang)) {
+      speak(
+        `दफाई बाज़ार में आपका स्वागत है। आगे बढ़ने के लिए चुनें: ग्राहक का अकाउंट बनाएं, कर्मचारी का अकाउंट बनाएं, या पहले से अकाउंट है।`
+      );
+    } else {
+      speak(
+        `Welcome to DafaiBazaar. Choose an option to continue: Create Customer Account, Create Employee Account, or Already Have an Account.`
+      );
+    }
+  };
+
+  const totalCartCount = cart.reduce((acc, c) => acc + c.qty, 0);
+  const incomingOrderCount =
+    user?.role === 'employee'
+      ? orders.filter((o) => o.shopkeeperId === user.id || o.deliveryPartnerId === user.id).length +
+        bookings.filter((b) => b.providerId === user.id).length
+      : 0;
+
+  // Show clean loading state briefly while restoring persistent session cookie
+  if (bootLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
+        {t(lang, 'loadingApp')}
+      </div>
+    );
+  }
+
+  // Strict Entry Gate: NO entry inside the app without completing Registration or Login!
+  if (!user) {
+    if (activeTab === 'admin') {
+      return (
+        <div
+          dir={getLanguageMeta(lang).dir || 'ltr'}
+          className="min-h-screen flex flex-col bg-slate-50 text-slate-900"
+        >
+          <MasterAdminPanel
+            lang={lang}
+            user={null}
+            onAdminAuthenticated={handleAuthSuccess}
+            onLogout={handleLogout}
+            onGlobalRefresh={refreshAll}
+            onBack={() => setActiveTab('market')}
+          />
+        </div>
+      );
+    }
+
+    if (authOpen) {
+      return (
+        <AuthModal
+          lang={lang}
+          categories={categories}
+          initialMode={authInitialMode}
+          initialRole={authInitialRole}
+          loginOnly={authLoginOnly}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={handleAuthSuccess}
+        />
+      );
+    }
+
+    return (
+      <WelcomeGate
+        lang={lang}
+        onChangeLang={setLang}
+        isSpeaking={isSpeaking}
+        onSpeakWelcome={handleSpeakWelcomeGate}
+        onStopSpeaking={stopSpeaking}
+        onClickExistingAccount={handleGateExistingAccount}
+        onClickCustomerAccount={handleGateCustomerAccount}
+        onClickEmployeeAccount={handleGateEmployeeAccount}
+        onOpenAdmin={() => setActiveTab('admin')}
+      />
+    );
+  }
+
+  // Full Inside App (ZERO Register buttons anywhere inside!)
+  return (
+    <div
+      dir={getLanguageMeta(lang).dir || 'ltr'}
+      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 pb-16 md:pb-0"
+    >
+      <TopBar
+        lang={lang}
+        onChangeLang={setLang}
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          setDeepLinkServiceCat(null);
+          setDeepLinkVehicleGroup(null);
+          setDeepLinkVehicleSubId(null);
+          setNavigatedFromHome(false);
+          if (tab === 'market') setSelectedCategoryId(null);
+        }}
+        user={user}
+        cartCount={totalCartCount}
+        incomingOrderCount={incomingOrderCount}
+      />
+
+      {activeTab !== 'admin' && (
+        <ActionToolbar
+          lang={lang}
+          searchQuery={searchQuery}
+          onChangeSearch={setSearchQuery}
+          onSubmitSearch={(q) => {
+            setSearchQuery(q);
+            if (activeTab !== 'market' && activeTab !== 'services' && activeTab !== 'vehicles') {
+              setActiveTab('market');
+            }
+          }}
+          selectedDistrict={selectedDistrict}
+          onChangeDistrict={setSelectedDistrict}
+          userPoint={userPoint}
+          onChangeUserPoint={setUserPoint}
+          selectedPincode={selectedPincode}
+          onChangePincode={setSelectedPincode}
+          isListening={isListening}
+          isSpeaking={isSpeaking}
+          voiceError={voiceError}
+          onClearVoiceError={() => setVoiceError(null)}
+          onStartVoice={() =>
+            startListening((spokenText) => {
+              setSearchQuery(spokenText);
+            })
+          }
+          onStopVoice={stopListening}
+          onSpeakSummary={handleSpeakSummary}
+          onStopSpeaking={stopSpeaking}
+          favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
+          onOpenFavorites={() => setShowFavoritesModal(true)}
+        />
+      )}
+
+      <main className="flex-1">
+        {activeTab === 'market' && (
+          <MarketplaceView
+            lang={lang}
+            user={user}
+            categories={categories}
+            shops={shops}
+            providers={providers}
+            products={products}
+            selectedCategoryId={selectedCategoryId}
+            onSelectCategory={setSelectedCategoryId}
+            onOpenHomeServiceCategory={(catId) => {
+              setDeepLinkServiceCat(catId);
+              setDeepLinkVehicleGroup(null);
+              setDeepLinkVehicleSubId(null);
+              setNavigatedFromHome(true);
+              setActiveTab('services');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenHomeVehicleTarget={(groupId, subId = null) => {
+              setDeepLinkServiceCat(null);
+              setDeepLinkVehicleGroup(groupId);
+              setDeepLinkVehicleSubId(subId || null);
+              setNavigatedFromHome(true);
+              setActiveTab('vehicles');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            searchQuery={searchQuery}
+            onClearSearch={() => setSearchQuery('')}
+            cart={cart}
+            onAddToCart={handleAddToCart}
+            onUpdateCartQty={handleUpdateCartQty}
+            onSpeak={speak}
+            userPoint={userPoint}
+            favoriteShopIds={favoriteShopIds}
+            favoriteProductIds={favoriteProductIds}
+            onToggleFavoriteShop={handleToggleFavoriteShop}
+            onToggleFavoriteProduct={handleToggleFavoriteProduct}
+            deepLinkShopId={deepLinkShopId}
+            deepLinkProduct={deepLinkProduct}
+            onConsumeDeepLink={handleConsumeDeepLink}
+            onRefreshData={refreshAll}
+          />
+        )}
+
+        {(activeTab === 'services' || activeTab === 'vehicles') && (
+          <ServicesAndVehiclesView
+            mode={activeTab}
+            lang={lang}
+            user={user}
+            providers={providers}
+            providerProducts={providerProducts}
+            cart={cart}
+            onAddToCart={handleAddToCart}
+            onUpdateCartQty={handleUpdateCartQty}
+            userPoint={userPoint}
+            initialServiceCat={deepLinkServiceCat}
+            initialVehicleGroup={deepLinkVehicleGroup}
+            initialVehicleSubId={deepLinkVehicleSubId}
+            cameFromHome={navigatedFromHome}
+            searchQuery={searchQuery}
+            onOpenAuth={handleOpenInsideLogin}
+            onBookingCreated={refreshAll}
+            onSpeak={speak}
+            onBackToHome={() => {
+              setDeepLinkServiceCat(null);
+              setDeepLinkVehicleGroup(null);
+              setDeepLinkVehicleSubId(null);
+              setNavigatedFromHome(false);
+              setSelectedCategoryId(null);
+              setActiveTab('market');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {activeTab === 'orders' && (
+          <CartAndOrdersView
+            lang={lang}
+            user={user}
+            shops={[...shops, ...providers.filter((p) => !shops.some((s) => s.id === p.id))]}
+            cart={cart}
+            onUpdateCartQty={handleUpdateCartQty}
+            onClearCart={() => setCart([])}
+            orders={orders}
+            bookings={bookings}
+            tokens={tokens}
+            complaints={complaints}
+            onRefreshData={refreshAll}
+            onOpenAuth={handleOpenInsideLogin}
+            onSpeak={speak}
+            paymentGatewayConfigured={paymentGatewayConfigured}
+            onBackToHome={() => {
+              setSelectedCategoryId(null);
+              setActiveTab('market');
+            }}
+          />
+        )}
+
+        {activeTab === 'dashboard' && (
+          <EmployeeDashboard
+            lang={lang}
+            user={user}
+            categories={categories}
+            subscriptionConfig={subscriptionConfig}
+            subscriptionPayee={subscriptionPayee}
+            myProducts={myProducts}
+            orders={orders}
+            bookings={bookings}
+            tokens={tokens}
+            ledger={ledger}
+            onRefreshAll={refreshAll}
+            onUserUpdated={(updated) => {
+              setUser(updated);
+              fetchCatalog();
+            }}
+            onLogout={handleLogout}
+            onOpenAuth={handleOpenInsideLogin}
+            paymentGatewayConfigured={paymentGatewayConfigured}
+            onBackToHome={() => {
+              setSelectedCategoryId(null);
+              setActiveTab('market');
+            }}
+          />
+        )}
+
+        {activeTab === 'admin' && (
+          <MasterAdminPanel
+            lang={lang}
+            user={user}
+            onAdminAuthenticated={handleAuthSuccess}
+            onLogout={handleLogout}
+            onGlobalRefresh={refreshAll}
+            onBack={() => setActiveTab('market')}
+          />
+        )}
+      </main>
+
+      {/* Quiet, clean Footer (NO Register buttons!) */}
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+          <div>
+            <span className="font-bold text-slate-800">{t(lang, 'brandShort')}</span> —{' '}
+            {t(lang, 'tagline')} ·{' '}
+            {isIndicLanguage(lang)
+              ? 'ग्राहक ₹0 मुफ्त · 0% ऑर्डर कमीशन'
+              : 'Free for Customers · 0% Commission'}
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategoryId(null);
+                setActiveTab('market');
+              }}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              {t(lang, 'navMarket')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeepLinkServiceCat(null);
+                setDeepLinkVehicleGroup(null);
+                setDeepLinkVehicleSubId(null);
+                setNavigatedFromHome(false);
+                setActiveTab('services');
+              }}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              {t(lang, 'navServices')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeepLinkServiceCat(null);
+                setDeepLinkVehicleGroup(null);
+                setDeepLinkVehicleSubId(null);
+                setNavigatedFromHome(false);
+                setActiveTab('vehicles');
+              }}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              {t(lang, 'navVehicles')}
+            </button>
+            <button
+              type="button"
+              onClick={() => (user ? setActiveTab('dashboard') : handleOpenInsideLogin())}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              {t(lang, 'navAccount')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              Master Admin
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {showFavoritesModal && (
+        <FavoritesModal
+          lang={lang}
+          user={user}
+          favoriteShopIds={favoriteShopIds}
+          favoriteProductIds={favoriteProductIds}
+          shops={allCatalogShops.length > 0 ? allCatalogShops : shops}
+          products={allCatalogProducts.length > 0 ? allCatalogProducts : products}
+          cart={cart}
+          userPoint={userPoint}
+          onClose={() => setShowFavoritesModal(false)}
+          onRemoveShop={handleToggleFavoriteShop}
+          onRemoveProduct={handleToggleFavoriteProduct}
+          onOpenShop={(shopId) => {
+            setShowFavoritesModal(false);
+            if (allCatalogShops.length > 0) setShops(allCatalogShops);
+            if (allCatalogProducts.length > 0) setProducts(allCatalogProducts);
+            setSearchQuery('');
+            setSelectedCategoryId(null);
+            setActiveTab('market');
+            setDeepLinkProduct(null);
+            setDeepLinkShopId(shopId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenProduct={(prod) => {
+            setShowFavoritesModal(false);
+            if (allCatalogShops.length > 0) setShops(allCatalogShops);
+            if (allCatalogProducts.length > 0) setProducts(allCatalogProducts);
+            setSearchQuery('');
+            setSelectedCategoryId(null);
+            setActiveTab('market');
+            setDeepLinkShopId(null);
+            setDeepLinkProduct(prod);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onAddToCart={handleAddToCart}
+          onUpdateCartQty={handleUpdateCartQty}
+        />
+      )}
+
+      {authOpen && (
+        <AuthModal
+          lang={lang}
+          categories={categories}
+          initialMode={authInitialMode}
+          initialRole={authInitialRole}
+          loginOnly={authLoginOnly}
+          onClose={() => setAuthOpen(false)}
+          onSuccess={handleAuthSuccess}
+        />
+      )}
+    </div>
+  );
+}

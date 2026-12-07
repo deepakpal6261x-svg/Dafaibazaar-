@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480">
+  <rect width="640" height="480" fill="#FEF9C3"/>
+  <rect x="36" y="36" width="568" height="408" rx="24" fill="#FFFFFF" fill-opacity="0.88" stroke="#854D0E" stroke-opacity="0.22" stroke-width="3"/>
+  <circle cx="320" cy="186" r="68" fill="#854D0E" fill-opacity="0.12"/>
+  <rect x="278" y="150" width="84" height="72" rx="14" fill="none" stroke="#854D0E" stroke-width="6"/>
+  <circle cx="320" cy="186" r="18" fill="none" stroke="#854D0E" stroke-width="6"/>
+  <circle cx="348" cy="166" r="4" fill="#854D0E"/>
+  <text x="320" y="302" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="700" fill="#854D0E">कच्ची घानी सरसों तेल</text>
+  <text x="320" y="344" text-anchor="middle" font-family="sans-serif" font-size="19" fill="#475569">1 लीटर बोतल · शुद्ध घानी</text>
+  <text x="320" y="408" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#64748B">दुकानदार कैमरा फ़ोटो · DafaiBazaar (दफाई बाज़ार)</text>
+</svg>

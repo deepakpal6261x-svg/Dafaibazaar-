@@ -1,0 +1,313 @@
+{
+  "masterAdminPinHash": "428f0d7ad1f575fdc5cef9caf9b280b05817160c1c0435c4349e0c20680b20b9",
+  "masterAdminPinSalt": "e7f6486344ed5ac7662c41d2ecbadb96",
+  "users": [
+    {
+      "id": "master_admin_root",
+      "name": "Master Admin (DafaiBazaar)",
+      "mobile": "",
+      "role": "master_admin",
+      "address": {
+        "state": "",
+        "district": "",
+        "city": "",
+        "village": ""
+      },
+      "status": "active",
+      "createdAt": "2026-11-24T22:36:38.511Z",
+      "pinHash": "9942dad0c94c4b4c66fdb21234a25eb6071a481dd2558596e6e240b4a7e3c60e",
+      "pinSalt": "57ea62c5543563776c9fb064b8c2d12f"
+    }
+  ],
+  "sessions": [
+    {
+      "token": "0ace918a91aad1df6ec30bc202cbe245a774507cef1b8c80b347c8c663ed5995",
+      "userId": "master_admin_root",
+      "role": "master_admin",
+      "createdAt": "2026-11-24T22:36:45.016Z"
+    },
+    {
+      "token": "665a8e938dec4b833f4fcaa619eb93b7a4d9efe070ce6bf61b95f4c5b09ed499",
+      "userId": "master_admin_root",
+      "role": "master_admin",
+      "createdAt": "2026-11-25T00:06:53.640Z"
+    },
+    {
+      "token": "85a5eb71a92697f8666708d94e8b76eebb52c9220ddb94f4d83a2b8ef8f74b77",
+      "userId": "master_admin_root",
+      "role": "master_admin",
+      "createdAt": "2026-11-25T00:59:07.158Z"
+    }
+  ],
+  "categories": [
+    {
+      "id": "kirana",
+      "nameHi": "किराना और राशन",
+      "nameEn": "Kirana & Ration",
+      "sampleDescriptionHi": "चावल, आटा, दाल, सरसों तेल, मसाले, चीनी, साबुन",
+      "sampleDescriptionEn": "Rice, flour, dal, mustard oil, spices, daily ration",
+      "sampleImage": "/src/assets/images/cat_kirana_v2.jpg",
+      "accentColor": "#047857",
+      "iconName": "ShoppingBasket"
+    },
+    {
+      "id": "vegetables_fruits",
+      "nameHi": "सब्जियाँ और फल",
+      "nameEn": "Vegetables & Fruits",
+      "sampleDescriptionHi": "ताज़े टमाटर, प्याज, आलू, भिंडी, केला, आम, मौसमी फल",
+      "sampleDescriptionEn": "Fresh farm vegetables, seasonal fruits, leafy greens",
+      "sampleImage": "/src/assets/images/cat_vegetables_fruits_1795558714361.jpg",
+      "accentColor": "#15803d",
+      "iconName": "Apple"
+    },
+    {
+      "id": "sweets_bakery",
+      "nameHi": "खाना, नाश्ता, समोसा और मिठाई",
+      "nameEn": "Food, Snacks, Samosa & Sweets",
+      "sampleDescriptionHi": "समोसा, कचौड़ी, चाय, चाट, मिठाई, केक, बिरयानी, होटल थाली व ताज़ा खाना बनाने वाली सभी दुकानें",
+      "sampleDescriptionEn": "Samosa, kachori, tea, chaat, sweets, bakery, biryani, restaurant meals & snacks shops",
+      "sampleImage": "/src/assets/images/cat_sweets_snacks_1795558723519.jpg",
+      "accentColor": "#c2410c",
+      "iconName": "CakeSlice"
+    },
+    {
+      "id": "cosmetics_shringar",
+      "nameHi": "कॉस्मेटिक और श्रृंगार सामग्री",
+      "nameEn": "Cosmetics & Shringar",
+      "sampleDescriptionHi": "चूड़ी, कंगन, बिंदी, सिंदूर, काजल, लिपस्टिक, मेकअप किट, क्रीम, झुमके, मेहंदी",
+      "sampleDescriptionEn": "Bangles, bindi, sindoor, kajal, lipstick, makeup kit, jhumka, mehndi, bridal shringar",
+      "sampleImage": "/src/assets/images/cat_cosmetics_shringar_1795558713144.jpg",
+      "accentColor": "#be185d",
+      "iconName": "Sparkles"
+    },
+    {
+      "id": "milk_dairy",
+      "nameHi": "दूध और डेयरी",
+      "nameEn": "Milk & Dairy",
+      "sampleDescriptionHi": "ताज़ा दूध, दही, पनीर, देसी घी, मक्खन, छाछ",
+      "sampleDescriptionEn": "Fresh milk, curd, paneer, desi ghee, butter",
+      "sampleImage": "/src/assets/images/indian_milk_dairy_1795694350444.jpg",
+      "accentColor": "#0284c7",
+      "iconName": "Milk"
+    },
+    {
+      "id": "clothing",
+      "nameHi": "कपड़े",
+      "nameEn": "Clothing",
+      "sampleDescriptionHi": "साड़ी, सूट, कुर्ता-पाजामा, शर्ट, जींस, बच्चों के कपड़े",
+      "sampleDescriptionEn": "Sarees, suits, kurta, shirts, jeans, kids wear",
+      "sampleImage": "/src/assets/images/indian_clothing_shop_1795694442584.jpg",
+      "accentColor": "#1d4ed8",
+      "iconName": "Shirt"
+    },
+    {
+      "id": "footwear",
+      "nameHi": "जूते और चप्पल",
+      "nameEn": "Footwear",
+      "sampleDescriptionHi": "चप्पल, सैंडल, स्कूल शूज, स्पोर्ट्स जूते, जूती",
+      "sampleDescriptionEn": "Slippers, sandals, school shoes, sports shoes",
+      "sampleImage": "/src/assets/images/indian_footwear_shop_1795694440884.jpg",
+      "accentColor": "#4338ca",
+      "iconName": "Footprints"
+    },
+    {
+      "id": "mobile_electronics",
+      "nameHi": "मोबाइल और इलेक्ट्रॉनिक्स",
+      "nameEn": "Mobile & Electronics",
+      "sampleDescriptionHi": "स्मार्टफोन, चार्जर, ईयरफोन, पंखा, बल्ब, टीवी, तार",
+      "sampleDescriptionEn": "Smartphones, chargers, LED bulbs, fans, cables",
+      "sampleImage": "/src/assets/images/indian_electronics_shop_1795694443020.jpg",
+      "accentColor": "#0369a1",
+      "iconName": "Smartphone"
+    },
+    {
+      "id": "medical_store",
+      "nameHi": "मेडिकल स्टोर",
+      "nameEn": "Medical Store",
+      "sampleDescriptionHi": "दवाइयाँ, प्राथमिक चिकित्सा, पट्टी, ओआरएस, बेबी केयर",
+      "sampleDescriptionEn": "Medicines, first aid, ORS, healthcare essentials",
+      "sampleImage": "/src/assets/images/indian_medical_store_1795694443306.jpg",
+      "accentColor": "#dc2626",
+      "iconName": "Cross"
+    },
+    {
+      "id": "furniture_hardware",
+      "nameHi": "फर्नीचर और हार्डवेयर",
+      "nameEn": "Furniture & Hardware",
+      "sampleDescriptionHi": "कुर्सी, मेज, पलंग, ताला, नल, पेंट, कील, औजार",
+      "sampleDescriptionEn": "Chairs, beds, locks, plumbing hardware, paint, tools",
+      "sampleImage": "/src/assets/images/indian_furniture_hardware_1795694444456.jpg",
+      "accentColor": "#78350f",
+      "iconName": "Hammer"
+    },
+    {
+      "id": "fish_meat",
+      "nameHi": "मछली, चिकन, अंडे और मांस",
+      "nameEn": "Fish, Chicken, Eggs & Meat",
+      "sampleDescriptionHi": "ताज़ी मछली, चिकन, देसी चिकन, अंडे व मटन की सभी दुकानें",
+      "sampleDescriptionEn": "Fresh fish, chicken, farm eggs & mutton shops",
+      "sampleImage": "/src/assets/images/indian_fish_meat_shop_1795694581714.jpg",
+      "accentColor": "#9f1239",
+      "iconName": "Fish"
+    },
+    {
+      "id": "paan_shop",
+      "nameHi": "पान दुकान",
+      "nameEn": "Paan Shop",
+      "sampleDescriptionHi": "मीठा पान, सादा पान, सुपारी, माउथ फ्रेशनर",
+      "sampleDescriptionEn": "Meetha paan, sada paan, mouth freshener",
+      "sampleImage": "/src/assets/images/cat_paan_shop.jpg",
+      "accentColor": "#166534",
+      "iconName": "Leaf"
+    },
+    {
+      "id": "cement_shop",
+      "nameHi": "सीमेंट और बिल्डिंग सामान",
+      "nameEn": "Cement & Building",
+      "sampleDescriptionHi": "सीमेंट बोरी, सरिया, बालू, गिट्टी, ईंट",
+      "sampleDescriptionEn": "Cement bags, steel rods, sand, gravel, bricks",
+      "sampleImage": "/src/assets/images/indian_cement_building_1795694578855.jpg",
+      "accentColor": "#475569",
+      "iconName": "HardHat"
+    },
+    {
+      "id": "books_stationery",
+      "nameHi": "किताबें और स्टेशनरी",
+      "nameEn": "Books & Stationery",
+      "sampleDescriptionHi": "कॉपी, पेन, स्कूल किताबें, बैग, चार्ट पेपर",
+      "sampleDescriptionEn": "Notebooks, pens, textbooks, school bags",
+      "sampleImage": "/src/assets/images/indian_books_stationery_1795694573393.jpg",
+      "accentColor": "#0f766e",
+      "iconName": "BookOpen"
+    },
+    {
+      "id": "jewellery",
+      "nameHi": "ज्वेलरी",
+      "nameEn": "Jewellery",
+      "sampleDescriptionHi": "सोना, चाँदी, पायल, बिछिया, मंगलसूत्र, आर्टिफिशियल गहने",
+      "sampleDescriptionEn": "Gold, silver, anklets, bridal & artificial jewellery",
+      "sampleImage": "/src/assets/images/cat_jewellery.jpg",
+      "accentColor": "#a16207",
+      "iconName": "Gem"
+    },
+    {
+      "id": "farming_seeds",
+      "nameHi": "खेती का सामान / बीज / खाद",
+      "nameEn": "Farming, Seeds & Fertilizer",
+      "sampleDescriptionHi": "उन्नत बीज, खाद, कीटनाशक, स्प्रे पंप, कृषि यंत्र",
+      "sampleDescriptionEn": "Seeds, fertilizer, crop protection, farm tools",
+      "sampleImage": "/src/assets/images/indian_farming_seeds_1795694581269.jpg",
+      "accentColor": "#3f6212",
+      "iconName": "Sprout"
+    },
+    {
+      "id": "auto_parts",
+      "nameHi": "ऑटो पार्ट्स",
+      "nameEn": "Auto Parts",
+      "sampleDescriptionHi": "बाइक-ट्रैक्टर टायर, मोबिल ऑयल, बैटरी, स्पार्क प्लग",
+      "sampleDescriptionEn": "Bike & tractor tyres, engine oil, battery, spare parts",
+      "sampleImage": "/src/assets/images/indian_auto_parts_1795694575705.jpg",
+      "accentColor": "#334155",
+      "iconName": "Cog"
+    },
+    {
+      "id": "utensils_homeware",
+      "nameHi": "बर्तन और घरेलू सामान",
+      "nameEn": "Utensils & Homeware",
+      "sampleDescriptionHi": "स्टील बर्तन, कुकर, कड़ाही, बाल्टी, प्लास्टिक सामान",
+      "sampleDescriptionEn": "Steel utensils, pressure cooker, buckets, homeware",
+      "sampleImage": "/src/assets/images/indian_utensils_shop_1795694577005.jpg",
+      "accentColor": "#0e7490",
+      "iconName": "CookingPot"
+    },
+    {
+      "id": "toys",
+      "nameHi": "खिलौने",
+      "nameEn": "Toys",
+      "sampleDescriptionHi": "बच्चों की साइकिल, गुड़िया, बैट-बॉल, शिक्षाप्रद खिलौने",
+      "sampleDescriptionEn": "Kids cycles, dolls, cricket sets, learning toys",
+      "sampleImage": "/src/assets/images/indian_toys_shop_1795694485953.jpg",
+      "accentColor": "#7c3aed",
+      "iconName": "Gamepad2"
+    },
+    {
+      "id": "all_beauty_parlour_shop",
+      "nameHi": "ऑल ब्यूटी पार्लर काम",
+      "nameEn": "All Beauty Parlour Work",
+      "sampleDescriptionHi": "एक ही जगह/दुकान में ब्राइडल मेकअप, फेशियल, मेहंदी, हेयर स्पा/कटिंग, थ्रेडिंग व सभी ब्यूटी पार्लर काम",
+      "sampleDescriptionEn": "One-stop beauty parlour for bridal makeup, facial, mehndi, hair spa/cut, threading & all parlour work",
+      "sampleImage": "/src/assets/images/indian_beauty_parlour_1795725383604.jpg",
+      "accentColor": "#be185d",
+      "iconName": "Sparkles"
+    },
+    {
+      "id": "all_csc_center_shop",
+      "nameHi": "ऑल CSC सेंटर काम",
+      "nameEn": "All CSC Center Work",
+      "sampleDescriptionHi": "एक ही दुकान में PAN कार्ड, ऑनलाइन फॉर्म, आय/जाति/निवास, सरकारी योजनाएँ, बैंकिंग व प्रिंटिंग के सभी काम",
+      "sampleDescriptionEn": "One-stop CSC center for PAN card, online forms, certificates, govt schemes, banking & printing",
+      "sampleImage": "/src/assets/images/indian_csc_center_1795694350443.jpg",
+      "accentColor": "#0369a1",
+      "iconName": "Monitor"
+    },
+    {
+      "id": "brick_kiln_shop",
+      "nameHi": "ईंट भाड़ा व ईंट बेचने की दुकान",
+      "nameEn": "Brick Kiln & Brick Shop",
+      "sampleDescriptionHi": "लाल ईंट (1 नंबर/2 नंबर), ईंट भाड़ा, ट्रैक्टर-ट्रॉली से ईंट सप्लाई व मकान निर्माण ईंट बिक्री",
+      "sampleDescriptionEn": "Red clay bricks, brick kiln supply, tractor-trolley brick delivery & construction brick shop",
+      "sampleImage": "/src/assets/images/indian_brick_kiln_shop_1795728298177.jpg",
+      "accentColor": "#b45309",
+      "iconName": "HardHat"
+    },
+    {
+      "id": "clay_pot_seller",
+      "nameHi": "घड़ा बेचने वाला",
+      "nameEn": "Clay Pot / Matka Seller",
+      "sampleDescriptionHi": "मिट्टी का ठंडा घड़ा, मटका, सुराही, कुल्हड़, दीया, हाँडी व मिट्टी के बर्तन",
+      "sampleDescriptionEn": "Earthen clay pots, matka, surahi, kulhad, diya & traditional terracotta pottery",
+      "sampleImage": "/src/assets/images/indian_clay_pot_seller_1795728303471.jpg",
+      "accentColor": "#9a3412",
+      "iconName": "CookingPot"
+    },
+    {
+      "id": "water_filter_seller",
+      "nameHi": "पानी फ़िल्टर करके बेचने वाला",
+      "nameEn": "Filtered / RO Water Seller",
+      "sampleDescriptionHi": "शुद्ध RO फ़िल्टर ठंडा पानी, 20 लीटर पानी जार, कैंपर व घर/शादी पानी सप्लाई",
+      "sampleDescriptionEn": "Pure RO filtered drinking water, 20L water jars, chilled campers & home/event supply",
+      "sampleImage": "/src/assets/images/indian_water_filter_seller_1795728303752.jpg",
+      "accentColor": "#0284c7",
+      "iconName": "Droplets"
+    }
+  ],
+  "categoryRequests": [],
+  "products": [],
+  "orders": [],
+  "bookings": [],
+  "ledger": [],
+  "complaints": [],
+  "subscriptionConfig": {
+    "mode": "ON",
+    "defaultMonthlyFee": 100,
+    "categoryFees": {
+      "shopkeeper": 100,
+      "csc_operator": 100,
+      "labour": 100,
+      "vehicle_driver": 100,
+      "cycle_rider": 50,
+      "delivery_partner": 100,
+      "mechanic": 100,
+      "beauty_parlour": 100,
+      "tuition_teacher": 100,
+      "other_provider": 100,
+      "divyang_tricycle_delivery": 50,
+      "boys_salon": 100,
+      "goat_herder": 100,
+      "cow_herder": 100
+    },
+    "updatedAt": "2026-11-24T22:36:38.511Z"
+  },
+  "auditLogs": [],
+  "sessionSigningKey": "eed350b14fb7de1f52c295f12448cacc72dc9112e5f70fa6b2695d3a4c577fd5"
+}

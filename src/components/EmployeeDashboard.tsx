@@ -1,0 +1,2967 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  CreditCard,
+  Edit3,
+  Eye,
+  EyeOff,
+  Image as ImageIcon,
+  Lock,
+  LogOut,
+  Package,
+  Phone,
+  PhoneOff,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Tag,
+  Ticket,
+  Trash2,
+  Truck,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  EMPLOYEE_ROLES,
+  ORDER_TIMELINE_STEPS,
+  SERVICE_SUB_OPTIONS_MAP,
+  SHOP_SUB_OPTIONS_MAP,
+} from '../data/constants';
+import { apiRequest } from '../utils/api';
+import {
+  clampCallingTimeWindow,
+  isAadhaarPhotoAllowedCategory,
+  PLATFORM_CALLING_END,
+  PLATFORM_CALLING_START,
+} from '../utils/contactWindow';
+import { BecomeEmployeeCard } from './BecomeEmployeeCard';
+import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
+import type {
+  EmployeeCategory,
+  Language,
+  Order,
+  OrderStatus,
+  PaymentLedgerEntry,
+  Product,
+  QueueToken,
+  ServiceBooking,
+  ShopCategory,
+  SubscriptionConfig,
+  SubscriptionPayeeInfo,
+  UserAccount,
+} from '../types';
+
+interface EmployeeDashboardProps {
+  lang: Language;
+  user: UserAccount | null;
+  categories: ShopCategory[];
+  subscriptionConfig: SubscriptionConfig;
+  subscriptionPayee?: SubscriptionPayeeInfo | null;
+  myProducts: Product[];
+  orders: Order[];
+  bookings: ServiceBooking[];
+  tokens?: QueueToken[];
+  ledger: PaymentLedgerEntry[];
+  onRefreshAll: () => void;
+  onUserUpdated: (user: UserAccount) => void;
+  onLogout: () => void;
+  onOpenAuth: () => void;
+  paymentGatewayConfigured: boolean;
+  onBackToHome?: () => void;
+}
+
+export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
+  lang,
+  user,
+  categories,
+  subscriptionConfig,
+  subscriptionPayee,
+  myProducts,
+  orders,
+  bookings,
+  tokens = [],
+  ledger,
+  onRefreshAll,
+  onUserUpdated,
+  onLogout,
+  onOpenAuth,
+  onBackToHome,
+}) => {
+  const isHi = lang !== 'en';
+  const isShopkeeper = user?.role === 'employee' && user.employeeCategory === 'shopkeeper';
+  const isDeliveryPartner =
+    user?.role === 'employee' &&
+    (user.employeeCategory === 'delivery_partner' ||
+      user.employeeCategory === 'cycle_rider' ||
+      user.employeeCategory === 'divyang_tricycle_delivery' ||
+      user.employeeCategory === 'thela_delivery');
+  const isEmployee = user?.role === 'employee';
+
+  const [tab, setTab] = useState<'main' | 'orders' | 'bank' | 'profile'>('main');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showSubPayPanel, setShowSubPayPanel] = useState(false);
+  const [subUpiApp, setSubUpiApp] = useState<UpiAppChoice>('PhonePe');
+  const [subUtr, setSubUtr] = useState('');
+  const [subSubmitting, setSubSubmitting] = useState(false);
+
+  // Camera-only Add/Edit Product Modal State
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [capturedPhoto, setCapturedPhoto] = useState<string>('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Product Form fields
+  const [prodName, setProdName] = useState('');
+  const [prodPrice, setProdPrice] = useState('');
+  const [prodMrp, setProdMrp] = useState('');
+  const [prodWeight, setProdWeight] = useState('1 किलो');
+  const [prodDesc, setProdDesc] = useState('');
+  const [prodStock, setProdStock] = useState('20');
+  const [prodAvailable, setProdAvailable] = useState(true);
+  const [savingProd, setSavingProd] = useState(false);
+
+  // Shop / Service Profile Edit state
+  const [shopName, setShopName] = useState(user?.shopProfile?.shopName || '');
+  const [shopCatId, setShopCatId] = useState(user?.shopProfile?.categoryId || 'kirana');
+  const [openTime, setOpenTime] = useState(user?.shopProfile?.openTime || '08:00');
+  const [closeTime, setCloseTime] = useState(user?.shopProfile?.closeTime || '21:00');
+  const [deliveryArea, setDeliveryArea] = useState(user?.shopProfile?.deliveryArea || '');
+  const [codEnabled, setCodEnabled] = useState(user?.shopProfile?.codEnabled ?? true);
+  const [shopIsOpen, setShopIsOpen] = useState(user?.shopProfile?.isOpen !== false);
+  const [savingShopOpen, setSavingShopOpen] = useState(false);
+  const [shopPhoto, setShopPhoto] = useState(user?.shopProfile?.shopPhoto || '');
+  const [shopSubTypes, setShopSubTypes] = useState<string[]>(user?.shopProfile?.subTypes || []);
+
+  // Service profile edit state
+  const [serviceTitle, setServiceTitle] = useState(user?.serviceProfile?.serviceTitle || '');
+  const [rateAmount, setRateAmount] = useState(String(user?.serviceProfile?.rateAmount || 100));
+  const [timings, setTimings] = useState(user?.serviceProfile?.timings || '08:00 - 20:00');
+  const [availability, setAvailability] = useState<'available' | 'busy'>(
+    user?.serviceProfile?.availability || 'available'
+  );
+  const [serviceBio, setServiceBio] = useState(user?.serviceProfile?.bio || '');
+  const [serviceSubTypes, setServiceSubTypes] = useState<string[]>(user?.serviceProfile?.subTypes || []);
+
+  // Self-only Bank / UPI / QR state (for Customer, Employee, Shopkeeper)
+  const [accountHolder, setAccountHolder] = useState(user?.bankUpi?.accountHolder || user?.name || '');
+  const [bankName, setBankName] = useState(user?.bankUpi?.bankName || '');
+  const [accountNumber, setAccountNumber] = useState(user?.bankUpi?.accountNumber || '');
+  const [ifsc, setIfsc] = useState(user?.bankUpi?.ifsc || '');
+  const [branchName, setBranchName] = useState(user?.bankUpi?.branchName || '');
+  const [bankNotes, setBankNotes] = useState(user?.bankUpi?.notes || '');
+  const [upiId, setUpiId] = useState(user?.bankUpi?.upiId || '');
+  const [qrImage, setQrImage] = useState(user?.bankUpi?.qrImage || '');
+  const [showAccNo, setShowAccNo] = useState(false);
+  const [savingBank, setSavingBank] = useState(false);
+
+  // Manual Ledger Entry
+  const [ledDirection, setLedDirection] = useState<'received' | 'sent'>('received');
+  const [ledMethod, setLedMethod] = useState<string>('PhonePe UPI');
+  const [ledAmount, setLedAmount] = useState('');
+  const [ledCounterparty, setLedCounterparty] = useState('');
+  const [ledNote, setLedNote] = useState('');
+  const [savingLedger, setSavingLedger] = useState(false);
+
+  // PIN-Verified Change Mobile Number
+  const [newMobileInput, setNewMobileInput] = useState('');
+  const [mobileChangePin, setMobileChangePin] = useState('');
+  const [showMobilePin, setShowMobilePin] = useState(false);
+  const [savingMobile, setSavingMobile] = useState(false);
+
+  // PIN-Verified Change Category (+ Custom Category Input)
+  const [nextEmpCat, setNextEmpCat] = useState<EmployeeCategory>(user?.employeeCategory || 'shopkeeper');
+  const [nextShopCatId, setNextShopCatId] = useState<string>(user?.shopProfile?.categoryId || categories[0]?.id || 'kirana');
+  const [customCategoryInput, setCustomCategoryInput] = useState<string>(user?.customCategoryName || '');
+  const [categoryChangePin, setCategoryChangePin] = useState('');
+  const [showCatPin, setShowCatPin] = useState(false);
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Employee Call & WhatsApp ON/OFF toggle (Default ON; toggleable anytime)
+  const [contactEnabled, setContactEnabled] = useState<boolean>(user?.contactEnabled !== false);
+  const [savingContactToggle, setSavingContactToggle] = useState(false);
+  const [callingStartTime, setCallingStartTime] = useState<string>(
+    user?.callingStartTime || PLATFORM_CALLING_START
+  );
+  const [callingEndTime, setCallingEndTime] = useState<string>(
+    user?.callingEndTime || PLATFORM_CALLING_END
+  );
+  const [savingCallingTime, setSavingCallingTime] = useState(false);
+
+  // Strict Aadhaar Card Photo ONLY for Rider & Delivery Man (NEVER Aadhaar number, NEVER other categories)
+  const [aadhaarPhoto, setAadhaarPhoto] = useState<string>(user?.privateDocs?.aadhaarPhoto || '');
+  const [savingAadhaarPhoto, setSavingAadhaarPhoto] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setShopName(user.shopProfile?.shopName || '');
+    setShopCatId(user.shopProfile?.categoryId || 'kirana');
+    setOpenTime(user.shopProfile?.openTime || '08:00');
+    setCloseTime(user.shopProfile?.closeTime || '21:00');
+    setDeliveryArea(user.shopProfile?.deliveryArea || '');
+    setCodEnabled(user.shopProfile?.codEnabled ?? true);
+    setShopIsOpen(user.shopProfile?.isOpen !== false);
+    setShopPhoto(user.shopProfile?.shopPhoto || '');
+    setShopSubTypes(user.shopProfile?.subTypes || []);
+
+    setServiceTitle(user.serviceProfile?.serviceTitle || '');
+    setRateAmount(String(user.serviceProfile?.rateAmount || 100));
+    setTimings(user.serviceProfile?.timings || '08:00 - 20:00');
+    setAvailability(user.serviceProfile?.availability || 'available');
+    setServiceBio(user.serviceProfile?.bio || '');
+    setServiceSubTypes(user.serviceProfile?.subTypes || []);
+
+    setAccountHolder(user.bankUpi?.accountHolder || user.name);
+    setBankName(user.bankUpi?.bankName || '');
+    setAccountNumber(user.bankUpi?.accountNumber || '');
+    setIfsc(user.bankUpi?.ifsc || '');
+    setBranchName(user.bankUpi?.branchName || '');
+    setBankNotes(user.bankUpi?.notes || '');
+    setUpiId(user.bankUpi?.upiId || '');
+    setQrImage(user.bankUpi?.qrImage || '');
+
+    setNextEmpCat(user.employeeCategory || 'shopkeeper');
+    setNextShopCatId(user.shopProfile?.categoryId || categories[0]?.id || 'kirana');
+    setCustomCategoryInput(user.customCategoryName || '');
+    setContactEnabled(user.contactEnabled !== false);
+    setCallingStartTime(user.callingStartTime || PLATFORM_CALLING_START);
+    setCallingEndTime(user.callingEndTime || PLATFORM_CALLING_END);
+    setAadhaarPhoto(user.privateDocs?.aadhaarPhoto || '');
+  }, [user, categories]);
+
+  const stopCameraStream = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    return () => stopCameraStream();
+  }, []);
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError(
+        isHi
+          ? 'इस डिवाइस में लाइव कैमरा उपलब्ध नहीं है — नीचे "कैमरा फ़ोटो चुनें" बटन से फ़ोटो खींचें।'
+          : 'Live camera unavailable — use the "Capture / Choose Camera Photo" button below.'
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => undefined);
+        }
+      }, 80);
+    } catch {
+      setCameraError(
+        isHi
+          ? 'कैमरा अनुमति नहीं मिली या कैमरा जुड़ा नहीं है। नीचे कैमरा फ़ोटो विकल्प से फ़ोटो लें।'
+          : 'Camera permission denied or no camera attached. Use the camera capture button below.'
+      );
+    }
+  };
+
+  const captureFromVideo = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const canvas = document.createElement('canvas');
+    const w = Math.min(800, video.videoWidth || 640);
+    const h = Math.round((w * (video.videoHeight || 480)) / (video.videoWidth || 640));
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    setCapturedPhoto(dataUrl);
+    stopCameraStream();
+  };
+
+  const handleFileImageToDataUrl = (file: File, onLoaded: (url: string) => void) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const rawUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 900;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            onLoaded(canvas.toDataURL('image/jpeg', 0.84));
+            return;
+          }
+        } catch {
+          // fallback to rawUrl
+        }
+        onLoaded(rawUrl);
+      };
+      img.onerror = () => onLoaded(rawUrl);
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const openAddProductCamera = (startCameraImmediately = true) => {
+    setEditingProduct(null);
+    setCapturedPhoto('');
+    setProdName('');
+    setProdPrice('');
+    setProdMrp('');
+    setProdWeight('1 पीस');
+    setProdDesc('');
+    setProdStock('20');
+    setProdAvailable(true);
+    setCameraError(null);
+    setShowCameraModal(true);
+    if (startCameraImmediately) {
+      startLiveCamera();
+    } else {
+      stopCameraStream();
+    }
+  };
+
+  const openEditProduct = (prod: Product) => {
+    setEditingProduct(prod);
+    setCapturedPhoto(prod.photoData);
+    setProdName(prod.name);
+    setProdPrice(String(prod.price));
+    setProdMrp(String(prod.mrp));
+    setProdWeight(prod.unitWeight);
+    setProdDesc(prod.description);
+    setProdStock(String(prod.stock));
+    setProdAvailable(prod.available);
+    setCameraError(null);
+    setShowCameraModal(true);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!capturedPhoto) {
+      setError(
+        isHi
+          ? 'बिना फोटो के सामान नहीं जोड़ा जा सकता — कृपया कैमरे से फोटो खींचें या फ़ोन की गैलरी से चुनें।'
+          : 'Photo is required — please capture with camera or choose from phone gallery.'
+      );
+      return;
+    }
+    setSavingProd(true);
+    setError(null);
+    try {
+      if (editingProduct) {
+        await apiRequest(`/api/products/${editingProduct.id}`, {
+          method: 'PATCH',
+          body: {
+            name: prodName,
+            price: Number(prodPrice),
+            mrp: Number(prodMrp) || Number(prodPrice),
+            unitWeight: prodWeight,
+            description: prodDesc,
+            stock: Number(prodStock),
+            available: prodAvailable,
+            photoData: capturedPhoto,
+          },
+        });
+        setNotice(isHi ? 'सामान का विवरण अपडेट हो गया।' : 'Product updated.');
+      } else {
+        await apiRequest('/api/products', {
+          method: 'POST',
+          body: {
+            name: prodName,
+            price: Number(prodPrice),
+            mrp: Number(prodMrp) || Number(prodPrice),
+            unitWeight: prodWeight,
+            description: prodDesc,
+            stock: Number(prodStock),
+            available: prodAvailable,
+            photoData: capturedPhoto,
+          },
+        });
+        setNotice(isHi ? 'नया सामान आपकी दुकान में जुड़ गया!' : 'New product added to your shop!');
+      }
+      stopCameraStream();
+      setShowCameraModal(false);
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingProd(false);
+    }
+  };
+
+  const handleToggleAvailability = async (prod: Product) => {
+    try {
+      await apiRequest(`/api/products/${prod.id}`, {
+        method: 'PATCH',
+        body: { available: !prod.available },
+      });
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleDeleteProduct = async (prodId: string) => {
+    try {
+      await apiRequest(`/api/products/${prodId}`, { method: 'DELETE' });
+      setNotice(isHi ? 'सामान हटा दिया गया।' : 'Product deleted.');
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleSaveShopOrServiceProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    try {
+      const body = isShopkeeper
+        ? {
+            shopProfile: {
+              shopName,
+              categoryId: shopCatId,
+              openTime,
+              closeTime,
+              deliveryArea,
+              codEnabled,
+              isOpen: shopIsOpen,
+              shopPhoto: shopPhoto || undefined,
+              ...(SHOP_SUB_OPTIONS_MAP[shopCatId] ? { subTypes: shopSubTypes } : {}),
+            },
+          }
+        : {
+            serviceProfile: {
+              serviceTitle,
+              rateAmount: Number(rateAmount) || 100,
+              timings,
+              availability,
+              bio: serviceBio,
+              ...(user?.employeeCategory && SERVICE_SUB_OPTIONS_MAP[user.employeeCategory]
+                ? {
+                    subTypes: serviceSubTypes,
+                    ...(user.employeeCategory === 'tuition_teacher' ? { classes: serviceSubTypes } : {}),
+                  }
+                : {}),
+            },
+          };
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body,
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(isHi ? 'प्रोफ़ाइल सफलतापूर्वक सेव हो गई।' : 'Profile saved successfully.');
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleToggleShopOpen = async (nextOpen: boolean) => {
+    setError(null);
+    setNotice(null);
+    setSavingShopOpen(true);
+    setShopIsOpen(nextOpen);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: { shopProfile: { isOpen: nextOpen } },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(
+        nextOpen
+          ? isHi
+            ? 'आपकी दुकान अब "चालू (On)" है — ग्राहक ऑर्डर कर सकते हैं।'
+            : 'Your shop is now ON (Open) — customers can place orders.'
+          : isHi
+          ? 'आपकी दुकान अब "बंद (Off)" कर दी गई है — आप जब चाहें इसे दोबारा चालू कर सकते हैं।'
+          : 'Your shop is now OFF (Closed) — you can turn it back ON anytime.'
+      );
+    } catch (err: any) {
+      setShopIsOpen(!nextOpen);
+      setError(err.message);
+    } finally {
+      setSavingShopOpen(false);
+    }
+  };
+
+  const handleQuickAvailability = async (next: 'available' | 'busy') => {
+    setAvailability(next);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: { serviceProfile: { availability: next } },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(
+        next === 'available'
+          ? isHi
+            ? 'आपकी सेवा अब "चालू (On) / उपलब्ध" है।'
+            : 'Your service is now ON (Available).'
+          : isHi
+          ? 'आपकी सेवा अब "बंद (Off) / व्यस्त" कर दी गई है।'
+          : 'Your service is now OFF (Busy).'
+      );
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleToggleContact = async (nextEnabled: boolean) => {
+    setError(null);
+    setNotice(null);
+    setSavingContactToggle(true);
+    setContactEnabled(nextEnabled);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: { contactEnabled: nextEnabled },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(
+        nextEnabled
+          ? isHi
+            ? 'कॉल और WhatsApp संपर्क चालू (ON) कर दिया गया है (सुबह 10:00 से रात 10:00 बजे तक ग्राहकों के लिए उपलब्ध)।'
+            : 'Call & WhatsApp turned ON (active for customers 10:00 AM – 10:00 PM IST).'
+          : isHi
+          ? 'कॉल और WhatsApp संपर्क बंद (OFF) कर दिया गया है — अब ग्राहक आपको कॉल या WhatsApp नहीं कर पाएंगे।'
+          : 'Call & WhatsApp turned OFF — customers cannot call or WhatsApp you.'
+      );
+    } catch (err: any) {
+      setContactEnabled(!nextEnabled);
+      setError(err.message);
+    } finally {
+      setSavingContactToggle(false);
+    }
+  };
+
+  const handleSaveCallingTime = async () => {
+    setError(null);
+    setNotice(null);
+    setSavingCallingTime(true);
+    try {
+      const check = clampCallingTimeWindow(callingStartTime, callingEndTime);
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: { callingStartTime, callingEndTime },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(
+        check.isWindowEmpty
+          ? isHi
+            ? 'आपका चुना गया समय निर्धारित समय (सुबह 10:00 बजे से रात 10:00 बजे तक) से बाहर है — इसलिए अभी आपकी दुकान पर कॉल नहीं जाएगी।'
+            : 'Your selected hours fall outside the fixed 10:00 AM – 10:00 PM IST window — calls are paused until updated.'
+          : check.wasOutsidePlatformWindow
+          ? isHi
+            ? `कॉलिंग समय सेव हो गया है। ग्राहक केवल ${check.effectiveStart} से ${check.effectiveEnd} तक ही आपकी दुकान पर कॉल कर सकेंगे (निर्धारित समय सुबह 10:00 से रात 10:00 बजे के भीतर)।`
+            : `Calling hours saved. Customers can only call between ${check.effectiveStart} and ${check.effectiveEnd} IST (within fixed 10:00 AM – 10:00 PM hours).`
+          : isHi
+          ? `कॉलिंग समय सेव हो गया है — ग्राहक केवल ${check.effectiveStart} से ${check.effectiveEnd} तक ही आपकी दुकान पर कॉल कर सकेंगे।`
+          : `Calling hours saved — customers can only call between ${check.effectiveStart} and ${check.effectiveEnd} IST.`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingCallingTime(false);
+    }
+  };
+
+  const handleSaveAadhaarPhoto = async (nextPhotoValue: string) => {
+    setError(null);
+    setNotice(null);
+    setSavingAadhaarPhoto(true);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: { privateDocs: { aadhaarPhoto: nextPhotoValue } },
+      });
+      onUserUpdated(res.user);
+      setAadhaarPhoto(res.user.privateDocs?.aadhaarPhoto || '');
+      setNotice(
+        nextPhotoValue
+          ? isHi
+            ? 'आधार कार्ड फ़ोटो सुरक्षित रूप से सेव हो गई (केवल Master Admin सत्यापन हेतु)।'
+            : 'Aadhaar card photo saved securely (Master Admin verification only).'
+          : isHi
+          ? 'आधार कार्ड फ़ोटो हटा दी गई।'
+          : 'Aadhaar card photo removed.'
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingAadhaarPhoto(false);
+    }
+  };
+
+  const handleSaveBankUpi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setSavingBank(true);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: {
+          bankUpi: {
+            accountHolder: accountHolder.trim(),
+            bankName: bankName.trim(),
+            accountNumber: accountNumber.replace(/\D/g, '').trim(),
+            ifsc: ifsc.replace(/\s+/g, '').trim().toUpperCase(),
+            branchName: branchName.trim(),
+            notes: bankNotes.trim(),
+            upiId: upiId.replace(/\s+/g, '').trim(),
+            qrImage,
+          },
+        },
+      });
+      onUserUpdated(res.user);
+      setNotice(
+        isHi
+          ? 'आपका खुद का बैंक खाता / UPI / QR विवरण सुरक्षित सेव हो गया है।'
+          : 'Your personal Bank / UPI / QR details have been saved securely.'
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const handleChangeMobile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setSavingMobile(true);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/account/change-mobile', {
+        method: 'POST',
+        body: {
+          currentPin: mobileChangePin.trim(),
+          newMobile: newMobileInput.trim(),
+        },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNewMobileInput('');
+      setMobileChangePin('');
+      setNotice(
+        isHi
+          ? `आपका मोबाइल नंबर सफलतापूर्वक बदलकर ${res.user.mobile} कर दिया गया है।`
+          : `Your mobile number has been updated to ${res.user.mobile}.`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingMobile(false);
+    }
+  };
+
+  const handleChangeCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (nextEmpCat === 'shopkeeper' && nextShopCatId === '__custom__' && customCategoryInput.trim().length < 2) {
+      setError(
+        isHi
+          ? 'कृपया अपनी नई श्रेणी का नाम नीचे दिए बॉक्स में लिखें'
+          : 'Please write your custom category name in the box'
+      );
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/account/change-category', {
+        method: 'POST',
+        body: {
+          currentPin: categoryChangePin.trim(),
+          employeeCategory: nextEmpCat,
+          shopCategoryId: nextEmpCat === 'shopkeeper' ? nextShopCatId : undefined,
+          customCategoryName: customCategoryInput.trim(),
+        },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setCategoryChangePin('');
+      setNotice(
+        isHi
+          ? 'आपकी श्रेणी (Category) पासवर्ड सत्यापन के साथ सफलतापूर्वक बदल दी गई है।'
+          : 'Your category has been updated after PIN verification.'
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleAdvanceOrder = async (order: Order, nextStatus: OrderStatus, confirmPayment = false) => {
+    try {
+      await apiRequest(`/api/orders/${order.id}/status`, {
+        method: 'PATCH',
+        body: { status: nextStatus, confirmPayment },
+      });
+      setNotice(isHi ? `ऑर्डर ${order.receiptNo} अपडेट हो गया।` : `Order ${order.receiptNo} updated.`);
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleSettleCod = async (orderId: string) => {
+    try {
+      await apiRequest(`/api/orders/${orderId}/settle`, { method: 'POST' });
+      setNotice(isHi ? 'COD/UPI सेटलमेंट रसीद दर्ज हो गई।' : 'COD/UPI settlement recorded.');
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleUpdateBooking = async (bookingId: string, status: string, confirmPayment = false) => {
+    try {
+      await apiRequest(`/api/bookings/${bookingId}`, {
+        method: 'PATCH',
+        body: { status, confirmPayment },
+      });
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleUpdateTokenStatus = async (
+    tokenId: string,
+    status: 'called' | 'completed' | 'cancelled'
+  ) => {
+    setError(null);
+    try {
+      await apiRequest(`/api/tokens/${tokenId}/status`, {
+        method: 'PATCH',
+        body: { status },
+      });
+      setNotice(
+        status === 'called'
+          ? isHi
+            ? 'टोकन ग्राहक को बुलाया गया।'
+            : 'Token called.'
+          : status === 'completed'
+          ? isHi
+            ? 'टोकन पूर्ण चिह्नित किया गया।'
+            : 'Token marked completed.'
+          : isHi
+          ? 'टोकन रद्द किया गया।'
+          : 'Token cancelled.'
+      );
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleAddLedgerEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const cleanedAmt = Number(String(ledAmount).replace(/[^\d.]/g, ''));
+    if (!Number.isFinite(cleanedAmt) || cleanedAmt <= 0) {
+      setError(isHi ? 'कृपया सही राशि (₹1 या अधिक) लिखें' : 'Enter a valid positive amount');
+      return;
+    }
+    setSavingLedger(true);
+    try {
+      await apiRequest('/api/ledger', {
+        method: 'POST',
+        body: {
+          direction: ledDirection,
+          amount: cleanedAmt,
+          method: ledMethod,
+          counterparty: ledCounterparty.trim() || (isHi ? 'स्थानीय ग्राहक/पार्टनर' : 'Local party'),
+          note: ledNote.trim(),
+        },
+      });
+      setLedAmount('');
+      setLedCounterparty('');
+      setLedNote('');
+      setNotice(isHi ? `₹${cleanedAmt} का लेन-देन (${ledMethod}) सुरक्षित दर्ज हो गया।` : `₹${cleanedAmt} transaction (${ledMethod}) recorded.`);
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingLedger(false);
+    }
+  };
+
+  const handleRecordSubscription = async (fee: number) => {
+    setError(null);
+    setSubSubmitting(true);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/ledger', {
+        method: 'POST',
+        body: {
+          direction: 'subscription',
+          amount: fee,
+          method: `${subUpiApp} UPI`,
+          transactionId: subUtr.trim() || undefined,
+          counterparty: 'DafaiBazaar Subscription',
+          note: `मासिक सदस्यता भुगतान (${subUpiApp} UPI)`,
+        },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setSubUtr('');
+      setShowSubPayPanel(false);
+      setNotice(
+        isHi
+          ? `₹${fee} सदस्यता भुगतान (${subUpiApp} UPI) दर्ज हो गया (वैधता 30 दिन बढ़ी)।`
+          : `₹${fee} subscription payment (${subUpiApp} UPI) recorded (+30 days validity).`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSubSubmitting(false);
+    }
+  };
+
+  if (!user) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-8 space-y-4">
+        {onBackToHome && (
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="min-h-[42px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
+          </button>
+        )}
+        <div className="rounded-3xl bg-white border border-slate-200 p-8 sm:p-10 text-center space-y-4">
+          <h1 className="text-2xl font-bold text-slate-900">
+            {isHi ? 'अपना Account खोलें' : 'Open Your Account'}
+          </h1>
+          <p className="text-sm text-slate-600 max-w-md mx-auto">
+            {isHi
+              ? 'अपने 10 अंकों के मोबाइल नंबर और 4 अंकों के पासवर्ड से लॉगिन करें (स्थायी सेशन सक्रिय रहेगा)।'
+              : 'Login with your 10-digit mobile number and 4-digit PIN (persistent session stays signed in).'}
+          </p>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="min-h-[48px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer"
+          >
+            {isHi ? 'Account लॉगिन करें' : 'Account Login'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const roleMeta = EMPLOYEE_ROLES.find((r) => r.id === user.employeeCategory);
+  const myCategoryFee =
+    (user.employeeCategory && subscriptionConfig.categoryFees[user.employeeCategory]) ??
+    subscriptionConfig.defaultMonthlyFee;
+  const effectiveMonthlyFee =
+    subscriptionConfig.mode === 'FREE' || user.subscriptionFreeOverride ? 0 : myCategoryFee;
+
+  // Incoming Orders & Service Bookings received by this employee
+  const myIncomingOrders = isEmployee
+    ? orders.filter((o) => o.shopkeeperId === user.id || o.deliveryPartnerId === user.id)
+    : [];
+  const myIncomingBookings = isEmployee ? bookings.filter((b) => b.providerId === user.id) : [];
+  const totalIncomingCount = myIncomingOrders.length + myIncomingBookings.length;
+  const pendingIncomingCount =
+    myIncomingOrders.filter((o) => o.status === 'placed').length +
+    myIncomingBookings.filter((b) => b.status === 'requested').length;
+  const activeIncomingCount =
+    myIncomingOrders.filter((o) => ['accepted', 'preparing', 'out_for_delivery', 'on_the_way'].includes(o.status)).length +
+    myIncomingBookings.filter((b) => ['accepted', 'in_progress'].includes(b.status)).length;
+  const completedIncomingCount =
+    myIncomingOrders.filter((o) => o.status === 'delivered').length +
+    myIncomingBookings.filter((b) => b.status === 'completed').length;
+
+  const isTokenEnabledOwner =
+    isEmployee &&
+    (user.employeeCategory === 'boys_salon' ||
+      user.employeeCategory === 'beauty_parlour' ||
+      user.employeeCategory === 'csc_operator' ||
+      (user.employeeCategory === 'shopkeeper' &&
+        (user.shopProfile?.categoryId === 'all_beauty_parlour_shop' ||
+          user.shopProfile?.categoryId === 'all_csc_center_shop')));
+
+  const myIncomingTokens = isTokenEnabledOwner
+    ? tokens.filter((tk) => tk.targetId === user.id)
+    : [];
+  const activeIncomingTokens = myIncomingTokens.filter(
+    (tk) => tk.status === 'waiting' || tk.status === 'called'
+  );
+
+  const pinSecurityCards = (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* PIN-Verified Change Mobile Number */}
+      <form
+        onSubmit={handleChangeMobile}
+        className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3.5"
+      >
+        <div className="flex items-center gap-2">
+          <Phone className="w-5 h-5 text-emerald-700" />
+          <h3 className="text-base font-bold text-slate-900">
+            {isHi ? 'मोबाइल नंबर बदलें (पासवर्ड डालकर)' : 'Change Mobile Number (PIN Verified)'}
+          </h3>
+        </div>
+        <p className="text-xs text-slate-600">
+          {isHi
+            ? `वर्तमान नंबर: ${user.mobile} · नया 10-अंक मोबाइल नंबर और अपना वर्तमान 4-अंक पासवर्ड डालकर तुरंत बदलें।`
+            : `Current mobile: ${user.mobile} · Enter a new 10-digit mobile number and your current 4-digit PIN.`}
+        </p>
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            {isHi ? 'नया 10-अंक मोबाइल नंबर *' : 'New 10-Digit Mobile Number *'}
+          </label>
+          <input
+            type="tel"
+            inputMode="numeric"
+            required
+            maxLength={10}
+            value={newMobileInput}
+            onChange={(e) => setNewMobileInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
+            placeholder={isHi ? 'नया 10 अंकों का मोबाइल नंबर लिखें' : 'Enter new 10-digit mobile'}
+            className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            {isHi ? 'वर्तमान 4-अंक पासवर्ड (PIN) *' : 'Current 4-Digit PIN *'}
+          </label>
+          <div className="relative">
+            <input
+              type={showMobilePin ? 'text' : 'password'}
+              inputMode="numeric"
+              required
+              maxLength={4}
+              value={mobileChangePin}
+              onChange={(e) => setMobileChangePin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder={isHi ? 'अपना 4-अंक पासवर्ड डालें' : 'Enter your 4-digit PIN'}
+              className="w-full min-h-[44px] pl-3 pr-11 rounded-xl border border-slate-300 text-sm font-mono tracking-widest"
+            />
+            <button
+              type="button"
+              onClick={() => setShowMobilePin((v) => !v)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 cursor-pointer"
+            >
+              {showMobilePin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={savingMobile}
+          className="w-full min-h-[44px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
+        >
+          {savingMobile
+            ? isHi
+              ? 'बदला जा रहा है...'
+              : 'Updating...'
+            : isHi
+            ? 'मोबाइल नंबर बदलें'
+            : 'Update Mobile Number'}
+        </button>
+      </form>
+
+      {/* PIN-Verified Change Category + Write Custom Category */}
+      <form
+        onSubmit={handleChangeCategory}
+        className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3.5"
+      >
+        <div className="flex items-center gap-2">
+          <Tag className="w-5 h-5 text-emerald-700" />
+          <h3 className="text-base font-bold text-slate-900">
+            {isHi ? 'अपनी श्रेणी (Category) बदलें (पासवर्ड डालकर)' : 'Change Category (PIN Verified)'}
+          </h3>
+        </div>
+        <p className="text-xs text-slate-600">
+          {isHi
+            ? 'अपना 4-अंक पासवर्ड डालकर अपनी कर्मचारी या दुकान की श्रेणी बदलें। यदि आपकी श्रेणी सूची में नहीं है तो नीचे लिखें।'
+            : 'Change your role or shop category using your 4-digit PIN. If not in the list, write your category below.'}
+        </p>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            {isHi ? 'कर्मचारी / काम की श्रेणी' : 'Employee / Service Category'}
+          </label>
+          <select
+            value={nextEmpCat}
+            onChange={(e) => setNextEmpCat(e.target.value as EmployeeCategory)}
+            className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
+          >
+            {EMPLOYEE_ROLES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {isHi ? r.labelHi : r.labelEn}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {nextEmpCat === 'shopkeeper' && (
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              {isHi ? 'दुकान की श्रेणी चुनें' : 'Shop Category'}
+            </label>
+            <select
+              value={nextShopCatId}
+              onChange={(e) => setNextShopCatId(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
+            >
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {isHi ? c.nameHi : c.nameEn}
+                </option>
+              ))}
+              <option value="__custom__">
+                {isHi ? '+ सूची में नहीं है — अपनी श्रेणी लिखें' : '+ Not in list — Write your category'}
+              </option>
+            </select>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-semibold text-emerald-900 mb-1">
+            {isHi ? 'अपनी श्रेणी लिखें (यदि सूची में नहीं है)' : 'Write Your Category (If not in list)'}
+          </label>
+          <input
+            type="text"
+            value={customCategoryInput}
+            onChange={(e) => setCustomCategoryInput(e.target.value)}
+            placeholder={isHi ? 'जैसे: खाद-बीज दुकान, प्लंबर, बढ़ई, सिलाई केंद्र...' : 'e.g. Seeds Shop, Plumber, Carpenter...'}
+            className="w-full min-h-[44px] px-3 rounded-xl border border-emerald-300 bg-emerald-50/40 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            {isHi ? 'वर्तमान 4-अंक पासवर्ड (PIN) *' : 'Current 4-Digit PIN *'}
+          </label>
+          <div className="relative">
+            <input
+              type={showCatPin ? 'text' : 'password'}
+              inputMode="numeric"
+              required
+              maxLength={4}
+              value={categoryChangePin}
+              onChange={(e) => setCategoryChangePin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder={isHi ? 'अपना 4-अंक पासवर्ड डालें' : 'Enter your 4-digit PIN'}
+              className="w-full min-h-[44px] pl-3 pr-11 rounded-xl border border-slate-300 text-sm font-mono tracking-widest"
+            />
+            <button
+              type="button"
+              onClick={() => setShowCatPin((v) => !v)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 cursor-pointer"
+            >
+              {showCatPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={savingCategory}
+          className="w-full min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm cursor-pointer"
+        >
+          {savingCategory
+            ? isHi
+              ? 'सेव हो रहा है...'
+              : 'Updating...'
+            : isHi
+            ? 'श्रेणी बदलें / सेव करें'
+            : 'Save Category Change'}
+        </button>
+      </form>
+    </div>
+  );
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {onBackToHome && (
+        <div>
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className="min-h-[42px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
+          </button>
+        </div>
+      )}
+      {/* Top Employee / Customer Account Room Header with Explicit Logout Button */}
+      <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="text-xs font-semibold text-emerald-800">
+            {user.role === 'customer'
+              ? isHi
+                ? 'ग्राहक Account · हमेशा मुफ्त (₹0) · स्थायी सेशन सक्रिय'
+                : 'Customer Account · Always Free (₹0) · Persistent Session Active'
+              : `${isHi ? 'कर्मचारी Account रूम' : 'Employee Account Room'} · ${isHi ? roleMeta?.labelHi : roleMeta?.labelEn}${user.customCategoryName ? ` (${user.customCategoryName})` : ''} · ${isHi ? 'स्थायी सेशन सक्रिय' : 'Persistent Session'}`}
+          </div>
+          <h1 className="text-2xl font-bold text-slate-900 mt-0.5">
+            {isShopkeeper ? user.shopProfile?.shopName : user.name}
+          </h1>
+          <p className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
+            {user.mobile} · {user.address.village}, {user.address.district}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {isEmployee && isShopkeeper && (
+            <div className="inline-flex items-center rounded-xl bg-slate-100 border border-slate-200 p-1">
+              <button
+                type="button"
+                disabled={savingShopOpen}
+                onClick={() => handleToggleShopOpen(true)}
+                className={`min-h-[42px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 ${
+                  shopIsOpen
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isHi ? 'दुकान चालू (On)' : 'Shop On'}
+              </button>
+              <button
+                type="button"
+                disabled={savingShopOpen}
+                onClick={() => handleToggleShopOpen(false)}
+                className={`min-h-[42px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors disabled:opacity-60 ${
+                  !shopIsOpen
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isHi ? 'दुकान बंद (Off)' : 'Shop Off'}
+              </button>
+            </div>
+          )}
+
+          {isEmployee && !isShopkeeper && (
+            <div className="inline-flex rounded-xl bg-slate-100 border border-slate-200 p-1">
+              <button
+                type="button"
+                onClick={() => handleQuickAvailability('available')}
+                className={`min-h-[42px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  availability === 'available'
+                    ? 'bg-emerald-700 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isHi ? 'सेवा चालू (On)' : 'Service On'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickAvailability('busy')}
+                className={`min-h-[42px] px-3.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  availability === 'busy'
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {isHi ? 'सेवा बंद (Off)' : 'Service Off'}
+              </button>
+            </div>
+          )}
+
+          {/* Explicit Logout button — only way user logs out voluntarily */}
+          <button
+            type="button"
+            onClick={onLogout}
+            className="min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{isHi ? 'लॉगआउट (Logout)' : 'Logout'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Dedicated Employee Account Room: Tappable Incoming Orders & Status Counter */}
+      {isEmployee && (
+        <button
+          type="button"
+          onClick={() => setTab('orders')}
+          className="w-full text-left rounded-2xl bg-emerald-900 hover:bg-emerald-950 text-white p-5 transition-colors cursor-pointer space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <ClipboardList className="w-5 h-5 text-emerald-300" />
+              <div>
+                <div className="text-xs font-semibold text-emerald-200">
+                  {isHi ? 'कर्मचारी Account · मेरे पास आए ऑर्डर व बुकिंग' : 'Employee Account · Incoming Orders & Bookings'}
+                </div>
+                <div className="text-lg font-bold">
+                  {isHi
+                    ? `कुल ${totalIncomingCount} ऑर्डर आए हैं — स्थिति देखने के लिए टैप करें`
+                    : `${totalIncomingCount} Total Incoming Orders — Tap to inspect`}
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 px-3 py-2 rounded-xl">
+              <span>{isHi ? 'ऑर्डर सूची खोलें' : 'Open Orders'}</span>
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-white/10 p-3">
+              <div className="text-[11px] text-emerald-200">{isHi ? 'कुल आए ऑर्डर' : 'Total Received'}</div>
+              <div className="text-2xl font-bold font-mono tabular-nums mt-0.5">{totalIncomingCount}</div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-3">
+              <div className="text-[11px] text-amber-200">{isHi ? 'नए / लंबित' : 'New / Pending'}</div>
+              <div className="text-2xl font-bold font-mono tabular-nums mt-0.5">{pendingIncomingCount}</div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-3">
+              <div className="text-[11px] text-sky-200">{isHi ? 'चालू / रास्ते में' : 'Active / In Progress'}</div>
+              <div className="text-2xl font-bold font-mono tabular-nums mt-0.5">{activeIncomingCount}</div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-3">
+              <div className="text-[11px] text-emerald-200">{isHi ? 'पूर्ण / डिलीवर' : 'Completed / Delivered'}</div>
+              <div className="text-2xl font-bold font-mono tabular-nums mt-0.5">{completedIncomingCount}</div>
+            </div>
+          </div>
+        </button>
+      )}
+
+      {/* Salon & CSC Owner Live Token Queue Management Card */}
+      {isTokenEnabledOwner && (
+        <div className="rounded-2xl bg-amber-50/75 border border-amber-300 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                <Ticket className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {user.employeeCategory === 'csc_operator' ||
+                  user.shopProfile?.categoryId === 'all_csc_center_shop'
+                    ? isHi
+                      ? 'CSC सेंटर टोकन कतार (आए हुए टोकन)'
+                      : 'CSC Center Token Queue'
+                    : isHi
+                    ? 'सैलून टोकन कतार (आए हुए टोकन)'
+                    : 'Salon Token Queue'}
+                </h2>
+                <p className="text-xs text-slate-700">
+                  {isHi
+                    ? `प्रतीक्षा / चालू टोकन: ${activeIncomingTokens.length} · कुल टोकन: ${myIncomingTokens.length}`
+                    : `Waiting / Active Tokens: ${activeIncomingTokens.length} · Total: ${myIncomingTokens.length}`}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {myIncomingTokens.length === 0 ? (
+            <div className="rounded-xl bg-white border border-amber-200 p-4 text-xs text-slate-600">
+              {isHi
+                ? 'अभी कोई ग्राहक टोकन नहीं आया है। जैसे ही ग्राहक टोकन लेंगे, वे क्रम से यहाँ दिखेंगे।'
+                : 'No customer tokens issued yet. Incoming tokens will appear here in sequence.'}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {myIncomingTokens.slice(0, 15).map((tk) => (
+                <div
+                  key={tk.id}
+                  className="rounded-xl bg-white border border-amber-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-12 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center font-black font-mono tabular-nums text-amber-900 text-lg shrink-0">
+                      #{tk.tokenNumber}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 truncate">
+                        {tk.customerName}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        {tk.tokenDate}
+                        {tk.serviceNote ? ` · ${tk.serviceNote}` : ''}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {tk.status === 'waiting' && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateTokenStatus(tk.id, 'called')}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {isHi ? 'बुलाएँ (Call)' : 'Call Next'}
+                      </button>
+                    )}
+                    {(tk.status === 'waiting' || tk.status === 'called') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateTokenStatus(tk.id, 'completed')}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                        >
+                          {isHi ? 'पूर्ण करें' : 'Complete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateTokenStatus(tk.id, 'cancelled')}
+                          className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+                        >
+                          {isHi ? 'रद्द' : 'Cancel'}
+                        </button>
+                      </>
+                    )}
+                    {tk.status === 'completed' && (
+                      <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                        {isHi ? 'पूर्ण' : 'Completed'}
+                      </span>
+                    )}
+                    {tk.status === 'cancelled' && (
+                      <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
+                        {isHi ? 'रद्द' : 'Cancelled'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Employee Instant Call & WhatsApp ON/OFF Switch + Calling Time Setting (Fixed 10 AM–10 PM IST always enforced) */}
+      {isEmployee && (
+        <div
+          className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
+            contactEnabled
+              ? 'bg-emerald-50/70 border-emerald-200'
+              : 'bg-slate-100 border-slate-300'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  contactEnabled ? 'bg-emerald-700 text-white' : 'bg-slate-400 text-white'
+                }`}
+              >
+                {contactEnabled ? <Phone className="w-5 h-5" /> : <PhoneOff className="w-5 h-5" />}
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  {isHi
+                    ? 'ग्राहक कॉल और WhatsApp संपर्क नियंत्रण (ON / OFF)'
+                    : 'Customer Call & WhatsApp Control (ON / OFF)'}
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {contactEnabled
+                    ? isHi
+                      ? 'अभी चालू (ON) है — ग्राहक केवल सुबह 10:00 बजे से रात 10:00 बजे तक आपको कॉल या WhatsApp कर सकते हैं। (ग्राहक का नंबर हमेशा गोपनीय रहता है)'
+                      : 'Currently ON — customers can Call or WhatsApp you only between 10:00 AM and 10:00 PM IST. (Customer numbers remain private)'
+                    : isHi
+                    ? 'अभी बंद (OFF) है — ग्राहक को आपका कॉल व WhatsApp विकल्प नहीं दिखेगा। आप कभी भी वापस चालू कर सकते हैं।'
+                    : 'Currently OFF — Call & WhatsApp are hidden from customers. Turn back ON anytime.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-white border border-slate-300 p-1 shrink-0 self-start sm:self-center">
+              <button
+                type="button"
+                disabled={savingContactToggle}
+                onClick={() => handleToggleContact(true)}
+                className={`min-h-[40px] px-4 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  contactEnabled
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isHi ? 'चालू (ON)' : 'ON'}
+              </button>
+              <button
+                type="button"
+                disabled={savingContactToggle}
+                onClick={() => handleToggleContact(false)}
+                className={`min-h-[40px] px-4 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  !contactEnabled
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isHi ? 'बंद (OFF)' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          {/* Shopkeeper / Employee Calling Time Setting — Platform 10:00 AM–10:00 PM ALWAYS Enforced */}
+          <div className="pt-3.5 border-t border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  {isHi ? 'कॉलिंग समय सेटिंग (अपना समय चुनें / बदलें)' : 'Calling Time Preference'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
+                {isHi
+                  ? 'निर्धारित समय (सुबह 10:00 बजे से रात 10:00 बजे तक) हमेशा लागू रहेगा, और साथ ही ग्राहक केवल उसी समय तक आपकी दुकान पर फ़ोन कर सकेंगे जो कॉलिंग समय आपने यहाँ सेट किया है (आपके सेट समय के बाहर कॉल नहीं जाएगी)।'
+                  : 'Platform hours (10:00 AM – 10:00 PM IST) always apply, and customers can only call your shop within the calling time you set here (no calls outside your set hours).'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2 shrink-0">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {isHi ? 'शुरू समय' : 'Start Time'}
+                </label>
+                <input
+                  type="time"
+                  value={callingStartTime}
+                  onChange={(e) => setCallingStartTime(e.target.value)}
+                  className="min-h-[40px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  {isHi ? 'समाप्त समय' : 'End Time'}
+                </label>
+                <input
+                  type="time"
+                  value={callingEndTime}
+                  onChange={(e) => setCallingEndTime(e.target.value)}
+                  className="min-h-[40px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={savingCallingTime}
+                onClick={handleSaveCallingTime}
+                className="min-h-[40px] px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingCallingTime ? '...' : isHi ? 'समय सेव करें' : 'Save Time'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Employee Subscription Status Strip (Controlled by Master Admin FREE / ON / OFF) */}
+      {isEmployee && (
+        <div className="rounded-2xl bg-slate-100 border border-slate-200 p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-sm">
+              <span className="font-bold text-slate-900">
+                {isHi ? 'कर्मचारी सदस्यता स्थिति: ' : 'Employee Subscription Status: '}
+              </span>
+              {subscriptionConfig.mode === 'FREE' || user.subscriptionFreeOverride ? (
+                <span className="font-semibold text-emerald-800">
+                  {isHi
+                    ? 'मुफ्त (₹0) — Master Admin द्वारा शुल्क माफ'
+                    : 'FREE (₹0) — Waived by Master Admin'}
+                </span>
+              ) : subscriptionConfig.mode === 'OFF' ? (
+                <span className="font-semibold text-slate-700">
+                  {isHi
+                    ? 'शुल्क वसूली अस्थायी रूप से बंद (OFF) — आपका खाता बिना किसी रुकावट के चालू रहेगा'
+                    : 'Billing temporarily paused (OFF) — your account stays fully active'}
+                </span>
+              ) : (
+                <span className="text-slate-700">
+                  {isHi
+                    ? `₹${effectiveMonthlyFee}/माह (0% ऑर्डर कमीशन)${user.subscriptionValidUntil ? ` · वैधता: ${user.subscriptionValidUntil}` : ''}`
+                    : `₹${effectiveMonthlyFee}/month (0% order commission)${user.subscriptionValidUntil ? ` · Valid until: ${user.subscriptionValidUntil}` : ''}`}
+                </span>
+              )}
+            </div>
+
+            {subscriptionConfig.mode === 'ON' && !user.subscriptionFreeOverride && (
+              <button
+                type="button"
+                onClick={() => setShowSubPayPanel((v) => !v)}
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {showSubPayPanel
+                  ? isHi
+                    ? 'भुगतान विकल्प बंद करें'
+                    : 'Close Payment Panel'
+                  : isHi
+                  ? `₹${effectiveMonthlyFee} सदस्यता भुगतान (Paytm · PhonePe · Google Pay)`
+                  : `Pay ₹${effectiveMonthlyFee} Subscription (Paytm · PhonePe · Google Pay)`}
+              </button>
+            )}
+          </div>
+
+          {showSubPayPanel && subscriptionConfig.mode === 'ON' && !user.subscriptionFreeOverride && (
+            <div className="rounded-xl bg-white border border-emerald-200 p-4 space-y-4">
+              <UpiAppSelector
+                lang={lang}
+                amount={effectiveMonthlyFee}
+                payeeName={subscriptionPayee?.accountHolder || 'DafaiBazaar'}
+                payeeUpiId={subscriptionPayee?.upiId}
+                payeeQrImage={subscriptionPayee?.qrImage}
+                transactionNote={`DafaiBazaar Subscription ${user.mobile}`}
+                selectedApp={subUpiApp}
+                onSelectApp={setSubUpiApp}
+                missingUpiHintHi="Master Admin ने अभी अपना UPI ID सेव नहीं किया है। जैसे ही वे Master Admin पैनल में अपनी UPI ID / QR जोड़ेंगे, ऊपर दिए Paytm, PhonePe और Google Pay बटन सीधे भुगतान खोल देंगे।"
+                missingUpiHintEn="Master Admin has not saved a UPI ID yet. Once saved in Master Admin panel, Paytm, PhonePe, and Google Pay buttons will open direct payment."
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-100">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi
+                      ? 'भुगतान के बाद UTR / ट्रांज़ैक्शन नंबर लिखें (वैकल्पिक)'
+                      : 'Enter UTR / Transaction ID after payment (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={subUtr}
+                    onChange={(e) => setSubUtr(e.target.value)}
+                    placeholder={isHi ? '12 अंकों का UTR / रिफरेंस नंबर' : '12-digit UTR / Reference No.'}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={subSubmitting}
+                  onClick={() => handleRecordSubscription(effectiveMonthlyFee)}
+                  className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  {subSubmitting
+                    ? isHi
+                      ? 'दर्ज हो रहा है...'
+                      : 'Recording...'
+                    : isHi
+                    ? `₹${effectiveMonthlyFee} भुगतान पुष्टि दर्ज करें (${subUpiApp})`
+                    : `Confirm ₹${effectiveMonthlyFee} (${subUpiApp})`}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {notice && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 font-medium flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-800 font-medium">
+          {error}
+        </div>
+      )}
+
+      {/* Customer Dashboard Summary + Self-Only Personal Bank / UPI Section */}
+      {user.role === 'customer' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="rounded-2xl bg-white border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">{isHi ? 'कुल ऑर्डर' : 'Total Orders'}</div>
+              <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                {orders.length}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">{isHi ? 'सेवा / वाहन बुकिंग' : 'Service Bookings'}</div>
+              <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-1">
+                {bookings.length}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white border border-slate-200 p-5">
+              <div className="text-xs text-slate-500">{isHi ? 'ग्राहक सदस्यता व कमीशन' : 'Customer Fee & Commission'}</div>
+              <div className="text-3xl font-bold font-mono tabular-nums text-emerald-800 mt-1">₹0</div>
+            </div>
+          </div>
+
+          {/* Customer Inside-Account Upgrade: Create Shopkeeper or Employee Account */}
+          <BecomeEmployeeCard
+            lang={lang}
+            user={user}
+            categories={categories}
+            onUpgraded={(updated) => {
+              onUserUpdated(updated);
+              onRefreshAll();
+              setNotice(
+                isHi
+                  ? 'बधाई हो! आपका दुकानदार / कर्मचारी अकाउंट सफलतापूर्वक बन गया है।'
+                  : 'Congratulations! Your Shopkeeper / Employee account is now active.'
+              );
+            }}
+          />
+
+          <form
+            onSubmit={handleSaveBankUpi}
+            className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4 max-w-3xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-emerald-700" />
+                <h2 className="text-lg font-bold text-slate-900">
+                  {isHi ? 'मेरा खुद का बैंक खाता / UPI जोड़ें व बदलें' : 'My Own Bank Account / UPI'}
+                </h2>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isHi ? 'केवल आपके लिए (निजी)' : 'Self-Only Private'}</span>
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              {isHi
+                ? 'यहाँ आप केवल अपना खुद का बैंक खाता या UPI ID जोड़ व बदल सकते हैं। कोई दूसरा व्यक्ति आपका बैंक/UPI नहीं बदल सकता और न ही आप किसी दूसरे का बदल सकते हैं।'
+                : 'Add or update ONLY your own personal Bank Account or UPI ID here. Nobody else can modify your details.'}
+            </p>
+
+            {user.bankUpi?.accountNumber && (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="text-slate-500">{isHi ? 'सहेजा गया खाता: ' : 'Saved Account: '}</span>
+                  <span className="font-bold text-slate-900">{user.bankUpi.bankName || '—'}</span>
+                  <span className="mx-1.5 text-slate-400">·</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900">
+                    {showAccNo
+                      ? user.bankUpi.accountNumber
+                      : `${'•'.repeat(Math.max(4, user.bankUpi.accountNumber.length - 4))}${user.bankUpi.accountNumber.slice(-4)}`}
+                  </span>
+                  {user.bankUpi.upiId && (
+                    <>
+                      <span className="mx-1.5 text-slate-400">·</span>
+                      <span className="font-mono text-emerald-800 font-semibold">{user.bankUpi.upiId}</span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAccNo((v) => !v)}
+                  className="text-emerald-800 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {showAccNo ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <span>{showAccNo ? (isHi ? 'छिपाएँ' : 'Hide') : (isHi ? 'दिखाएँ' : 'Show')}</span>
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isHi ? 'अकाउंट होल्डर का नाम' : 'Account Holder Name'}
+                </label>
+                <input
+                  type="text"
+                  value={accountHolder}
+                  onChange={(e) => setAccountHolder(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isHi ? 'बैंक का नाम' : 'Bank Name'}
+                </label>
+                <input
+                  type="text"
+                  value={bankName}
+                  onChange={(e) => setBankName(e.target.value)}
+                  placeholder={isHi ? 'अपने बैंक का नाम लिखें' : 'Enter bank name'}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isHi ? 'खाता नंबर (Account No.)' : 'Account Number'}
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={20}
+                  value={accountNumber}
+                  onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
+                  placeholder={isHi ? '6 से 20 अंक' : '6–20 digits'}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">IFSC कोड</label>
+                <input
+                  type="text"
+                  maxLength={11}
+                  value={ifsc}
+                  onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                  placeholder={isHi ? '11 अक्षरों का IFSC कोड' : '11-character IFSC code'}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {isHi ? 'शाखा (Branch)' : 'Branch Name'}
+                </label>
+                <input
+                  type="text"
+                  value={branchName}
+                  onChange={(e) => setBranchName(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">UPI ID</label>
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder={isHi ? 'अपनी UPI ID लिखें' : 'Enter your UPI ID'}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono"
+                />
+              </div>
+            </div>
+
+            {/* Payment Scanner (QR Code) Photo Upload / Update for Customer */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <label className="block text-xs font-bold text-slate-800">
+                {isHi
+                  ? 'पेमेंट स्कैनर (QR कोड) फ़ोटो अपलोड / अपडेट करें'
+                  : 'Upload / Update Payment Scanner (QR Code) Photo'}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleFileImageToDataUrl(f, setQrImage);
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold"
+                />
+                {qrImage && (
+                  <button
+                    type="button"
+                    onClick={() => setQrImage('')}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {isHi ? 'हटाएँ' : 'Remove'}
+                  </button>
+                )}
+              </div>
+              {qrImage && (
+                <img
+                  src={qrImage}
+                  alt={isHi ? 'पेमेंट स्कैनर QR कोड' : 'Payment Scanner QR Code'}
+                  className="mt-2 w-28 h-28 object-contain rounded-xl border border-slate-200 p-1 bg-white"
+                />
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingBank}
+              className="min-h-[46px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'अपना बैंक / UPI / QR सेव करें' : 'Save My Bank / UPI / QR'}</span>
+            </button>
+          </form>
+
+          {pinSecurityCards}
+        </div>
+      )}
+
+      {/* Employee Account Room Navigation Tabs */}
+      {isEmployee && (
+        <>
+          <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100 w-fit">
+            <button
+              type="button"
+              onClick={() => setTab('main')}
+              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
+                tab === 'main' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {isHi ? `मेरा सामान (${myProducts.length})` : `My Products (${myProducts.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('orders')}
+              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
+                tab === 'orders'
+                  ? 'bg-white text-emerald-800 shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              {isHi ? `आए हुए ऑर्डर (${totalIncomingCount})` : `Incoming Orders (${totalIncomingCount})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('bank')}
+              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
+                tab === 'bank' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {isHi ? 'बैंक / UPI / QR व खाता बही' : 'Bank / UPI / QR & Ledger'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('profile')}
+              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
+                tab === 'profile' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {isHi ? 'Account सेटिंग्स · मोबाइल व श्रेणी' : 'Account Settings · Mobile & Category'}
+            </button>
+          </div>
+
+          {/* ALL CATEGORIES MAIN TAB: UNLIMITED PRODUCTS VIA CAMERA OR PHONE GALLERY */}
+          {tab === 'main' && (
+            <div className="space-y-5">
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {isHi ? 'मेरा सामान / प्रोडक्ट (अनलिमिटेड आइटम)' : 'My Products (Unlimited Items)'}
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {isHi
+                      ? 'सभी श्रेणियों में अनलिमिटेड सामान जोड़ें: कैमरे से तुरंत फ़ोटो खींचें या फ़ोन की गैलरी से फ़ोटो लेकर कीमत/मात्रा/स्टॉक भरकर जोड़ें।'
+                      : 'Add unlimited products in any category: capture a photo with camera or pick from your phone gallery.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openAddProductCamera(true)}
+                    className="min-h-[48px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>{isHi ? 'कैमरे से सामान जोड़ें' : 'Add with Camera'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAddProductCamera(false)}
+                    className="min-h-[48px] px-5 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-emerald-900 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <span>{isHi ? 'गैलरी से सामान जोड़ें' : 'Add from Gallery'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {myProducts.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center text-slate-600">
+                  {isHi
+                    ? 'अभी कोई सामान नहीं जोड़ा गया है। ऊपर "कैमरे से सामान जोड़ें" या "गैलरी से सामान जोड़ें" बटन दबाकर अनलिमिटेड सामान जोड़ें।'
+                    : 'No products added yet. Tap "Add with Camera" or "Add from Gallery" above to add unlimited items.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {myProducts.map((prod) => (
+                    <div
+                      key={prod.id}
+                      className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col"
+                    >
+                      <div className="aspect-4/3 bg-slate-100">
+                        <img
+                          src={prod.photoData}
+                          alt={prod.name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                        <div>
+                          <div className="text-xs text-slate-500">
+                            {prod.unitWeight} · {isHi ? `स्टॉक: ${prod.stock}` : `Stock: ${prod.stock}`} ·{' '}
+                            <span className={prod.available ? 'text-emerald-700 font-semibold' : 'text-red-700 font-semibold'}>
+                              {prod.available ? (isHi ? 'उपलब्ध' : 'Available') : isHi ? 'बंद' : 'Unavailable'}
+                            </span>
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900 mt-0.5">{prod.name}</h3>
+                          <div className="font-mono tabular-nums text-sm font-bold text-slate-900 mt-1">
+                            ₹{prod.price}{' '}
+                            {prod.mrp > prod.price && (
+                              <span className="text-xs text-slate-400 line-through font-normal">₹{prod.mrp}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => openEditProduct(prod)}
+                            className="min-h-[38px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>{isHi ? 'बदलें / नई फोटो' : 'Edit / Retake'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAvailability(prod)}
+                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 hover:border-emerald-700 text-xs font-semibold text-slate-700 cursor-pointer"
+                          >
+                            {prod.available ? (isHi ? 'अनुपलब्ध करें' : 'Mark Off') : isHi ? 'उपलब्ध करें' : 'Mark On'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(prod.id)}
+                            className="min-h-[38px] px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{isHi ? 'हटाएँ' : 'Delete'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* INCOMING ORDERS TAB (Shopkeepers, Delivery Partners, and any category receiving product orders) */}
+          {tab === 'orders' && (isShopkeeper || isDeliveryPartner || myIncomingOrders.length > 0) && (
+            <div className="space-y-4">
+              {orders.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-slate-500">
+                  {isHi ? 'अभी कोई ऑर्डर नहीं है।' : 'No orders yet.'}
+                </div>
+              ) : (
+                orders.map((order) => {
+                  const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
+                  const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                  return (
+                    <div
+                      key={order.id}
+                      className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-mono tabular-nums text-slate-500">
+                            {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                            {order.customerName}
+                          </h3>
+                          <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>
+                              {isHi
+                                ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
+                                : 'Customer phone & WhatsApp number kept private'}
+                            </span>
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            {order.deliveryAddress.village}, {order.deliveryAddress.district} ·{' '}
+                            {order.deliveryMethod === 'shopkeeper_self'
+                              ? isHi
+                                ? 'दुकानदार खुद डिलीवरी'
+                                : 'Self-Delivery'
+                              : isHi
+                              ? 'डिलीवरी पार्टनर'
+                              : 'Delivery Partner'}
+                          </p>
+                        </div>
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
+                          <div className="text-xs text-emerald-700 font-semibold">
+                            {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 text-xs text-slate-700">
+                        {order.items.map((it) => (
+                          <span key={it.productId} className="inline-flex items-center gap-1">
+                            <Package className="w-3.5 h-3.5 text-emerald-700" />
+                            {it.name} × {it.qty}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+                        {nextStep && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleAdvanceOrder(
+                                order,
+                                nextStep.status,
+                                nextStep.status === 'delivered' && order.paymentStatus === 'pending'
+                              )
+                            }
+                            className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Truck className="w-4 h-4" />
+                            <span>
+                              {isHi ? `अगला चरण: ${nextStep.hi}` : `Next: ${nextStep.en}`}
+                            </span>
+                          </button>
+                        )}
+
+                        {order.paymentStatus === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleAdvanceOrder(order, order.status, true)}
+                            className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {isHi ? 'COD / UPI भुगतान प्राप्त पुष्टि करें' : 'Confirm COD / UPI Received'}
+                          </button>
+                        )}
+
+                        {order.settlementStatus === 'pending_settlement' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSettleCod(order.id)}
+                            className="min-h-[42px] px-4 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-semibold cursor-pointer"
+                          >
+                            {isHi ? 'दुकानदार सेटलमेंट पूर्ण करें' : 'Mark Shopkeeper Settled'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* OTHER SERVICE PROVIDERS BOOKINGS TAB */}
+          {tab === 'orders' && !isShopkeeper && !isDeliveryPartner && (
+            <div className="space-y-4">
+              {bookings.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-slate-500">
+                  {isHi ? 'अभी कोई नई ग्राहक बुकिंग नहीं आई है।' : 'No incoming customer bookings yet.'}
+                </div>
+              ) : (
+                bookings.map((bk) => (
+                  <div
+                    key={bk.id}
+                    className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div>
+                      <div className="text-xs font-mono text-slate-500">
+                        {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                      </div>
+                      <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
+                      <p className="text-xs text-slate-600">
+                        {bk.customerName} · {bk.customerAddress.village}
+                      </p>
+                      <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span>
+                          {isHi
+                            ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
+                            : 'Customer phone & WhatsApp number kept private'}
+                        </span>
+                      </p>
+                      {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {bk.status === 'requested' && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateBooking(bk.id, 'accepted')}
+                          className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {isHi ? 'स्वीकार करें' : 'Accept'}
+                        </button>
+                      )}
+                      {bk.status !== 'completed' && bk.status !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
+                          className="min-h-[40px] px-4 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {isHi ? 'कार्य पूर्ण व भुगतान दर्ज करें' : 'Complete & Record Payment'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* BANK / UPI / QR & PAYMENT LEDGER TAB */}
+          {tab === 'bank' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <form
+                onSubmit={handleSaveBankUpi}
+                className="lg:col-span-6 rounded-2xl bg-white border border-slate-200 p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CreditCard className="w-5 h-5 text-emerald-700" />
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {isHi ? 'मेरा खुद का बैंक खाता, UPI ID व QR' : 'My Own Bank Account, UPI ID & QR'}
+                    </h2>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{isHi ? 'केवल स्वयं का नियंत्रण' : 'Self-Only Edit'}</span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {isHi
+                    ? 'यहाँ केवल आप अपना खुद का बैंक/UPI/QR जोड़ व बदल सकते हैं—कोई दूसरा इसे नहीं बदल सकता। हर बदलाव Audit Log में दर्ज होता है।'
+                    : 'Only you can add or change your own Bank/UPI/QR here. Every update is logged in the Audit Log.'}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {isHi ? 'खाताधारक का नाम' : 'Account Holder'}
+                    </label>
+                    <input
+                      type="text"
+                      value={accountHolder}
+                      onChange={(e) => setAccountHolder(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {isHi ? 'बैंक का नाम' : 'Bank Name'}
+                    </label>
+                    <input
+                      type="text"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {isHi ? 'खाता संख्या (Account No.)' : 'Account Number'}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={20}
+                      value={accountNumber}
+                      onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">IFSC कोड</label>
+                    <input
+                      type="text"
+                      maxLength={11}
+                      value={ifsc}
+                      onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                      placeholder={isHi ? '11 अक्षरों का IFSC कोड' : '11-character IFSC code'}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {isHi ? 'शाखा (Branch)' : 'Branch Name'}
+                    </label>
+                    <input
+                      type="text"
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">UPI ID</label>
+                    <input
+                      type="text"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      placeholder={isHi ? 'अपनी UPI ID लिखें' : 'Enter your UPI ID'}
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2">
+                  <label className="block text-xs font-bold text-emerald-950">
+                    {isHi
+                      ? 'पेमेंट स्कैनर (QR कोड) फ़ोटो अपलोड / अपडेट करें (ग्राहकों को भुगतान में दिखेगा)'
+                      : 'Upload / Update Payment Scanner (QR Code) Photo (Shown to Payers)'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleFileImageToDataUrl(f, setQrImage);
+                      }}
+                      className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold"
+                    />
+                    {qrImage && (
+                      <button
+                        type="button"
+                        onClick={() => setQrImage('')}
+                        className="min-h-[36px] px-2.5 rounded-lg border border-red-200 bg-white text-red-700 text-xs font-semibold cursor-pointer shrink-0"
+                      >
+                        {isHi ? 'हटाएँ' : 'Remove'}
+                      </button>
+                    )}
+                  </div>
+                  {qrImage && (
+                    <img
+                      src={qrImage}
+                      alt="UPI QR"
+                      className="mt-2 w-32 h-32 object-contain rounded-xl border border-slate-200 p-1 bg-white"
+                    />
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingBank}
+                  className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'अपना बैंक / UPI / QR सेव करें' : 'Save My Bank / UPI / QR'}</span>
+                </button>
+              </form>
+
+              {/* Money Sent / Received Record Ledger */}
+              <div className="lg:col-span-6 space-y-4">
+                <form
+                  onSubmit={handleAddLedgerEntry}
+                  className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3"
+                >
+                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <Wallet className="w-5 h-5 text-emerald-700" />
+                    <span>{isHi ? 'पैसे भेजने / प्राप्त करने का रिकॉर्ड जोड़ें' : 'Record Payment Sent / Received'}</span>
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select
+                      value={ledDirection}
+                      onChange={(e) => setLedDirection(e.target.value as any)}
+                      className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="received">{isHi ? 'प्राप्त राशि (+)' : 'Received (+)'}</option>
+                      <option value="sent">{isHi ? 'भेजी गई राशि (-)' : 'Sent (-)'}</option>
+                    </select>
+                    <select
+                      value={ledMethod}
+                      onChange={(e) => setLedMethod(e.target.value)}
+                      className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="PhonePe UPI">PhonePe UPI</option>
+                      <option value="Google Pay UPI">Google Pay UPI</option>
+                      <option value="Paytm UPI">Paytm UPI</option>
+                      <option value="Cash">{isHi ? 'नकद (Cash)' : 'Cash'}</option>
+                      <option value="Bank Transfer">{isHi ? 'बैंक ट्रांसफर' : 'Bank Transfer'}</option>
+                      <option value="UPI / QR">UPI / QR</option>
+                    </select>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      value={ledAmount}
+                      onChange={(e) => setLedAmount(e.target.value)}
+                      placeholder={isHi ? 'राशि (₹)' : 'Amount (₹)'}
+                      className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={ledCounterparty}
+                    onChange={(e) => setLedCounterparty(e.target.value)}
+                    placeholder={isHi ? 'ग्राहक / दुकानदार / व्यक्ति का नाम' : 'Customer / Party Name'}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={ledNote}
+                    onChange={(e) => setLedNote(e.target.value)}
+                    placeholder={isHi ? 'विवरण / UTR या नकद नोट' : 'Note / UTR or Cash Ref'}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingLedger}
+                    className="w-full min-h-[42px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {savingLedger ? (isHi ? 'दर्ज हो रहा है...' : 'Saving...') : isHi ? 'रिकॉर्ड में जोड़ें' : 'Add to Ledger'}
+                  </button>
+                </form>
+
+                <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {isHi ? 'भुगतान व सेटलमेंट इतिहास' : 'Payment & Settlement History'}
+                  </h3>
+                  {ledger.length === 0 ? (
+                    <p className="text-xs text-slate-500">{isHi ? 'अभी कोई एंट्री नहीं है।' : 'No entries yet.'}</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                      {ledger.map((l) => (
+                        <div key={l.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                          <div>
+                            <div className="font-semibold text-slate-900">{l.counterparty}</div>
+                            <div className="text-slate-500">
+                              {l.method} · {l.transactionId} · {l.note}
+                            </div>
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-emerald-800 shrink-0">
+                            {l.direction === 'sent' ? '-' : '+'}₹{l.amount}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* SHOP OR SERVICE PROFILE SETTINGS + PIN-VERIFIED MOBILE & CATEGORY CHANGE TAB */}
+          {tab === 'profile' && (
+            <div className="space-y-6">
+              {/* Strict Aadhaar Card Photo Upload/Update — ONLY for Rider & Delivery Man */}
+              {isAadhaarPhotoAllowedCategory(user.employeeCategory) && (
+                <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-5 space-y-3.5 max-w-2xl">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-amber-950 flex items-center gap-2">
+                        <Camera className="w-5 h-5 text-amber-700 shrink-0" />
+                        <span>
+                          {isHi
+                            ? 'आधार कार्ड फ़ोटो अपलोड / अपडेट करें (केवल राइडर व डिलीवरी मैन)'
+                            : 'Upload / Update Aadhaar Card Photo (Rider & Delivery Man Only)'}
+                        </span>
+                      </h2>
+                      <p className="text-xs text-amber-900 mt-1">
+                        {isHi
+                          ? 'केवल आधार कार्ड की स्पष्ट फ़ोटो अपलोड करें — कहीं भी आधार नंबर नहीं लिखना है। यह फ़ोटो ग्राहकों को कभी नहीं दिखती (केवल Master Admin सत्यापन हेतु)।'
+                          : 'Upload only your Aadhaar card photo — never enter Aadhaar number anywhere. Hidden from customers (Master Admin verification only).'}
+                      </p>
+                    </div>
+                    {aadhaarPhoto && (
+                      <button
+                        type="button"
+                        disabled={savingAadhaarPhoto}
+                        onClick={() => handleSaveAadhaarPhoto('')}
+                        className="min-h-[36px] px-3 rounded-lg border border-red-200 bg-white text-red-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isHi ? 'हटाएँ' : 'Remove'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={savingAadhaarPhoto}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        handleFileImageToDataUrl(f, (dataUrl) => {
+                          setAadhaarPhoto(dataUrl);
+                          handleSaveAadhaarPhoto(dataUrl);
+                        });
+                      }
+                    }}
+                    className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-amber-700 file:text-white file:font-semibold cursor-pointer"
+                  />
+
+                  {aadhaarPhoto && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-semibold text-emerald-800">
+                        {isHi ? 'आधार कार्ड फ़ोटो सेव है ✓' : 'Aadhaar card photo saved ✓'}
+                      </div>
+                      <img
+                        src={aadhaarPhoto}
+                        alt={isHi ? 'आधार कार्ड फ़ोटो' : 'Aadhaar card photo'}
+                        className="w-48 h-28 object-cover rounded-xl border border-amber-300 bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {pinSecurityCards}
+
+              <form
+                onSubmit={handleSaveShopOrServiceProfile}
+                className="max-w-2xl rounded-2xl bg-white border border-slate-200 p-6 space-y-4"
+              >
+                <h2 className="text-lg font-bold text-slate-900">
+                  {isShopkeeper
+                    ? isHi
+                      ? 'दुकान का नाम, समय, क्षेत्र व COD सेटिंग'
+                      : 'Shop Name, Hours, Delivery Area & COD'
+                    : isHi
+                    ? 'मेरी सेवा, फीस व समय अपडेट करें'
+                    : 'Update Service, Rate & Hours'}
+                </h2>
+
+                {isShopkeeper ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'दुकान का नाम' : 'Shop Name'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={shopName}
+                          onChange={(e) => setShopName(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'दुकान श्रेणी' : 'Category'}
+                        </label>
+                        <select
+                          value={shopCatId}
+                          onChange={(e) => setShopCatId(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
+                        >
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {isHi ? c.nameHi : c.nameEn}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {SHOP_SUB_OPTIONS_MAP[shopCatId] && (
+                        <div className="sm:col-span-2 space-y-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                          <label className="block text-xs font-bold text-slate-900">
+                            {shopCatId === 'all_beauty_parlour_shop'
+                              ? isHi
+                                ? 'अपने ब्यूटी पार्लर के विकल्प चुनें'
+                                : 'Select Your Beauty Parlour Options'
+                              : shopCatId === 'street_food'
+                              ? isHi
+                                ? 'अपने स्ट्रीट फ़ूड के विकल्प चुनें'
+                                : 'Select Your Street Food Options'
+                              : isHi
+                              ? 'अपनी दुकान के उप-विकल्प चुनें'
+                              : 'Select Your Shop Sub-Options'}
+                          </label>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {SHOP_SUB_OPTIONS_MAP[shopCatId].map((opt) => {
+                              const active = shopSubTypes.includes(opt.labelHi);
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setShopSubTypes((prev) =>
+                                      prev.includes(opt.labelHi)
+                                        ? prev.filter((x) => x !== opt.labelHi)
+                                        : [...prev, opt.labelHi]
+                                    )
+                                  }
+                                  className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                    active
+                                      ? 'bg-emerald-700 text-white border-emerald-700'
+                                      : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-600'
+                                  }`}
+                                >
+                                  {isHi ? opt.labelHi : opt.labelEn}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'खुलने का समय' : 'Opening Time'}
+                        </label>
+                        <input
+                          type="time"
+                          value={openTime}
+                          onChange={(e) => setOpenTime(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'बंद होने का समय' : 'Closing Time'}
+                        </label>
+                        <input
+                          type="time"
+                          value={closeTime}
+                          onChange={(e) => setCloseTime(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        {isHi ? 'गाँव / शहर / डिलीवरी क्षेत्र' : 'Village / City / Delivery Area'}
+                      </label>
+                      <input
+                        type="text"
+                        value={deliveryArea}
+                        onChange={(e) => setDeliveryArea(e.target.value)}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        {isHi ? 'दुकान की फ़ोटो बदलें (कैमरा / फोटो)' : 'Update Shop Photo'}
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleFileImageToDataUrl(f, setShopPhoto);
+                        }}
+                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:font-semibold"
+                      />
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {isHi ? 'दुकान स्थिति (चालू / बंद)' : 'Shop Status (On / Off)'}
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          {isHi
+                            ? 'दुकान डिफ़ॉल्ट रूप से चालू (On) रहती है — आप जब चाहें बंद (Off) या दोबारा चालू कर सकते हैं।'
+                            : 'Shop stays On by default — turn Off or back On anytime.'}
+                        </div>
+                      </div>
+                      <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
+                        <button
+                          type="button"
+                          disabled={savingShopOpen}
+                          onClick={() => handleToggleShopOpen(true)}
+                          className={`min-h-[38px] px-3 rounded-lg text-xs font-bold cursor-pointer ${
+                            shopIsOpen ? 'bg-emerald-700 text-white' : 'text-slate-700'
+                          }`}
+                        >
+                          {isHi ? 'चालू (On)' : 'On'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingShopOpen}
+                          onClick={() => handleToggleShopOpen(false)}
+                          className={`min-h-[38px] px-3 rounded-lg text-xs font-bold cursor-pointer ${
+                            !shopIsOpen ? 'bg-red-600 text-white' : 'text-slate-700'
+                          }`}
+                        >
+                          {isHi ? 'बंद (Off)' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={codEnabled}
+                        onChange={(e) => setCodEnabled(e.target.checked)}
+                        className="w-5 h-5 accent-emerald-700"
+                      />
+                      <span className="text-sm font-semibold text-slate-900">
+                        {isHi ? 'Cash on Delivery (COD) चालू (ON) रखें' : 'Enable Cash on Delivery (COD)'}
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        {isHi ? 'सेवा / केंद्र का शीर्षक' : 'Service Title'}
+                      </label>
+                      <input
+                        type="text"
+                        value={serviceTitle}
+                        onChange={(e) => setServiceTitle(e.target.value)}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'दर / मजदूरी / फीस (₹)' : 'Rate / Fee (₹)'}
+                        </label>
+                        <input
+                          type="number"
+                          value={rateAmount}
+                          onChange={(e) => setRateAmount(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'कार्य समय' : 'Working Hours'}
+                        </label>
+                        <input
+                          type="text"
+                          value={timings}
+                          onChange={(e) => setTimings(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    </div>
+                    {user.employeeCategory && SERVICE_SUB_OPTIONS_MAP[user.employeeCategory] && (
+                      <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                        <label className="block text-xs font-bold text-slate-900">
+                          {user.employeeCategory === 'mechanic'
+                            ? isHi
+                              ? 'अपने मैकेनिक काम के विकल्प चुनें'
+                              : 'Select Your Mechanic Services'
+                            : user.employeeCategory === 'labour'
+                            ? isHi
+                              ? 'अपने मज़दूरी काम के विकल्प चुनें'
+                              : 'Select Your Labour Work Options'
+                            : user.employeeCategory === 'beauty_parlour'
+                            ? isHi
+                              ? 'अपने ब्यूटी पार्लर काम के विकल्प चुनें'
+                              : 'Select Your Beauty Parlour Services'
+                            : user.employeeCategory === 'boys_salon'
+                            ? isHi
+                              ? 'अपने सैलून काम के विकल्प चुनें'
+                              : 'Select Your Boys Salon Services'
+                            : isHi
+                            ? 'अपनी ट्यूशन कक्षा / परीक्षा विकल्प चुनें'
+                            : 'Select Your Tuition Classes / Exam Prep'}
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {SERVICE_SUB_OPTIONS_MAP[user.employeeCategory]!.map((opt) => {
+                            const active = serviceSubTypes.includes(opt.labelHi);
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  setServiceSubTypes((prev) =>
+                                    prev.includes(opt.labelHi)
+                                      ? prev.filter((x) => x !== opt.labelHi)
+                                      : [...prev, opt.labelHi]
+                                  )
+                                }
+                                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-600'
+                                }`}
+                              >
+                                {isHi ? opt.labelHi : opt.labelEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        {isHi ? 'संक्षिप्त विवरण' : 'Short Description'}
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={serviceBio}
+                        onChange={(e) => setServiceBio(e.target.value)}
+                        className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <button
+                  type="submit"
+                  className="min-h-[46px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer"
+                >
+                  {isHi ? 'बदलाव सेव करें' : 'Save Changes'}
+                </button>
+              </form>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* CAMERA-ONLY ADD / EDIT PRODUCT MODAL */}
+      {showCameraModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl my-auto max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Camera className="w-5 h-5 text-emerald-700" />
+                <span>
+                  {editingProduct
+                    ? isHi
+                      ? 'सामान बदलें / फ़ोटो बदलें'
+                      : 'Edit Product / Change Photo'
+                    : isHi
+                    ? 'सामान जोड़ें (कैमरा / गैलरी)'
+                    : 'Add Product (Camera / Gallery)'}
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCameraStream();
+                  setShowCameraModal(false);
+                }}
+                className="min-h-[40px] min-w-[40px] rounded-lg hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProduct} className="p-5 space-y-4 overflow-y-auto">
+              {/* Step 1: Camera Capture OR Phone Gallery Upload */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-semibold text-slate-700">
+                  {isHi
+                    ? '1. सामान की फ़ोटो लें — कैमरे से तुरंत खींचें या फ़ोन की गैलरी से चुनें (अनिवार्य *)'
+                    : '1. Product Photo — Capture with Camera or Choose from Phone Gallery (Required *)'}
+                </div>
+
+                {capturedPhoto ? (
+                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 aspect-4/3 bg-slate-100">
+                    <img src={capturedPhoto} alt="Captured item" className="w-full h-full object-cover" />
+                    <div className="absolute bottom-3 right-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCapturedPhoto('');
+                          startLiveCamera();
+                        }}
+                        className="min-h-[38px] px-3 rounded-xl bg-slate-900/85 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{isHi ? 'कैमरे से बदलें' : 'Retake Camera'}</span>
+                      </button>
+                      <label className="min-h-[38px] px-3 rounded-xl bg-white/95 border border-slate-300 text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                        <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>{isHi ? 'गैलरी से चुनें' : 'From Gallery'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) {
+                              stopCameraStream();
+                              handleFileImageToDataUrl(f, setCapturedPhoto);
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-950 overflow-hidden">
+                    {cameraActive ? (
+                      <div className="relative">
+                        <video ref={videoRef} playsInline muted className="w-full aspect-4/3 object-cover" />
+                        <div className="p-3 bg-slate-900 flex flex-wrap justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={captureFromVideo}
+                            className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                          >
+                            <Camera className="w-4 h-4" />
+                            <span>{isHi ? 'फ़ोटो खींचें' : 'Capture Photo'}</span>
+                          </button>
+                          <label className="min-h-[44px] px-4 rounded-xl bg-white text-slate-900 font-bold text-xs inline-flex items-center gap-2 cursor-pointer">
+                            <ImageIcon className="w-4 h-4 text-emerald-700" />
+                            <span>{isHi ? 'गैलरी से फ़ोटो चुनें' : 'Pick from Gallery'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) {
+                                  stopCameraStream();
+                                  handleFileImageToDataUrl(f, setCapturedPhoto);
+                                }
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-5 text-center space-y-3 bg-slate-50">
+                        {cameraError && <p className="text-xs text-amber-800">{cameraError}</p>}
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={startLiveCamera}
+                            className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                          >
+                            <Camera className="w-4 h-4" />
+                            <span>{isHi ? 'लाइव कैमरा खोलें' : 'Open Live Camera'}</span>
+                          </button>
+                          <label className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-300 hover:border-emerald-600 text-slate-800 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
+                            <Camera className="w-4 h-4 text-orange-600" />
+                            <span>{isHi ? 'कैमरे से तुरंत फ़ोटो खींचें' : 'Take Camera Photo'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleFileImageToDataUrl(f, setCapturedPhoto);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          <label className="min-h-[44px] px-4 rounded-xl bg-emerald-50 border border-emerald-600 hover:bg-emerald-100 text-emerald-900 text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
+                            <ImageIcon className="w-4 h-4 text-emerald-700" />
+                            <span>{isHi ? 'फ़ोन की गैलरी से फ़ोटो चुनें' : 'Choose from Phone Gallery'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleFileImageToDataUrl(f, setCapturedPhoto);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Step 2: Product Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'सामान का नाम *' : 'Product Name *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={prodName}
+                    onChange={(e) => setProdName(e.target.value)}
+                    placeholder={isHi ? 'जैसे: चक्की आटा, लाल चूड़ी, सरसों तेल' : 'e.g. Wheat Flour, Bangles'}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'बिक्री कीमत (₹) *' : 'Selling Price (₹) *'}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={prodPrice}
+                    onChange={(e) => setProdPrice(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'MRP (₹)' : 'MRP (₹)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={prodMrp}
+                    onChange={(e) => setProdMrp(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'वजन / मात्रा *' : 'Weight / Quantity *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={prodWeight}
+                    onChange={(e) => setProdWeight(e.target.value)}
+                    placeholder="1 किलो / 500 ग्राम / 1 पैक"
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'स्टॉक संख्या' : 'Stock Count'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodStock}
+                    onChange={(e) => setProdStock(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    {isHi ? 'विवरण' : 'Description'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={prodDesc}
+                    onChange={(e) => setProdDesc(e.target.value)}
+                    className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={!capturedPhoto || savingProd}
+                className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>
+                  {!capturedPhoto
+                    ? isHi
+                      ? 'पहले कैमरा या गैलरी से फ़ोटो लें (अनिवार्य)'
+                      : 'Take or Pick a Photo First (Required)'
+                    : editingProduct
+                    ? isHi
+                      ? 'बदलाव सेव करें'
+                      : 'Save Product'
+                    : isHi
+                    ? 'जोड़ें (Add Product)'
+                    : 'Add Product'}
+                </span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

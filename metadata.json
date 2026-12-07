@@ -1,0 +1,6 @@
+{
+  "name": "ApnaBazaar — भारत का अपना ऑनलाइन बाजार",
+  "description": "हर गाँव की दुकान, हर शहर का बाजार — स्थानीय दुकानें, 0% कमीशन, मुफ्त ग्राहक खरीदारी, CSC सेंटर, मजदूर, मैकेनिक, ब्यूटी पार्लर, ट्यूशन टीचर और वाहन बुकिंग।",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
