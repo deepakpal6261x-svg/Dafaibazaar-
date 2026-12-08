@@ -6,7 +6,6 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
-  Clock,
   CreditCard,
   Edit3,
   Eye,
@@ -34,11 +33,7 @@ import {
   SHOP_SUB_OPTIONS_MAP,
 } from '../data/constants';
 import { apiRequest } from '../utils/api';
-import {
-  isAadhaarPhotoAllowedCategory,
-  PLATFORM_CALLING_END,
-  PLATFORM_CALLING_START,
-} from '../utils/contactWindow';
+import { isAadhaarPhotoAllowedCategory } from '../utils/contactWindow';
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
 import type {
@@ -188,13 +183,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   // Employee Call & WhatsApp ON/OFF toggle (Default ON; toggleable anytime)
   const [contactEnabled, setContactEnabled] = useState<boolean>(user?.contactEnabled !== false);
   const [savingContactToggle, setSavingContactToggle] = useState(false);
-  const [callingStartTime, setCallingStartTime] = useState<string>(
-    user?.callingStartTime || PLATFORM_CALLING_START
-  );
-  const [callingEndTime, setCallingEndTime] = useState<string>(
-    user?.callingEndTime || PLATFORM_CALLING_END
-  );
-  const [savingCallingTime, setSavingCallingTime] = useState(false);
 
   // Strict Aadhaar Card Photo ONLY for Rider & Delivery Man (NEVER Aadhaar number, NEVER other categories)
   const [aadhaarPhoto, setAadhaarPhoto] = useState<string>(user?.privateDocs?.aadhaarPhoto || '');
@@ -232,8 +220,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setNextShopCatId(user.shopProfile?.categoryId || categories[0]?.id || 'kirana');
     setCustomCategoryInput(user.customCategoryName || '');
     setContactEnabled(user.contactEnabled !== false);
-    setCallingStartTime(user.callingStartTime || PLATFORM_CALLING_START);
-    setCallingEndTime(user.callingEndTime || PLATFORM_CALLING_END);
     setAadhaarPhoto(user.privateDocs?.aadhaarPhoto || '');
   }, [user, categories]);
 
@@ -562,29 +548,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setError(err.message);
     } finally {
       setSavingContactToggle(false);
-    }
-  };
-
-  const handleSaveCallingTime = async () => {
-    setError(null);
-    setNotice(null);
-    setSavingCallingTime(true);
-    try {
-      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
-        method: 'PATCH',
-        body: { callingStartTime, callingEndTime },
-      });
-      onUserUpdated(res.user);
-      onRefreshAll();
-      setNotice(
-        isHi
-          ? `पसंदीदा कॉलिंग समय (${callingStartTime} से ${callingEndTime}) सेव हो गया है — ग्राहकों को यह समय स्पष्ट दिखेगा और संपर्क चालू रहेगा।`
-          : `Preferred calling hours (${callingStartTime} – ${callingEndTime}) saved — displayed clearly to customers while keeping contact active.`
-      );
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setSavingCallingTime(false);
     }
   };
 
@@ -1411,56 +1374,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 }`}
               >
                 {isHi ? 'बंद (OFF)' : 'OFF'}
-              </button>
-            </div>
-          </div>
-
-          {/* Shopkeeper / Employee Preferred Calling Time Setting (Informational, non-blocking) */}
-          <div className="pt-3.5 border-t border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>
-                  {isHi ? 'पसंदीदा कॉलिंग समय (ग्राहकों को दिखेगा)' : 'Preferred Calling Hours (Shown to Customers)'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
-                {isHi
-                  ? 'यह समय ग्राहकों को आपकी दुकान/सेवा के साथ स्पष्ट स्थिति के रूप में दिखेगा, ताकि वे बिना रुकावट ऑर्डर और सेवा के लिए संपर्क कर सकें।'
-                  : 'Shown clearly alongside your shop/service so customers know your preferred hours while keeping Call and WhatsApp uninterrupted.'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-end gap-2 shrink-0">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  {isHi ? 'शुरू समय' : 'Start Time'}
-                </label>
-                <input
-                  type="time"
-                  value={callingStartTime}
-                  onChange={(e) => setCallingStartTime(e.target.value)}
-                  className="min-h-[40px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  {isHi ? 'समाप्त समय' : 'End Time'}
-                </label>
-                <input
-                  type="time"
-                  value={callingEndTime}
-                  onChange={(e) => setCallingEndTime(e.target.value)}
-                  className="min-h-[40px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
-                />
-              </div>
-              <button
-                type="button"
-                disabled={savingCallingTime}
-                onClick={handleSaveCallingTime}
-                className="min-h-[40px] px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{savingCallingTime ? '...' : isHi ? 'समय सेव करें' : 'Save Time'}</span>
               </button>
             </div>
           </div>
