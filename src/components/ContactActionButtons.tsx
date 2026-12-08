@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Clock, MessageCircle, Phone, PhoneOff } from 'lucide-react';
 import {
   buildSafeCallHref,
   buildSafeWhatsAppHref,
-  checkCallingAllowedIST,
   formatTimeHHMMDisplay,
+  PLATFORM_CALLING_END,
+  PLATFORM_CALLING_START,
 } from '../utils/contactWindow';
 import type { Language } from '../types';
 
@@ -20,11 +21,10 @@ interface ContactActionButtonsProps {
 
 /**
  * Customer -> Employee / Shopkeeper Call & WhatsApp control:
- * - Active ONLY when BOTH:
- *   1) Current IST time is within 10:00 AM – 10:00 PM IST (platform fixed hours), AND
- *   2) Current IST time is within the shopkeeper/employee's own set calling time.
- * - Immediately hidden/disabled if the employee has switched Call & WhatsApp OFF.
- * - Never exposes raw phone number or active links when OFF or outside allowed calling hours.
+ * - Always uses standard `tel:` for Call and `https://wa.me/` for WhatsApp (Android WebView safe).
+ * - No blocking time-limit or countdown timer so users can contact and place orders/bookings seamlessly.
+ * - Shows a clear non-blocking status and preferred calling hours note.
+ * - Respects explicit employee OFF toggle (`contactEnabled === false`).
  */
 export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
   lang,
@@ -36,18 +36,6 @@ export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
   compact = false,
 }) => {
   const isHi = lang !== 'en';
-  const [windowStatus, setWindowStatus] = useState(() =>
-    checkCallingAllowedIST(callingStartTime, callingEndTime)
-  );
-
-  useEffect(() => {
-    setWindowStatus(checkCallingAllowedIST(callingStartTime, callingEndTime));
-    const timer = window.setInterval(() => {
-      setWindowStatus(checkCallingAllowedIST(callingStartTime, callingEndTime));
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [callingStartTime, callingEndTime]);
-
   const isEnabledByEmployee = contactEnabled !== false;
   const callHref = isEnabledByEmployee ? buildSafeCallHref(mobile) : null;
   const waHref = isEnabledByEmployee
@@ -59,10 +47,20 @@ export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
       )
     : null;
 
-  const startLabel = formatTimeHHMMDisplay(windowStatus.effectiveStart, isHi);
-  const endLabel = formatTimeHHMMDisplay(windowStatus.effectiveEnd, isHi);
+  const cleanStart =
+    typeof callingStartTime === 'string' && /^\d{1,2}:\d{2}$/.test(callingStartTime.trim())
+      ? callingStartTime.trim()
+      : PLATFORM_CALLING_START;
+  const cleanEnd =
+    typeof callingEndTime === 'string' && /^\d{1,2}:\d{2}$/.test(callingEndTime.trim())
+      ? callingEndTime.trim()
+      : PLATFORM_CALLING_END;
+  const hasCustomPreferredHours =
+    cleanStart !== PLATFORM_CALLING_START || cleanEnd !== PLATFORM_CALLING_END;
+  const startLabel = formatTimeHHMMDisplay(cleanStart, isHi);
+  const endLabel = formatTimeHHMMDisplay(cleanEnd, isHi);
 
-  // Case 1: Employee switched Call & WhatsApp OFF
+  // Case 1: Employee explicitly switched Call & WhatsApp OFF or has no valid phone
   if (!isEnabledByEmployee || !callHref || !waHref) {
     return (
       <div
@@ -80,55 +78,7 @@ export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
     );
   }
 
-  // Case 2: Outside platform 10:00 AM–10:00 PM IST OR outside shopkeeper's set calling hours
-  if (!windowStatus.allowed) {
-    return (
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            className={`${
-              compact ? 'min-h-[36px] px-3 text-xs' : 'min-h-[44px] px-4 text-sm'
-            } rounded-xl bg-slate-100 border border-slate-200 text-slate-400 font-semibold inline-flex items-center gap-1.5 cursor-not-allowed`}
-          >
-            <Phone className="w-3.5 h-3.5" />
-            <span>{isHi ? 'कॉल (बंद)' : 'Call (Closed)'}</span>
-          </button>
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            className={`${
-              compact ? 'min-h-[36px] px-3 text-xs' : 'min-h-[44px] px-4 text-sm'
-            } rounded-xl bg-slate-100 border border-slate-200 text-slate-400 font-semibold inline-flex items-center gap-1.5 cursor-not-allowed`}
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>{isHi ? 'WhatsApp (बंद)' : 'WhatsApp (Closed)'}</span>
-          </button>
-        </div>
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          <span>
-            {windowStatus.isWindowEmpty
-              ? isHi
-                ? 'कॉलिंग समय निर्धारित समय (सुबह 10:00 से रात 10:00 बजे तक) के बाहर सेट है — अभी कॉल बंद है।'
-                : 'Calling hours are set outside platform hours (10:00 AM – 10:00 PM IST) — calls disabled.'
-              : windowStatus.hasCustomHours
-              ? isHi
-                ? `कॉलिंग समय: ${startLabel} से ${endLabel} तक (इस समय के बाहर कॉल नहीं जाएगी)।`
-                : `Calling hours: ${startLabel} – ${endLabel} IST (calls blocked outside this time).`
-              : isHi
-              ? 'कॉल और WhatsApp सुविधा केवल सुबह 10:00 बजे से रात 10:00 बजे तक उपलब्ध है।'
-              : 'Call & WhatsApp available only between 10:00 AM and 10:00 PM IST.'}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  // Case 3: Active within BOTH 10:00 AM–10:00 PM IST AND shopkeeper's set calling hours
+  // Case 2: Always active standard `tel:` and `https://wa.me/` links with clear non-blocking status
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -155,16 +105,21 @@ export const ContactActionButtons: React.FC<ContactActionButtonsProps> = ({
           <span>WhatsApp</span>
         </a>
       </div>
-      {(!compact || windowStatus.hasCustomHours) && (
-        <div className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+      {(!compact || hasCustomPreferredHours) && (
+        <div className="inline-flex items-center gap-1 text-[11px] text-emerald-800">
           <Clock className="w-3 h-3 shrink-0" />
           <span>
-            {isHi
-              ? `कॉलिंग समय: ${startLabel} से ${endLabel} तक`
-              : `Calling hours: ${startLabel} – ${endLabel} IST`}
+            {hasCustomPreferredHours
+              ? isHi
+                ? `संपर्क उपलब्ध · पसंदीदा समय: ${startLabel} – ${endLabel}`
+                : `Contact available · Preferred hours: ${startLabel} – ${endLabel}`
+              : isHi
+              ? 'संपर्क उपलब्ध · कॉल व WhatsApp कभी भी करें'
+              : 'Contact available · Call & WhatsApp anytime'}
           </span>
         </div>
       )}
     </div>
   );
 };
+

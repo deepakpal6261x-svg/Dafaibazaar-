@@ -26,6 +26,7 @@ import type {
 } from '../types';
 
 const LOCAL_ADMIN_DB_KEY = 'dafaibazaar_local_admin_db_v1';
+const LOCAL_ACTIVE_USER_KEY = 'dafaibazaar_local_active_user_v1';
 const MASTER_PASSCODE_DOMAIN = 'dafaibazaar:master-admin:v1:';
 // Salted SHA-256 digest for client-side verification when deployed as a static Vite app without /api routes
 const MASTER_PASSCODE_SHA256 =
@@ -89,8 +90,63 @@ interface LocalAdminDatabase {
   auditLogs: AuditLogEntry[];
 }
 
-// Keep active client-side session strictly in JS memory (never stored as a session token in localStorage)
+interface LocalActiveUserRef {
+  userId: string;
+  role: UserAccount['role'];
+  createdAt?: string;
+}
+
+// Active client-side account pointer (persists non-secret userId + role in localStorage; zero secrets/PINs/tokens)
 let activeLocalSessionUser: LocalStoredUser | null = null;
+
+function persistActiveLocalUserRef(user: LocalStoredUser | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!user) {
+      window.localStorage.removeItem(LOCAL_ACTIVE_USER_KEY);
+      return;
+    }
+    const ref: LocalActiveUserRef = {
+      userId: user.id,
+      role: user.role,
+      createdAt: user.createdAt,
+    };
+    window.localStorage.setItem(LOCAL_ACTIVE_USER_KEY, JSON.stringify(ref));
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function readActiveLocalUserRef(): LocalActiveUserRef | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_ACTIVE_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalActiveUserRef>;
+    if (
+      typeof parsed?.userId === 'string' &&
+      parsed.userId.trim().length > 0 &&
+      (parsed.role === 'customer' ||
+        parsed.role === 'employee' ||
+        parsed.role === 'sub_admin' ||
+        parsed.role === 'master_admin')
+    ) {
+      return {
+        userId: parsed.userId,
+        role: parsed.role,
+        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function setActiveLocalUser(user: LocalStoredUser) {
+  activeLocalSessionUser = user;
+  persistActiveLocalUserRef(user);
+}
 
 function createMasterAdminAccount(createdAt: string): LocalStoredUser {
   return {
@@ -579,13 +635,31 @@ function buildSubscriptionPayee(db: LocalAdminDatabase): SubscriptionPayeeInfo |
 }
 
 function resolveActiveLocalUser(db: LocalAdminDatabase): LocalStoredUser | null {
-  if (!activeLocalSessionUser) return null;
+  if (!activeLocalSessionUser) {
+    const savedRef = readActiveLocalUserRef();
+    if (!savedRef) return null;
+    if (savedRef.role === 'master_admin' && savedRef.userId === 'master_admin_root') {
+      activeLocalSessionUser = createMasterAdminAccount(
+        savedRef.createdAt || new Date().toISOString()
+      );
+      return activeLocalSessionUser;
+    }
+    const restored = db.users.find((u) => u.id === savedRef.userId);
+    if (!restored || restored.status !== 'active') {
+      activeLocalSessionUser = null;
+      persistActiveLocalUserRef(null);
+      return null;
+    }
+    activeLocalSessionUser = restored;
+    return restored;
+  }
   if (activeLocalSessionUser.role === 'master_admin') {
     return activeLocalSessionUser;
   }
   const fresh = db.users.find((u) => u.id === activeLocalSessionUser!.id);
   if (!fresh || fresh.status !== 'active') {
     activeLocalSessionUser = null;
+    persistActiveLocalUserRef(null);
     return null;
   }
   activeLocalSessionUser = fresh;
@@ -610,10 +684,10 @@ function requireLocalAdmin(db: LocalAdminDatabase): LocalStoredUser {
 
 export function clearLocalAdminSession() {
   activeLocalSessionUser = null;
+  persistActiveLocalUserRef(null);
 }
 
 export function getLocalAdminSessionUser(): UserAccount | null {
-  if (!activeLocalSessionUser) return null;
   const db = loadLocalDb();
   const fresh = resolveActiveLocalUser(db);
   return fresh ? sanitizeSelfOrAdminUser(fresh) : null;
@@ -844,7 +918,7 @@ export async function handleLocalApiRequest<T = any>(
       `नया ${role === 'customer' ? 'ग्राहक (मुफ्त ₹0)' : `कर्मचारी (${employeeCategory}${cleanCustomCategory ? ` · ${cleanCustomCategory}` : ''})`} पंजीकृत: ${cleanMobile}`
     );
     saveLocalDb(db);
-    activeLocalSessionUser = newUser;
+    setActiveLocalUser(newUser);
     return { user: sanitizeSelfOrAdminUser(newUser) } as T;
   }
 
@@ -868,7 +942,7 @@ export async function handleLocalApiRequest<T = any>(
         'आपका अकाउंट Master Admin द्वारा रोका/बंद किया गया है / Your account is suspended or blocked by Master Admin'
       );
     }
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user) } as T;
   }
 
@@ -910,7 +984,7 @@ export async function handleLocalApiRequest<T = any>(
         throw new Error('अमान्य Sub-Admin विवरण / Invalid Sub-Admin credentials');
       }
 
-      activeLocalSessionUser = subAdmin;
+      setActiveLocalUser(subAdmin);
       addAudit(
         db,
         { id: subAdmin.id, name: subAdmin.name, role: 'sub_admin' },
@@ -941,7 +1015,7 @@ export async function handleLocalApiRequest<T = any>(
     }
 
     const masterUser = createMasterAdminAccount(new Date().toISOString());
-    activeLocalSessionUser = masterUser;
+    setActiveLocalUser(masterUser);
     addAudit(
       db,
       { id: masterUser.id, name: masterUser.name, role: 'master_admin' },
@@ -1171,7 +1245,7 @@ export async function handleLocalApiRequest<T = any>(
     }
 
     saveLocalDb(db);
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user) } as T;
   }
 
@@ -1208,7 +1282,7 @@ export async function handleLocalApiRequest<T = any>(
       user.id
     );
     saveLocalDb(db);
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user) } as T;
   }
 
@@ -1357,7 +1431,7 @@ export async function handleLocalApiRequest<T = any>(
       user.id
     );
     saveLocalDb(db);
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user), categoryRequest: createdRequest } as T;
   }
 
@@ -1511,7 +1585,7 @@ export async function handleLocalApiRequest<T = any>(
       user.id
     );
     saveLocalDb(db);
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user) } as T;
   }
 
@@ -2256,7 +2330,7 @@ export async function handleLocalApiRequest<T = any>(
       );
     }
     saveLocalDb(db);
-    activeLocalSessionUser = user;
+    setActiveLocalUser(user);
     return { entry, user: sanitizeSelfOrAdminUser(user) } as T;
   }
 

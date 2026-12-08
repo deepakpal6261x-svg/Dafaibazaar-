@@ -11,7 +11,8 @@ import { TopBar, type ActiveTab } from './components/TopBar';
 import { WelcomeGate } from './components/WelcomeGate';
 import { type VehicleMainGroupId } from './data/constants';
 import { useVoice } from './hooks/useVoice';
-import { apiRequest, setInMemoryToken } from './utils/api';
+import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';
+import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
 import type {
@@ -33,11 +34,17 @@ import type {
 export default function App() {
   // Opens in Hindi by default; Bhojpuri and all Indian languages available anytime
   const [lang, setLang] = useState<Language>('hi');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('market');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const restored = getLocalAdminSessionUser();
+    if (restored?.role === 'master_admin' || restored?.role === 'sub_admin') {
+      return 'admin';
+    }
+    return 'market';
+  });
 
-  // Persistent authenticated user (restored automatically from HttpOnly session cookie on load)
-  const [user, setUser] = useState<UserAccount | null>(null);
-  const [bootLoading, setBootLoading] = useState(true);
+  // Persistent authenticated user (restored synchronously from local storage / server HttpOnly session on load)
+  const [user, setUser] = useState<UserAccount | null>(() => getLocalAdminSessionUser());
+  const [bootLoading, setBootLoading] = useState(() => !getLocalAdminSessionUser());
 
   // Full-screen Auth view state (Register Customer / Register Employee / Login Existing Account)
   const [authOpen, setAuthOpen] = useState(false);
@@ -111,14 +118,26 @@ export default function App() {
         stats: { activeShopCount: number; activeProviderCount: number; totalProducts: number };
         integrations: { paymentGatewayConfigured: boolean };
       }>('/api/bootstrap');
-      setUser(boot.user);
-      if (!boot.user) {
-        setInMemoryToken(null);
-      }
-      if (boot.user?.address) {
-        const pt = resolveAddressPoint(boot.user.address);
-        if (pt) setUserPoint(pt);
-        if (boot.user.address.pincode) setSelectedPincode(boot.user.address.pincode);
+      if (boot.user) {
+        setUser(boot.user);
+        if (boot.user.address) {
+          const pt = resolveAddressPoint(boot.user.address);
+          if (pt) setUserPoint(pt);
+          if (boot.user.address.pincode) setSelectedPincode(boot.user.address.pincode);
+        }
+      } else {
+        const persistedLocal = getLocalAdminSessionUser();
+        if (persistedLocal) {
+          setUser(persistedLocal);
+          if (persistedLocal.address) {
+            const pt = resolveAddressPoint(persistedLocal.address);
+            if (pt) setUserPoint(pt);
+            if (persistedLocal.address.pincode) setSelectedPincode(persistedLocal.address.pincode);
+          }
+        } else {
+          setUser(null);
+          setInMemoryToken(null);
+        }
       }
       setCategories(boot.categories);
       setSubscriptionConfig(boot.subscriptionConfig);
@@ -361,7 +380,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    setInMemoryToken(null);
+    clearPersistedClientSession();
     setUser(null);
     setAuthOpen(false);
     setShowFavoritesModal(false);

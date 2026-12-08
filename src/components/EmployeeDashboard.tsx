@@ -35,7 +35,6 @@ import {
 } from '../data/constants';
 import { apiRequest } from '../utils/api';
 import {
-  clampCallingTimeWindow,
   isAadhaarPhotoAllowedCategory,
   PLATFORM_CALLING_END,
   PLATFORM_CALLING_START,
@@ -552,8 +551,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setNotice(
         nextEnabled
           ? isHi
-            ? 'कॉल और WhatsApp संपर्क चालू (ON) कर दिया गया है (सुबह 10:00 से रात 10:00 बजे तक ग्राहकों के लिए उपलब्ध)।'
-            : 'Call & WhatsApp turned ON (active for customers 10:00 AM – 10:00 PM IST).'
+            ? 'कॉल और WhatsApp संपर्क चालू (ON) कर दिया गया है — ग्राहक बिना रुकावट आपको कॉल या WhatsApp कर सकते हैं।'
+            : 'Call & WhatsApp turned ON — customers can reach you without interruption.'
           : isHi
           ? 'कॉल और WhatsApp संपर्क बंद (OFF) कर दिया गया है — अब ग्राहक आपको कॉल या WhatsApp नहीं कर पाएंगे।'
           : 'Call & WhatsApp turned OFF — customers cannot call or WhatsApp you.'
@@ -571,7 +570,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setNotice(null);
     setSavingCallingTime(true);
     try {
-      const check = clampCallingTimeWindow(callingStartTime, callingEndTime);
       const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
         method: 'PATCH',
         body: { callingStartTime, callingEndTime },
@@ -579,17 +577,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       onUserUpdated(res.user);
       onRefreshAll();
       setNotice(
-        check.isWindowEmpty
-          ? isHi
-            ? 'आपका चुना गया समय निर्धारित समय (सुबह 10:00 बजे से रात 10:00 बजे तक) से बाहर है — इसलिए अभी आपकी दुकान पर कॉल नहीं जाएगी।'
-            : 'Your selected hours fall outside the fixed 10:00 AM – 10:00 PM IST window — calls are paused until updated.'
-          : check.wasOutsidePlatformWindow
-          ? isHi
-            ? `कॉलिंग समय सेव हो गया है। ग्राहक केवल ${check.effectiveStart} से ${check.effectiveEnd} तक ही आपकी दुकान पर कॉल कर सकेंगे (निर्धारित समय सुबह 10:00 से रात 10:00 बजे के भीतर)।`
-            : `Calling hours saved. Customers can only call between ${check.effectiveStart} and ${check.effectiveEnd} IST (within fixed 10:00 AM – 10:00 PM hours).`
-          : isHi
-          ? `कॉलिंग समय सेव हो गया है — ग्राहक केवल ${check.effectiveStart} से ${check.effectiveEnd} तक ही आपकी दुकान पर कॉल कर सकेंगे।`
-          : `Calling hours saved — customers can only call between ${check.effectiveStart} and ${check.effectiveEnd} IST.`
+        isHi
+          ? `पसंदीदा कॉलिंग समय (${callingStartTime} से ${callingEndTime}) सेव हो गया है — ग्राहकों को यह समय स्पष्ट दिखेगा और संपर्क चालू रहेगा।`
+          : `Preferred calling hours (${callingStartTime} – ${callingEndTime}) saved — displayed clearly to customers while keeping contact active.`
       );
     } catch (err: any) {
       setError(err.message);
@@ -1388,8 +1378,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <p className="text-xs text-slate-600 mt-0.5">
                   {contactEnabled
                     ? isHi
-                      ? 'अभी चालू (ON) है — ग्राहक केवल सुबह 10:00 बजे से रात 10:00 बजे तक आपको कॉल या WhatsApp कर सकते हैं। (ग्राहक का नंबर हमेशा गोपनीय रहता है)'
-                      : 'Currently ON — customers can Call or WhatsApp you only between 10:00 AM and 10:00 PM IST. (Customer numbers remain private)'
+                      ? 'अभी चालू (ON) है — ग्राहक सीधे कॉल (tel:) या WhatsApp से बिना रुकावट आपसे संपर्क कर सकते हैं। (ग्राहक का नंबर हमेशा गोपनीय रहता है)'
+                      : 'Currently ON — customers can reach you directly via Call or WhatsApp without interruption. (Customer numbers remain private)'
                     : isHi
                     ? 'अभी बंद (OFF) है — ग्राहक को आपका कॉल व WhatsApp विकल्प नहीं दिखेगा। आप कभी भी वापस चालू कर सकते हैं।'
                     : 'Currently OFF — Call & WhatsApp are hidden from customers. Turn back ON anytime.'}
@@ -1425,19 +1415,19 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             </div>
           </div>
 
-          {/* Shopkeeper / Employee Calling Time Setting — Platform 10:00 AM–10:00 PM ALWAYS Enforced */}
+          {/* Shopkeeper / Employee Preferred Calling Time Setting (Informational, non-blocking) */}
           <div className="pt-3.5 border-t border-slate-200/80 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
                 <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
-                  {isHi ? 'कॉलिंग समय सेटिंग (अपना समय चुनें / बदलें)' : 'Calling Time Preference'}
+                  {isHi ? 'पसंदीदा कॉलिंग समय (ग्राहकों को दिखेगा)' : 'Preferred Calling Hours (Shown to Customers)'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed max-w-xl">
                 {isHi
-                  ? 'निर्धारित समय (सुबह 10:00 बजे से रात 10:00 बजे तक) हमेशा लागू रहेगा, और साथ ही ग्राहक केवल उसी समय तक आपकी दुकान पर फ़ोन कर सकेंगे जो कॉलिंग समय आपने यहाँ सेट किया है (आपके सेट समय के बाहर कॉल नहीं जाएगी)।'
-                  : 'Platform hours (10:00 AM – 10:00 PM IST) always apply, and customers can only call your shop within the calling time you set here (no calls outside your set hours).'}
+                  ? 'यह समय ग्राहकों को आपकी दुकान/सेवा के साथ स्पष्ट स्थिति के रूप में दिखेगा, ताकि वे बिना रुकावट ऑर्डर और सेवा के लिए संपर्क कर सकें।'
+                  : 'Shown clearly alongside your shop/service so customers know your preferred hours while keeping Call and WhatsApp uninterrupted.'}
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-2 shrink-0">

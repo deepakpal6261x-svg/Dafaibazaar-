@@ -6,9 +6,11 @@ let staticClientOnly = false;
 
 export function setInMemoryToken(token: string | null) {
   inMemoryToken = token;
-  if (!token) {
-    clearLocalAdminSession();
-  }
+}
+
+export function clearPersistedClientSession() {
+  inMemoryToken = null;
+  clearLocalAdminSession();
 }
 
 export function getInMemoryToken(): string | null {
