@@ -448,18 +448,18 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                     />
                   )}
 
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                  <div className="pt-2 border-t border-emerald-200/70">
+                    <label className="block text-xs font-semibold text-slate-800 mb-1">
                       {isHi
-                        ? `${selectedUpiApp} भुगतान के बाद UTR / रिफरेंस नंबर लिखें (वैकल्पिक)`
-                        : `UPI UTR / Reference No. after ${selectedUpiApp} payment (Optional)`}
+                        ? 'भुगतान के बाद UTR / Transaction ID भरकर ऑर्डर पुष्ट करें'
+                        : 'Enter UTR / Transaction ID after payment to confirm order'}
                     </label>
                     <input
                       type="text"
                       value={upiReference}
                       onChange={(e) => setUpiReference(e.target.value)}
-                      placeholder={isHi ? '12 अंकों का UTR / ट्रांज़ैक्शन नंबर लिखें' : 'Enter UTR / Transaction ID'}
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                      placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
+                      className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono"
                     />
                   </div>
                 </div>

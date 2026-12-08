@@ -97,10 +97,19 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       user.employeeCategory === 'thela_delivery');
   const isEmployee = user?.role === 'employee';
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const hasActiveSubscription = Boolean(
+    subscriptionConfig.mode !== 'ON' ||
+      user?.subscriptionFreeOverride ||
+      (user?.subscriptionValidUntil && user.subscriptionValidUntil >= todayIso)
+  );
+
   const [tab, setTab] = useState<'main' | 'orders' | 'bank' | 'profile'>('main');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [showSubPayPanel, setShowSubPayPanel] = useState(false);
+  const [showSubPayPanel, setShowSubPayPanel] = useState<boolean>(
+    () => Boolean(isEmployee && !hasActiveSubscription)
+  );
   const [subUpiApp, setSubUpiApp] = useState<UpiAppChoice>('PhonePe');
   const [subUtr, setSubUtr] = useState('');
   const [subSubmitting, setSubSubmitting] = useState(false);
@@ -778,6 +787,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const handleRecordSubscription = async (fee: number) => {
     setError(null);
+    const cleanUtr = subUtr.trim().replace(/\s+/g, '');
+    const digitCount = (cleanUtr.match(/\d/g) || []).length;
+    if (!/^[A-Za-z0-9]{10,24}$/.test(cleanUtr) || digitCount < 8) {
+      setError(
+        isHi
+          ? 'कृपया भुगतान के बाद 10 से 24 अंकों/अक्षरों का मान्य UTR / Transaction ID दर्ज करें (कम से कम 8 अंक आवश्यक)।'
+          : 'Please enter a valid 10–24 character UTR / Transaction ID after payment (at least 8 digits required).'
+      );
+      return;
+    }
     setSubSubmitting(true);
     try {
       const res = await apiRequest<{ user: UserAccount }>('/api/ledger', {
@@ -786,9 +805,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           direction: 'subscription',
           amount: fee,
           method: `${subUpiApp} UPI`,
-          transactionId: subUtr.trim() || undefined,
-          counterparty: 'DafaiBazaar Subscription',
-          note: `मासिक सदस्यता भुगतान (${subUpiApp} UPI)`,
+          transactionId: cleanUtr,
+          counterparty: subscriptionPayee?.accountHolder || 'Mr Deepak Pal',
+          note: `मासिक सदस्यता भुगतान (${subUpiApp} UPI · UTR: ${cleanUtr})`,
         },
       });
       onUserUpdated(res.user);
@@ -797,8 +816,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setShowSubPayPanel(false);
       setNotice(
         isHi
-          ? `₹${fee} सदस्यता भुगतान (${subUpiApp} UPI) दर्ज हो गया (वैधता 30 दिन बढ़ी)।`
-          : `₹${fee} subscription payment (${subUpiApp} UPI) recorded (+30 days validity).`
+          ? `₹${fee} सदस्यता भुगतान (UTR: ${cleanUtr}) पुष्ट हो गया — अब आपकी दुकान/सेवा ग्राहकों की लिस्टिंग में लाइव दिख रही है (वैधता 30 दिन)।`
+          : `₹${fee} subscription payment (UTR: ${cleanUtr}) confirmed — your shop/service is now live in customer listings (30 days validity).`
       );
     } catch (err: any) {
       setError(err.message);
@@ -1400,11 +1419,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     ? 'शुल्क वसूली अस्थायी रूप से बंद (OFF) — आपका खाता बिना किसी रुकावट के चालू रहेगा'
                     : 'Billing temporarily paused (OFF) — your account stays fully active'}
                 </span>
-              ) : (
-                <span className="text-slate-700">
+              ) : hasActiveSubscription ? (
+                <span className="font-semibold text-emerald-800">
                   {isHi
-                    ? `₹${effectiveMonthlyFee}/माह (0% ऑर्डर कमीशन)${user.subscriptionValidUntil ? ` · वैधता: ${user.subscriptionValidUntil}` : ''}`
-                    : `₹${effectiveMonthlyFee}/month (0% order commission)${user.subscriptionValidUntil ? ` · Valid until: ${user.subscriptionValidUntil}` : ''}`}
+                    ? `सदस्यता पुष्ट (दुकान लाइव है) · ₹${effectiveMonthlyFee}/माह · वैधता: ${user.subscriptionValidUntil}`
+                    : `Subscription Active (Shop Live) · ₹${effectiveMonthlyFee}/month · Valid until: ${user.subscriptionValidUntil}`}
+                </span>
+              ) : (
+                <span className="font-semibold text-amber-900">
+                  {isHi
+                    ? `₹${effectiveMonthlyFee}/माह · अभी UTR पुष्ट नहीं है (मान्य UTR दर्ज करने के बाद ही आपकी दुकान ग्राहकों को दिखेगी)`
+                    : `₹${effectiveMonthlyFee}/month · UTR not confirmed yet (your shop will appear to customers after valid UTR confirmation)`}
                 </span>
               )}
             </div>
@@ -1426,33 +1451,39 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             )}
           </div>
 
+          {!hasActiveSubscription && subscriptionConfig.mode === 'ON' && !user.subscriptionFreeOverride && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-medium leading-relaxed">
+              {isHi
+                ? `नियम: जब तक आप ₹${effectiveMonthlyFee} का भुगतान करके नीचे मान्य UTR / Transaction ID दर्ज और पुष्ट नहीं करते, तब तक आपकी दुकान/सेवा ग्राहकों की लिस्टिंग में नहीं दिखेगी।`
+                : `Rule: Your shop/service remains hidden from customer listings until you pay ₹${effectiveMonthlyFee} and confirm a valid UTR / Transaction ID below.`}
+            </div>
+          )}
+
           {showSubPayPanel && subscriptionConfig.mode === 'ON' && !user.subscriptionFreeOverride && (
             <div className="rounded-xl bg-white border border-emerald-200 p-4 space-y-4">
               <UpiAppSelector
                 lang={lang}
                 amount={effectiveMonthlyFee}
-                payeeName={subscriptionPayee?.accountHolder || 'DafaiBazaar'}
-                payeeUpiId={subscriptionPayee?.upiId}
+                payeeName={subscriptionPayee?.accountHolder || 'Mr Deepak Pal'}
+                payeeUpiId={subscriptionPayee?.upiId || '6261921302@ptyes'}
                 payeeQrImage={subscriptionPayee?.qrImage}
                 transactionNote={`DafaiBazaar Subscription ${user.mobile}`}
                 selectedApp={subUpiApp}
                 onSelectApp={setSubUpiApp}
-                missingUpiHintHi="Master Admin ने अभी अपना UPI ID सेव नहीं किया है। जैसे ही वे Master Admin पैनल में अपनी UPI ID / QR जोड़ेंगे, ऊपर दिए Paytm, PhonePe और Google Pay बटन सीधे भुगतान खोल देंगे।"
-                missingUpiHintEn="Master Admin has not saved a UPI ID yet. Once saved in Master Admin panel, Paytm, PhonePe, and Google Pay buttons will open direct payment."
               />
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-3 border-t border-slate-100">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-800 mb-1">
                     {isHi
-                      ? 'भुगतान के बाद UTR / ट्रांज़ैक्शन नंबर लिखें (वैकल्पिक)'
-                      : 'Enter UTR / Transaction ID after payment (Optional)'}
+                      ? 'भुगतान के बाद मान्य UTR / Transaction ID भरें (सदस्यता पुष्टि के लिए आवश्यक)'
+                      : 'Enter valid UTR / Transaction ID after payment (Required to confirm)'}
                   </label>
                   <input
                     type="text"
                     value={subUtr}
                     onChange={(e) => setSubUtr(e.target.value)}
-                    placeholder={isHi ? '12 अंकों का UTR / रिफरेंस नंबर' : '12-digit UTR / Reference No.'}
+                    placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
                     className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono"
                   />
                 </div>
@@ -1464,11 +1495,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 >
                   {subSubmitting
                     ? isHi
-                      ? 'दर्ज हो रहा है...'
-                      : 'Recording...'
+                      ? 'पुष्ट हो रहा है...'
+                      : 'Confirming...'
                     : isHi
-                    ? `₹${effectiveMonthlyFee} भुगतान पुष्टि दर्ज करें (${subUpiApp})`
-                    : `Confirm ₹${effectiveMonthlyFee} (${subUpiApp})`}
+                    ? `UTR से सदस्यता पुष्ट करें (₹${effectiveMonthlyFee})`
+                    : `Confirm with UTR (₹${effectiveMonthlyFee})`}
                 </button>
               </div>
             </div>

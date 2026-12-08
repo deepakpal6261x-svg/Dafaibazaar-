@@ -624,13 +624,34 @@ function buildMasterAdminFinance(db: LocalAdminDatabase): MasterAdminFinanceSumm
   };
 }
 
-function buildSubscriptionPayee(db: LocalAdminDatabase): SubscriptionPayeeInfo | null {
+const DEFAULT_SUBSCRIPTION_PAYEE_NAME = 'Mr Deepak Pal';
+const DEFAULT_SUBSCRIPTION_PAYEE_UPI = '6261921302@ptyes';
+
+function normalizeUtr(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().replace(/\s+/g, '') : '';
+}
+
+function isValidUtrNumber(raw: unknown): boolean {
+  const clean = normalizeUtr(raw);
+  if (!/^[A-Za-z0-9]{10,24}$/.test(clean)) return false;
+  const digitCount = (clean.match(/\d/g) || []).length;
+  return digitCount >= 8;
+}
+
+function isEmployeeVisibleInListings(u: LocalStoredUser, db: LocalAdminDatabase): boolean {
+  if (u.role !== 'employee' || u.status !== 'active') return false;
+  if (db.subscriptionConfig.mode === 'FREE' || db.subscriptionConfig.mode === 'OFF') return true;
+  if (u.subscriptionFreeOverride) return true;
+  const today = new Date().toISOString().slice(0, 10);
+  return Boolean(u.subscriptionValidUntil && u.subscriptionValidUntil >= today);
+}
+
+function buildSubscriptionPayee(db: LocalAdminDatabase): SubscriptionPayeeInfo {
   const b = db.masterAdminBank;
-  if (!b || (!b.upiId && !b.qrImage)) return null;
   return {
-    accountHolder: b.accountHolder || 'Master Admin (DafaiBazaar)',
-    upiId: b.upiId,
-    qrImage: b.qrImage,
+    accountHolder: b?.accountHolder?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_NAME,
+    upiId: b?.upiId?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_UPI,
+    qrImage: b?.qrImage || undefined,
   };
 }
 
@@ -706,10 +727,10 @@ export async function handleLocalApiRequest<T = any>(
   // --- Bootstrap ---
   if (pathname === '/api/bootstrap' && upperMethod === 'GET') {
     const activeShops = db.users.filter(
-      (u) => u.role === 'employee' && u.employeeCategory === 'shopkeeper' && u.status === 'active'
+      (u) => isEmployeeVisibleInListings(u, db) && u.employeeCategory === 'shopkeeper'
     );
     const activeProviders = db.users.filter(
-      (u) => u.role === 'employee' && u.employeeCategory !== 'shopkeeper' && u.status === 'active'
+      (u) => isEmployeeVisibleInListings(u, db) && u.employeeCategory !== 'shopkeeper'
     );
     const current = resolveActiveLocalUser(db);
     return {
@@ -1629,7 +1650,7 @@ export async function handleLocalApiRequest<T = any>(
 
     const shopkeepers = db.users
       .filter((u) => {
-        if (u.role !== 'employee' || u.status !== 'active') return false;
+        if (!isEmployeeVisibleInListings(u, db)) return false;
         const isDirectShop = u.employeeCategory === 'shopkeeper' && Boolean(u.shopProfile);
         const isBridgedParlour = u.employeeCategory === 'beauty_parlour';
         const isBridgedCsc = u.employeeCategory === 'csc_operator';
@@ -1786,7 +1807,7 @@ export async function handleLocalApiRequest<T = any>(
 
     const providers = db.users
       .filter((u) => {
-        if (u.role !== 'employee' || u.status !== 'active') return false;
+        if (!isEmployeeVisibleInListings(u, db)) return false;
         const isDirectProvider = u.employeeCategory && u.employeeCategory !== 'shopkeeper';
         const isBridgedParlourShop =
           u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_beauty_parlour_shop';
@@ -2299,15 +2320,40 @@ export async function handleLocalApiRequest<T = any>(
       throw new Error('कृपया सही राशि (₹1 या अधिक) दर्ज करें / Enter a valid positive amount');
     }
     const now = new Date().toISOString();
-    const cleanTxId =
-      typeof transactionId === 'string' && transactionId.trim()
-        ? transactionId.trim().slice(0, 40)
-        : `UPI-${Date.now().toString().slice(-6)}`;
+    const resolvedDirection = ['received', 'sent', 'subscription', 'settlement'].includes(direction)
+      ? direction
+      : 'received';
+    let cleanTxId: string;
+    if (resolvedDirection === 'subscription') {
+      const normalizedUtr = normalizeUtr(transactionId);
+      if (!isValidUtrNumber(normalizedUtr)) {
+        throw new Error(
+          'कृपया भुगतान के बाद 10 से 24 अंकों/अक्षरों का मान्य UTR / Transaction ID दर्ज करें (कम से कम 8 अंक आवश्यक) / Enter a valid UTR / Transaction ID after payment'
+        );
+      }
+      const duplicateOtherUser = db.ledger.some(
+        (l) =>
+          l.direction === 'subscription' &&
+          l.userId !== user.id &&
+          normalizeUtr(l.transactionId).toUpperCase() === normalizedUtr.toUpperCase()
+      );
+      if (duplicateOtherUser) {
+        throw new Error(
+          'यह UTR नंबर पहले ही किसी अन्य खाते में उपयोग हो चुका है — कृपया अपना सही UTR नंबर लिखें / This UTR has already been used'
+        );
+      }
+      cleanTxId = normalizedUtr.slice(0, 40);
+    } else {
+      cleanTxId =
+        typeof transactionId === 'string' && transactionId.trim()
+          ? transactionId.trim().slice(0, 40)
+          : `UPI-${Date.now().toString().slice(-6)}`;
+    }
     const entry: PaymentLedgerEntry = {
       id: generateId('led'),
       userId: user.id,
       userName: user.name,
-      direction: ['received', 'sent', 'subscription', 'settlement'].includes(direction) ? direction : 'received',
+      direction: resolvedDirection,
       amount: Math.round(cleanedAmt),
       method: String(payMethod || 'UPI / QR').slice(0, 40),
       transactionId: cleanTxId,

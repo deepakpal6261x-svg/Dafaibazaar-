@@ -856,27 +856,47 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
 
 // --- API Routes ---
 
+const DEFAULT_SUBSCRIPTION_PAYEE_NAME = 'Mr Deepak Pal';
+const DEFAULT_SUBSCRIPTION_PAYEE_UPI = '6261921302@ptyes';
+
+function normalizeUtr(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().replace(/\s+/g, '') : '';
+}
+
+function isValidUtrNumber(raw: unknown): boolean {
+  const clean = normalizeUtr(raw);
+  if (!/^[A-Za-z0-9]{10,24}$/.test(clean)) return false;
+  const digitCount = (clean.match(/\d/g) || []).length;
+  return digitCount >= 8;
+}
+
+function isEmployeeVisibleInListings(u: StoredUser): boolean {
+  if (u.role !== 'employee' || u.status !== 'active') return false;
+  if (db.subscriptionConfig.mode === 'FREE' || db.subscriptionConfig.mode === 'OFF') return true;
+  if (u.subscriptionFreeOverride) return true;
+  const today = new Date().toISOString().slice(0, 10);
+  return Boolean(u.subscriptionValidUntil && u.subscriptionValidUntil >= today);
+}
+
 app.get('/api/bootstrap', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const resolved = resolveSessionUser(req);
   const activeShopCount = db.users.filter(
-    (u) => u.role === 'employee' && u.employeeCategory === 'shopkeeper' && u.status === 'active'
+    (u) => isEmployeeVisibleInListings(u) && u.employeeCategory === 'shopkeeper'
   ).length;
   const activeProviderCount = db.users.filter(
-    (u) => u.role === 'employee' && u.employeeCategory !== 'shopkeeper' && u.status === 'active'
+    (u) => isEmployeeVisibleInListings(u) && u.employeeCategory !== 'shopkeeper'
   ).length;
 
   res.json({
     user: resolved ? sanitizeSelfOrAdminUser(resolved.user) : null,
     categories: db.categories,
     subscriptionConfig: db.subscriptionConfig,
-    subscriptionPayee:
-      db.masterAdminBank && (db.masterAdminBank.upiId || db.masterAdminBank.qrImage)
-        ? {
-            accountHolder: db.masterAdminBank.accountHolder || 'DafaiBazaar',
-            upiId: db.masterAdminBank.upiId || undefined,
-            qrImage: db.masterAdminBank.qrImage || undefined,
-          }
-        : null,
+    subscriptionPayee: {
+      accountHolder: db.masterAdminBank?.accountHolder?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_NAME,
+      upiId: db.masterAdminBank?.upiId?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_UPI,
+      qrImage: db.masterAdminBank?.qrImage || undefined,
+    },
     stats: {
       activeShopCount,
       activeProviderCount,
@@ -1887,7 +1907,7 @@ app.get('/api/shops', (req, res) => {
 
   const shopkeepers = db.users
     .filter((u) => {
-      if (u.role !== 'employee' || u.status !== 'active') return false;
+      if (!isEmployeeVisibleInListings(u)) return false;
       const isDirectShop = u.employeeCategory === 'shopkeeper' && Boolean(u.shopProfile);
       const isBridgedParlour = u.employeeCategory === 'beauty_parlour';
       const isBridgedCsc = u.employeeCategory === 'csc_operator';
@@ -2069,7 +2089,7 @@ app.get('/api/providers', (req, res) => {
 
   const providers = db.users
     .filter((u) => {
-      if (u.role !== 'employee' || u.status !== 'active') return false;
+      if (!isEmployeeVisibleInListings(u)) return false;
       const isDirectProvider = u.employeeCategory && u.employeeCategory !== 'shopkeeper';
       const isBridgedParlourShop =
         u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId === 'all_beauty_parlour_shop';
@@ -2647,15 +2667,44 @@ app.post('/api/ledger', requireAuth, (req: AuthedRequest, res) => {
   }
   const numAmt = cleanedAmt;
   const now = new Date().toISOString();
-  const cleanTxId =
-    typeof transactionId === 'string' && transactionId.trim()
-      ? transactionId.trim().slice(0, 40)
-      : `UPI-${Date.now().toString().slice(-6)}`;
+  const resolvedDirection = ['received', 'sent', 'subscription', 'settlement'].includes(direction)
+    ? direction
+    : 'received';
+  let cleanTxId: string;
+  if (resolvedDirection === 'subscription') {
+    const normalizedUtr = normalizeUtr(transactionId);
+    if (!isValidUtrNumber(normalizedUtr)) {
+      res.status(400).json({
+        error:
+          'कृपया भुगतान के बाद 10 से 24 अंकों/अक्षरों का मान्य UTR / Transaction ID दर्ज करें (कम से कम 8 अंक आवश्यक) / Enter a valid UTR / Transaction ID after payment',
+      });
+      return;
+    }
+    const duplicateOtherUser = db.ledger.some(
+      (l) =>
+        l.direction === 'subscription' &&
+        l.userId !== user.id &&
+        normalizeUtr(l.transactionId).toUpperCase() === normalizedUtr.toUpperCase()
+    );
+    if (duplicateOtherUser) {
+      res.status(409).json({
+        error:
+          'यह UTR नंबर पहले ही किसी अन्य खाते में उपयोग हो चुका है — कृपया अपना सही UTR नंबर लिखें / This UTR has already been used',
+      });
+      return;
+    }
+    cleanTxId = normalizedUtr.slice(0, 40);
+  } else {
+    cleanTxId =
+      typeof transactionId === 'string' && transactionId.trim()
+        ? transactionId.trim().slice(0, 40)
+        : `UPI-${Date.now().toString().slice(-6)}`;
+  }
   const entry: PaymentLedgerEntry = {
     id: generateId('led'),
     userId: user.id,
     userName: user.name,
-    direction: ['received', 'sent', 'subscription', 'settlement'].includes(direction) ? direction : 'received',
+    direction: resolvedDirection,
     amount: Math.round(numAmt),
     method: String(method || 'UPI / QR').slice(0, 40),
     transactionId: cleanTxId,

@@ -350,6 +350,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'upi_on_delivery'>('cod');
   const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppChoice>('PhonePe');
+  const [bookingUtr, setBookingUtr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [bookingDone, setBookingDone] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -616,6 +617,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         : provider.serviceProfile?.serviceTitle || provider.name
     );
     setNotes('');
+    setBookingUtr('');
     setBookingDone(null);
     setBookingError(null);
   };
@@ -626,13 +628,18 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setSubmitting(true);
     setBookingError(null);
     try {
+      const cleanBookingUtr = bookingUtr.trim();
+      const combinedNotes =
+        paymentMethod === 'upi_on_delivery' && cleanBookingUtr
+          ? [notes.trim(), `UTR: ${cleanBookingUtr}`].filter(Boolean).join(' | ')
+          : notes;
       const res = await apiRequest<{ booking: { bookingNo: string } }>('/api/bookings', {
         method: 'POST',
         body: {
           providerId: bookingProvider.id,
           serviceSummary,
           scheduledDate,
-          notes,
+          notes: combinedNotes,
           paymentMethod,
         },
       });
@@ -949,7 +956,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 {paymentMethod === 'upi_on_delivery' &&
                   (bookingProvider.serviceProfile?.publicUpiId ||
                     bookingProvider.serviceProfile?.publicQrImage) && (
-                    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200">
+                    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
                       <UpiAppSelector
                         lang={lang}
                         amount={bookingProvider.serviceProfile?.rateAmount || 100}
@@ -960,6 +967,20 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                         selectedApp={selectedUpiApp}
                         onSelectApp={setSelectedUpiApp}
                       />
+                      <div className="pt-2 border-t border-emerald-200/70">
+                        <label className="block text-xs font-semibold text-slate-800 mb-1">
+                          {isHi
+                            ? 'भुगतान के बाद UTR / Transaction ID भरकर बुकिंग पुष्ट करें'
+                            : 'Enter UTR / Transaction ID after payment to confirm booking'}
+                        </label>
+                        <input
+                          type="text"
+                          value={bookingUtr}
+                          onChange={(e) => setBookingUtr(e.target.value)}
+                          placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
+                          className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                        />
+                      </div>
                     </div>
                   )}
               </div>
