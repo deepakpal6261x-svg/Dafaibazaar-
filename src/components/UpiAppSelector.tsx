@@ -10,7 +10,6 @@ interface UpiAppSelectorProps {
   amount: number;
   payeeName: string;
   payeeUpiId?: string;
-  payeeMobile?: string;
   payeeQrImage?: string;
   transactionNote: string;
   selectedApp: UpiAppChoice;
@@ -82,15 +81,6 @@ function buildStandardUpiIntentUrl(
   return `upi://pay?${params.toString()}`;
 }
 
-function extractPayeeMobile(payeeMobile?: string, payeeUpiId?: string): string {
-  const fromProp = (payeeMobile || '').replace(/\D/g, '');
-  if (fromProp.length === 10) return fromProp;
-  if (fromProp.length === 12 && fromProp.startsWith('91')) return fromProp.slice(2);
-  const upiPrefix = (payeeUpiId || '').trim().split('@')[0] || '';
-  if (/^[6-9]\d{9}$/.test(upiPrefix)) return upiPrefix;
-  return '';
-}
-
 async function copyTextSafe(text: string): Promise<boolean> {
   if (!text) return false;
   try {
@@ -124,7 +114,6 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
   amount,
   payeeName,
   payeeUpiId,
-  payeeMobile,
   payeeQrImage,
   transactionNote,
   selectedApp,
@@ -134,11 +123,9 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
 }) => {
   const isHi = lang !== 'en';
   const [copiedUpi, setCopiedUpi] = useState(false);
-  const [copiedMobile, setCopiedMobile] = useState(false);
   const [generatedQrUrl, setGeneratedQrUrl] = useState<string>('');
 
   const cleanUpi = (payeeUpiId || '').trim();
-  const cleanMobile = extractPayeeMobile(payeeMobile, cleanUpi);
   const cleanPayee = (payeeName || 'Mr Deepak Pal').trim();
   const cleanNote = (transactionNote || 'DafaiBazaar Payment').trim();
   const formattedAmount = Number.isFinite(amount) && amount > 0 ? amount : 0;
@@ -175,18 +162,7 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
     const ok = await copyTextSafe(cleanUpi);
     if (ok) {
       setCopiedUpi(true);
-      setCopiedMobile(false);
       setTimeout(() => setCopiedUpi(false), 3000);
-    }
-  };
-
-  const handleCopyMobile = async () => {
-    if (!cleanMobile) return;
-    const ok = await copyTextSafe(cleanMobile);
-    if (ok) {
-      setCopiedMobile(true);
-      setCopiedUpi(false);
-      setTimeout(() => setCopiedMobile(false), 3000);
     }
   };
 
@@ -266,15 +242,15 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
             </a>
           )}
 
-          {/* Fallback when UPI app shows Risk Alert / "payment mode is not allowed" or does not open */}
+          {/* Fallback when UPI app shows provider-not-supported or payment fails */}
           <div className="pt-2.5 border-t border-slate-100 space-y-3">
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed">
               {isHi
-                ? 'नोट: यदि ऐप के सीधे बटन से UPI Risk Alert या "payment mode is not allowed" आए, तो नीचे से UPI ID या मोबाइल नंबर कॉपी करके अपने UPI ऐप में "To Mobile / To UPI ID" से भुगतान करें या QR कोड स्कैन करें।'
-                : 'Note: If the direct app button shows a UPI Risk Alert or "payment mode is not allowed", copy the UPI ID or Mobile Number below and pay via "To Mobile / To UPI ID" in your UPI app, or scan the QR code.'}
+                ? `नोट: यदि UPI ऐप में "प्राप्तकर्ता का पेमेंट प्रोवाइडर सपोर्ट नहीं करता है" या पेमेंट असफल होने का संदेश आए, तो नीचे से UPI ID कॉपी करके अपने UPI ऐप में पेस्ट करें या QR कोड स्कैन करके ₹${formattedAmount} भेजें।`
+                : `Note: If your UPI app says the recipient's payment provider is not supported or payment fails, copy the UPI ID below and paste it in your UPI app, or scan the QR code to pay ₹${formattedAmount}.`}
             </div>
 
-            {/* One-tap Copy UPI ID & Mobile Number + "कॉपी हो गया" Confirmation */}
+            {/* One-tap Copy UPI ID + "UPI ID कॉपी हो गई" Message + Clear Payment Details */}
             <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -298,8 +274,8 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
                   <span>
                     {copiedUpi
                       ? isHi
-                        ? 'कॉपी हो गया'
-                        : 'Copied'
+                        ? 'UPI ID कॉपी हो गई'
+                        : 'UPI ID Copied'
                       : isHi
                       ? 'UPI ID कॉपी करें'
                       : 'Copy UPI ID'}
@@ -307,62 +283,19 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
                 </button>
               </div>
 
-              {cleanMobile && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
-                  <div className="min-w-0">
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      {isHi ? 'मोबाइल नंबर (To Mobile)' : 'Mobile Number (To Mobile)'}
-                    </div>
-                    <div className="text-sm font-mono font-bold text-slate-900 tabular-nums select-all">
-                      {cleanMobile}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyMobile}
-                    className="min-h-[38px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-                  >
-                    {copiedMobile ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-200" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {copiedMobile
-                        ? isHi
-                          ? 'कॉपी हो गया'
-                          : 'Copied'
-                        : isHi
-                        ? 'मोबाइल नंबर कॉपी करें'
-                        : 'Copy Mobile'}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {(copiedUpi || copiedMobile) && (
+              {copiedUpi && (
                 <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                   <span>
-                    {copiedMobile
-                      ? isHi
-                        ? `कॉपी हो गया (${cleanMobile}) — अपने UPI ऐप में "To Mobile" से ₹${formattedAmount} भेजें`
-                        : `Copied (${cleanMobile}) — Send ₹${formattedAmount} via "To Mobile" in your UPI app`
-                      : isHi
-                      ? `कॉपी हो गया (${cleanUpi}) — अपने UPI ऐप में "To UPI ID" से ₹${formattedAmount} भेजें`
-                      : `Copied (${cleanUpi}) — Send ₹${formattedAmount} via "To UPI ID" in your UPI app`}
+                    {isHi
+                      ? `UPI ID कॉपी हो गई (${cleanUpi}) — अब अपने UPI ऐप में पेस्ट करके या QR स्कैन करके ₹${formattedAmount} भेजें`
+                      : `UPI ID copied (${cleanUpi}) — paste it in your UPI app or scan the QR to pay ₹${formattedAmount}`}
                   </span>
                 </div>
               )}
 
-              {/* Clear Payment Details: Amount, Recipient Name, UPI ID */}
+              {/* Clear Payment Details: Recipient Name, UPI ID, Amount */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-xs">
-                <div className="p-2 rounded-lg bg-white border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500">{isHi ? 'राशि' : 'Amount'}</div>
-                  <div className="font-bold text-emerald-800 tabular-nums text-sm">
-                    ₹{formattedAmount}
-                  </div>
-                </div>
                 <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
                   <div className="text-[10px] text-slate-500">
                     {isHi ? 'प्राप्तकर्ता' : 'Recipient'}
@@ -372,6 +305,12 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
                 <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
                   <div className="text-[10px] text-slate-500">UPI ID</div>
                   <div className="font-mono font-semibold text-slate-900 truncate">{cleanUpi}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-white border border-slate-200/70">
+                  <div className="text-[10px] text-slate-500">{isHi ? 'राशि' : 'Amount'}</div>
+                  <div className="font-bold text-emerald-800 tabular-nums text-sm">
+                    ₹{formattedAmount}
+                  </div>
                 </div>
               </div>
             </div>
