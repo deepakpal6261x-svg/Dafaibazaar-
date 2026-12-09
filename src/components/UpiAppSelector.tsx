@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, CheckCircle2, Copy, ExternalLink, QrCode, Smartphone } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  QrCode,
+  ScanLine,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import type { Language } from '../types';
 
 export type UpiAppChoice = 'Paytm' | 'PhonePe' | 'Google Pay';
@@ -109,6 +119,45 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+async function downloadQrImageSafe(src: string, fileName: string): Promise<boolean> {
+  if (!isSafeQrSrc(src)) return false;
+  const safeFile = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'DafaiBazaar-UPI-QR.png';
+
+  const triggerDownload = (href: string) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = safeFile;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  try {
+    if (src.startsWith('data:image/')) {
+      triggerDownload(src);
+      return true;
+    }
+    const resp = await fetch(src, { mode: 'cors' });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      triggerDownload(objUrl);
+      setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      return true;
+    }
+  } catch {
+    // Fallback to direct anchor download below
+  }
+
+  try {
+    triggerDownload(src);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
   lang,
   amount,
@@ -123,6 +172,8 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
 }) => {
   const isHi = lang !== 'en';
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [downloadedQr, setDownloadedQr] = useState(false);
+  const [scanModalOpen, setScanModalOpen] = useState(false);
   const [generatedQrUrl, setGeneratedQrUrl] = useState<string>('');
 
   const cleanUpi = (payeeUpiId || '').trim();
@@ -139,8 +190,8 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
       return;
     }
     QRCode.toDataURL(upiIntentUrl, {
-      width: 220,
-      margin: 1,
+      width: 480,
+      margin: 2,
       errorCorrectionLevel: 'M',
       color: { dark: '#0f172a', light: '#ffffff' },
     })
@@ -163,6 +214,18 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
     if (ok) {
       setCopiedUpi(true);
       setTimeout(() => setCopiedUpi(false), 3000);
+    }
+  };
+
+  const handleDownloadQr = async () => {
+    if (!effectiveQrSrc) return;
+    const ok = await downloadQrImageSafe(
+      effectiveQrSrc,
+      `DafaiBazaar-UPI-QR-${formattedAmount || 'pay'}.png`
+    );
+    if (ok) {
+      setDownloadedQr(true);
+      setTimeout(() => setDownloadedQr(false), 4000);
     }
   };
 
@@ -225,9 +288,9 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
         })}
       </div>
 
-      {/* Direct UPI Payment Button + Fallback (Copy UPI ID + Scannable QR + Clear Payment Details) */}
+      {/* Direct UPI Payment Button + Large Prominent QR Code (Download + Scan) + Copy UPI Fallback */}
       {cleanUpi ? (
-        <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+        <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3.5">
           {upiIntentUrl && (
             <a
               href={upiIntentUrl}
@@ -242,105 +305,160 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
             </a>
           )}
 
-          {/* Fallback when UPI app shows provider-not-supported or payment fails */}
-          <div className="pt-2.5 border-t border-slate-100 space-y-3">
-            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 leading-relaxed">
-              {isHi
-                ? `नोट: यदि UPI ऐप में "प्राप्तकर्ता का पेमेंट प्रोवाइडर सपोर्ट नहीं करता है" या पेमेंट असफल होने का संदेश आए, तो नीचे से UPI ID कॉपी करके अपने UPI ऐप में पेस्ट करें या QR कोड स्कैन करके ₹${formattedAmount} भेजें।`
-                : `Note: If your UPI app says the recipient's payment provider is not supported or payment fails, copy the UPI ID below and paste it in your UPI app, or scan the QR code to pay ₹${formattedAmount}.`}
-            </div>
+          {/* Large Clear QR Code Card with "QR डाउनलोड करें" & "QR स्कैन" */}
+          {effectiveQrSrc && (
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center text-center space-y-3">
+              <div className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  {isHi
+                    ? `QR कोड स्कैन या डाउनलोड करके ₹${formattedAmount} भुगतान करें`
+                    : `Scan or Download QR Code to Pay ₹${formattedAmount}`}
+                </span>
+              </div>
 
-            {/* One-tap Copy UPI ID + "UPI ID कॉपी हो गई" Message + Clear Payment Details */}
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    UPI ID
-                  </div>
-                  <div className="text-sm font-mono font-bold text-slate-900 break-all select-all">
-                    {cleanUpi}
-                  </div>
+              {upiIntentUrl ? (
+                <a
+                  href={upiIntentUrl}
+                  title={isHi ? 'UPI ऐप खोलने के लिए QR पर टैप करें' : 'Tap QR to open UPI app'}
+                  className="block rounded-2xl bg-white p-3 border-2 border-slate-300 hover:border-emerald-600 shadow-xs transition-colors"
+                >
+                  <img
+                    src={effectiveQrSrc}
+                    alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
+                    referrerPolicy="no-referrer"
+                    className="w-52 h-52 sm:w-60 sm:h-60 object-contain bg-white"
+                  />
+                </a>
+              ) : (
+                <div className="rounded-2xl bg-white p-3 border-2 border-slate-300 shadow-xs">
+                  <img
+                    src={effectiveQrSrc}
+                    alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
+                    referrerPolicy="no-referrer"
+                    className="w-52 h-52 sm:w-60 sm:h-60 object-contain bg-white"
+                  />
                 </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2 w-full">
                 <button
                   type="button"
-                  onClick={handleCopyUpi}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                  onClick={handleDownloadQr}
+                  className="flex-1 min-w-[140px] min-h-[42px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  {copiedUpi ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  {downloadedQr ? (
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Download className="w-4 h-4 shrink-0" />
                   )}
                   <span>
-                    {copiedUpi
+                    {downloadedQr
                       ? isHi
-                        ? 'UPI ID कॉपी हो गई'
-                        : 'UPI ID Copied'
+                        ? 'QR डाउनलोड हो गया'
+                        : 'QR Downloaded'
                       : isHi
-                      ? 'UPI ID कॉपी करें'
-                      : 'Copy UPI ID'}
+                      ? 'QR डाउनलोड करें'
+                      : 'Download QR'}
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScanModalOpen(true)}
+                  className="flex-1 min-w-[140px] min-h-[42px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <ScanLine className="w-4 h-4 shrink-0" />
+                  <span>{isHi ? 'QR स्कैन' : 'Scan QR'}</span>
                 </button>
               </div>
 
-              {copiedUpi && (
-                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              {downloadedQr && (
+                <div className="w-full px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 flex items-center justify-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span>
                     {isHi
-                      ? `UPI ID कॉपी हो गई (${cleanUpi}) — अब अपने UPI ऐप में पेस्ट करके या QR स्कैन करके ₹${formattedAmount} भेजें`
-                      : `UPI ID copied (${cleanUpi}) — paste it in your UPI app or scan the QR to pay ₹${formattedAmount}`}
+                      ? 'QR डाउनलोड हो गया — अब Paytm, PhonePe या Google Pay में "Scan from Gallery" चुनकर भुगतान करें।'
+                      : 'QR downloaded — open Paytm, PhonePe, or Google Pay and choose "Scan from Gallery" to pay.'}
                   </span>
                 </div>
               )}
 
-              {/* Clear Payment Details: Recipient Name, UPI ID, Amount */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-xs">
-                <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
-                  <div className="text-[10px] text-slate-500">
-                    {isHi ? 'प्राप्तकर्ता' : 'Recipient'}
-                  </div>
-                  <div className="font-bold text-slate-900 truncate">{cleanPayee}</div>
+              <p className="text-[11px] text-slate-600 leading-relaxed max-w-md">
+                {isHi
+                  ? `Paytm, PhonePe या Google Pay से इस बड़े QR कोड को स्कैन करें, गैलरी के लिए डाउनलोड करें, या सीधे UPI ऐप खोलने के लिए QR पर टैप करें।`
+                  : `Scan this large QR with Paytm, PhonePe, or Google Pay, download it for gallery scan, or tap the QR directly to launch your UPI app.`}
+              </p>
+            </div>
+          )}
+
+          {/* One-tap Copy UPI ID + Clear Payment Details */}
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  UPI ID
                 </div>
-                <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
-                  <div className="text-[10px] text-slate-500">UPI ID</div>
-                  <div className="font-mono font-semibold text-slate-900 truncate">{cleanUpi}</div>
+                <div className="text-sm font-mono font-bold text-slate-900 break-all select-all">
+                  {cleanUpi}
                 </div>
-                <div className="p-2 rounded-lg bg-white border border-slate-200/70">
-                  <div className="text-[10px] text-slate-500">{isHi ? 'राशि' : 'Amount'}</div>
-                  <div className="font-bold text-emerald-800 tabular-nums text-sm">
-                    ₹{formattedAmount}
-                  </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyUpi}
+                className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                {copiedUpi ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {copiedUpi
+                    ? isHi
+                      ? 'UPI ID कॉपी हो गई'
+                      : 'UPI ID Copied'
+                    : isHi
+                    ? 'UPI ID कॉपी करें'
+                    : 'Copy UPI ID'}
+                </span>
+              </button>
+            </div>
+
+            {copiedUpi && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>
+                  {isHi
+                    ? `UPI ID कॉपी हो गई (${cleanUpi}) — अब अपने UPI ऐप में पेस्ट करके या QR स्कैन करके ₹${formattedAmount} भेजें`
+                    : `UPI ID copied (${cleanUpi}) — paste it in your UPI app or scan the QR to pay ₹${formattedAmount}`}
+                </span>
+              </div>
+            )}
+
+            {/* Clear Payment Details: Recipient Name, UPI ID, Amount */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-xs">
+              <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
+                <div className="text-[10px] text-slate-500">
+                  {isHi ? 'प्राप्तकर्ता' : 'Recipient'}
+                </div>
+                <div className="font-bold text-slate-900 truncate">{cleanPayee}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-white border border-slate-200/70 min-w-0">
+                <div className="text-[10px] text-slate-500">UPI ID</div>
+                <div className="font-mono font-semibold text-slate-900 truncate">{cleanUpi}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-white border border-slate-200/70">
+                <div className="text-[10px] text-slate-500">{isHi ? 'राशि' : 'Amount'}</div>
+                <div className="font-bold text-emerald-800 tabular-nums text-sm">
+                  ₹{formattedAmount}
                 </div>
               </div>
             </div>
-
-            {/* Scannable QR Code (Uploaded QR or Auto-Generated UPI QR) */}
-            {effectiveQrSrc ? (
-              <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row items-center gap-3">
-                <img
-                  src={effectiveQrSrc}
-                  alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
-                  referrerPolicy="no-referrer"
-                  className="w-32 h-32 rounded-xl object-contain bg-white border border-slate-200 p-1.5 shrink-0"
-                />
-                <div className="space-y-1 text-center sm:text-left">
-                  <div className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
-                    <QrCode className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    <span>{isHi ? 'QR कोड स्कैन करके भुगतान करें' : 'Scan QR Code to Pay'}</span>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {isHi
-                      ? `किसी भी UPI ऐप (PhonePe, Paytm, Google Pay, BHIM) से यह QR कोड स्कैन करके ${cleanPayee} (${cleanUpi}) को ₹${formattedAmount} का भुगतान करें (₹0 अतिरिक्त शुल्क)।`
-                      : `Scan this QR with any UPI app (PhonePe, Paytm, Google Pay, BHIM) to pay ₹${formattedAmount} to ${cleanPayee} (${cleanUpi}) with ₹0 extra fee.`}
-                  </p>
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
       ) : (
-        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
           <p className="text-xs text-amber-900 leading-relaxed">
             {isHi
               ? missingUpiHintHi ||
@@ -349,18 +467,123 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
                 'Payee UPI ID is not saved yet. Once added, tapping Paytm, PhonePe, or Google Pay will directly launch the UPI payment app.'}
           </p>
           {uploadedQr && (
-            <img
-              src={uploadedQr}
-              alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
-              referrerPolicy="no-referrer"
-              className="w-28 h-28 rounded-xl object-contain bg-white border border-slate-200 p-1"
-            />
+            <div className="flex flex-col items-center gap-2.5 bg-white p-3 rounded-xl border border-amber-200">
+              <img
+                src={uploadedQr}
+                alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
+                referrerPolicy="no-referrer"
+                className="w-52 h-52 object-contain bg-white border border-slate-200 rounded-xl p-1.5"
+              />
+              <div className="flex flex-wrap gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={handleDownloadQr}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isHi ? 'QR डाउनलोड करें' : 'Download QR'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScanModalOpen(true)}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ScanLine className="w-3.5 h-3.5" />
+                  <span>{isHi ? 'QR स्कैन' : 'Scan QR'}</span>
+                </button>
+              </div>
+            </div>
           )}
+        </div>
+      )}
+
+      {/* Full-Screen Enlarged QR Scan Modal */}
+      {scanModalOpen && effectiveQrSrc && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+          onClick={() => setScanModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-4 shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <ScanLine className="w-4 h-4 text-emerald-700" />
+                <span>{isHi ? 'QR स्कैन करके भुगतान करें' : 'Scan QR to Pay'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScanModalOpen(false)}
+                aria-label={isHi ? 'बंद करें' : 'Close'}
+                className="w-9 h-9 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center text-center space-y-2.5">
+              <div className="p-3 rounded-2xl bg-white border-2 border-slate-900">
+                <img
+                  src={effectiveQrSrc}
+                  alt={isHi ? 'बड़ा UPI QR कोड' : 'Large UPI QR Code'}
+                  referrerPolicy="no-referrer"
+                  className="w-64 h-64 object-contain bg-white"
+                />
+              </div>
+              <div className="text-base font-bold text-emerald-800 tabular-nums">
+                ₹{formattedAmount} · {cleanPayee}
+              </div>
+              {cleanUpi && (
+                <div className="text-xs font-mono font-semibold text-slate-700 select-all">
+                  {cleanUpi}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                {isHi
+                  ? 'किसी अन्य फोन से इस QR कोड को Paytm, PhonePe या Google Pay से स्कैन करें, या नीचे से QR डाउनलोड करके अपने UPI ऐप में गैलरी से स्कैन करें।'
+                  : 'Scan this QR with Paytm, PhonePe, or Google Pay from another phone, or download it below and scan from gallery in your UPI app.'}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {upiIntentUrl && (
+                <a
+                  href={upiIntentUrl}
+                  className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>
+                    {isHi
+                      ? `${selectedApp} / UPI ऐप खोलें · ₹${formattedAmount}`
+                      : `Open ${selectedApp} / UPI App · ₹${formattedAmount}`}
+                  </span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadQr}
+                className="w-full min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>
+                  {downloadedQr
+                    ? isHi
+                      ? 'QR डाउनलोड हो गया'
+                      : 'QR Downloaded'
+                    : isHi
+                    ? 'QR डाउनलोड करें'
+                    : 'Download QR'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 };
+
 
 
 
