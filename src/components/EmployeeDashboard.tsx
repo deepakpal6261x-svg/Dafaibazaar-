@@ -68,6 +68,7 @@ interface EmployeeDashboardProps {
   onOpenAuth: () => void;
   paymentGatewayConfigured: boolean;
   onBackToHome?: () => void;
+  loadingOrders?: boolean;
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
@@ -86,6 +87,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   onLogout,
   onOpenAuth,
   onBackToHome,
+  loadingOrders = false,
 }) => {
   const isHi = lang !== 'en';
   const isShopkeeper = user?.role === 'employee' && user.employeeCategory === 'shopkeeper';
@@ -105,6 +107,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   );
 
   const [tab, setTab] = useState<'main' | 'orders' | 'bank' | 'profile'>('main');
+  const [showIncomingOrdersModal, setShowIncomingOrdersModal] = useState(false);
+  const ordersSectionRef = useRef<HTMLDivElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSubPayPanel, setShowSubPayPanel] = useState<boolean>(
@@ -1187,7 +1191,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       {isEmployee && (
         <button
           type="button"
-          onClick={() => setTab('orders')}
+          onClick={() => {
+            setTab('orders');
+            setShowIncomingOrdersModal(true);
+            onRefreshAll();
+          }}
           className="w-full text-left rounded-2xl bg-emerald-900 hover:bg-emerald-950 text-white p-5 transition-colors cursor-pointer space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1745,7 +1753,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setTab('orders')}
+              onClick={() => {
+                setTab('orders');
+                window.setTimeout(() => {
+                  ordersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 40);
+              }}
               className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
                 tab === 'orders'
                   ? 'bg-white text-emerald-800 shadow-xs'
@@ -1880,167 +1893,180 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             </div>
           )}
 
-          {/* INCOMING ORDERS TAB (Shopkeepers, Delivery Partners, and any category receiving product orders) */}
-          {tab === 'orders' && (isShopkeeper || isDeliveryPartner || myIncomingOrders.length > 0) && (
-            <div className="space-y-4">
-              {orders.length === 0 ? (
+          {/* INCOMING ORDERS & BOOKINGS TAB (Always shows received orders + bookings or clear loading/empty state) */}
+          {tab === 'orders' && (
+            <div ref={ordersSectionRef} className="space-y-4">
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-bold text-emerald-950">
+                  {isHi
+                    ? `कुल आए ऑर्डर: ${totalIncomingCount}`
+                    : `Total Incoming Orders: ${totalIncomingCount}`}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRefreshAll()}
+                  className="min-h-[34px] px-3 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{isHi ? 'ताज़ा करें' : 'Refresh'}</span>
+                </button>
+              </div>
+
+              {loadingOrders && totalIncomingCount === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm font-medium text-slate-600">
+                  {isHi ? 'ऑर्डर सूची लोड हो रही है...' : 'Loading incoming orders...'}
+                </div>
+              ) : totalIncomingCount === 0 ? (
                 <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-slate-500">
-                  {isHi ? 'अभी कोई ऑर्डर नहीं है।' : 'No orders yet.'}
+                  {isHi
+                    ? 'अभी कोई नया ऑर्डर या बुकिंग नहीं आई है।'
+                    : 'No incoming orders or bookings yet.'}
                 </div>
               ) : (
-                orders.map((order) => {
-                  const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
-                  const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
-                  return (
+                <>
+                  {myIncomingOrders.map((order) => {
+                    const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
+                    const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                    return (
+                      <div
+                        key={order.id}
+                        className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="text-xs font-mono tabular-nums text-slate-500">
+                              {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                              {order.customerName}
+                            </h3>
+                            <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>
+                                {isHi
+                                  ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
+                                  : 'Customer phone & WhatsApp number kept private'}
+                              </span>
+                            </p>
+                            <p className="text-xs text-slate-600">
+                              {order.deliveryAddress.village}, {order.deliveryAddress.district} ·{' '}
+                              {order.deliveryMethod === 'shopkeeper_self'
+                                ? isHi
+                                  ? 'दुकानदार खुद डिलीवरी'
+                                  : 'Self-Delivery'
+                                : isHi
+                                ? 'डिलीवरी पार्टनर'
+                                : 'Delivery Partner'}
+                            </p>
+                          </div>
+                          <div className="text-right font-mono tabular-nums">
+                            <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
+                            <div className="text-xs text-emerald-700 font-semibold">
+                              {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2 text-xs text-slate-700">
+                          {order.items.map((it) => (
+                            <span key={it.productId} className="inline-flex items-center gap-1">
+                              <Package className="w-3.5 h-3.5 text-emerald-700" />
+                              {it.name} × {it.qty}
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+                          {nextStep && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAdvanceOrder(
+                                  order,
+                                  nextStep.status,
+                                  nextStep.status === 'delivered' && order.paymentStatus === 'pending'
+                                )
+                              }
+                              className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Truck className="w-4 h-4" />
+                              <span>
+                                {isHi ? `अगला चरण: ${nextStep.hi}` : `Next: ${nextStep.en}`}
+                              </span>
+                            </button>
+                          )}
+
+                          {order.paymentStatus === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleAdvanceOrder(order, order.status, true)}
+                              className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {isHi ? 'COD / UPI भुगतान प्राप्त पुष्टि करें' : 'Confirm COD / UPI Received'}
+                            </button>
+                          )}
+
+                          {order.settlementStatus === 'pending_settlement' && (
+                            <button
+                              type="button"
+                              onClick={() => handleSettleCod(order.id)}
+                              className="min-h-[42px] px-4 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-semibold cursor-pointer"
+                            >
+                              {isHi ? 'दुकानदार सेटलमेंट पूर्ण करें' : 'Mark Shopkeeper Settled'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {myIncomingBookings.map((bk) => (
                     <div
-                      key={order.id}
-                      className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4"
+                      key={bk.id}
+                      className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="text-xs font-mono tabular-nums text-slate-500">
-                            {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
-                          </div>
-                          <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                            {order.customerName}
-                          </h3>
-                          <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span>
-                              {isHi
-                                ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
-                                : 'Customer phone & WhatsApp number kept private'}
-                            </span>
-                          </p>
-                          <p className="text-xs text-slate-600">
-                            {order.deliveryAddress.village}, {order.deliveryAddress.district} ·{' '}
-                            {order.deliveryMethod === 'shopkeeper_self'
-                              ? isHi
-                                ? 'दुकानदार खुद डिलीवरी'
-                                : 'Self-Delivery'
-                              : isHi
-                              ? 'डिलीवरी पार्टनर'
-                              : 'Delivery Partner'}
-                          </p>
+                      <div>
+                        <div className="text-xs font-mono text-slate-500">
+                          {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
                         </div>
-                        <div className="text-right font-mono tabular-nums">
-                          <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
-                          <div className="text-xs text-emerald-700 font-semibold">
-                            {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 text-xs text-slate-700">
-                        {order.items.map((it) => (
-                          <span key={it.productId} className="inline-flex items-center gap-1">
-                            <Package className="w-3.5 h-3.5 text-emerald-700" />
-                            {it.name} × {it.qty}
+                        <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
+                        <p className="text-xs text-slate-600">
+                          {bk.customerName} · {bk.customerAddress.village}
+                        </p>
+                        <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>
+                            {isHi
+                              ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
+                              : 'Customer phone & WhatsApp number kept private'}
                           </span>
-                        ))}
+                        </p>
+                        {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
-                        {nextStep && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {bk.status === 'requested' && (
                           <button
                             type="button"
-                            onClick={() =>
-                              handleAdvanceOrder(
-                                order,
-                                nextStep.status,
-                                nextStep.status === 'delivered' && order.paymentStatus === 'pending'
-                              )
-                            }
-                            className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            onClick={() => handleUpdateBooking(bk.id, 'accepted')}
+                            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                           >
-                            <Truck className="w-4 h-4" />
-                            <span>
-                              {isHi ? `अगला चरण: ${nextStep.hi}` : `Next: ${nextStep.en}`}
-                            </span>
+                            {isHi ? 'स्वीकार करें' : 'Accept'}
                           </button>
                         )}
-
-                        {order.paymentStatus === 'pending' && (
+                        {bk.status !== 'completed' && bk.status !== 'cancelled' && (
                           <button
                             type="button"
-                            onClick={() => handleAdvanceOrder(order, order.status, true)}
-                            className="min-h-[42px] px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer"
+                            onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
+                            className="min-h-[40px] px-4 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
                           >
-                            {isHi ? 'COD / UPI भुगतान प्राप्त पुष्टि करें' : 'Confirm COD / UPI Received'}
-                          </button>
-                        )}
-
-                        {order.settlementStatus === 'pending_settlement' && (
-                          <button
-                            type="button"
-                            onClick={() => handleSettleCod(order.id)}
-                            className="min-h-[42px] px-4 rounded-xl border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-semibold cursor-pointer"
-                          >
-                            {isHi ? 'दुकानदार सेटलमेंट पूर्ण करें' : 'Mark Shopkeeper Settled'}
+                            {isHi ? 'कार्य पूर्ण व भुगतान दर्ज करें' : 'Complete & Record Payment'}
                           </button>
                         )}
                       </div>
                     </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {/* OTHER SERVICE PROVIDERS BOOKINGS TAB */}
-          {tab === 'orders' && !isShopkeeper && !isDeliveryPartner && (
-            <div className="space-y-4">
-              {bookings.length === 0 ? (
-                <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-slate-500">
-                  {isHi ? 'अभी कोई नई ग्राहक बुकिंग नहीं आई है।' : 'No incoming customer bookings yet.'}
-                </div>
-              ) : (
-                bookings.map((bk) => (
-                  <div
-                    key={bk.id}
-                    className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div>
-                      <div className="text-xs font-mono text-slate-500">
-                        {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
-                      <p className="text-xs text-slate-600">
-                        {bk.customerName} · {bk.customerAddress.village}
-                      </p>
-                      <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                        <span>
-                          {isHi
-                            ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
-                            : 'Customer phone & WhatsApp number kept private'}
-                        </span>
-                      </p>
-                      {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {bk.status === 'requested' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateBooking(bk.id, 'accepted')}
-                          className="min-h-[40px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          {isHi ? 'स्वीकार करें' : 'Accept'}
-                        </button>
-                      )}
-                      {bk.status !== 'completed' && bk.status !== 'cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
-                          className="min-h-[40px] px-4 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          {isHi ? 'कार्य पूर्ण व भुगतान दर्ज करें' : 'Complete & Record Payment'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
+                  ))}
+                </>
               )}
             </div>
           )}
@@ -2893,6 +2919,176 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 </span>
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Incoming Orders & Bookings Full Modal (opens immediately on tapping "ऑर्डर सूची खोलें →") */}
+      {showIncomingOrdersModal && isEmployee && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setShowIncomingOrdersModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-emerald-900 text-white">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ClipboardList className="w-5 h-5 text-emerald-300 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold truncate">
+                    {isHi ? 'मेरे पास आए ऑर्डर व बुकिंग' : 'Incoming Orders & Bookings'}
+                  </h2>
+                  <p className="text-xs text-emerald-200">
+                    {isHi
+                      ? `कुल आए ऑर्डर: ${totalIncomingCount} · लंबित: ${pendingIncomingCount} · पूर्ण: ${completedIncomingCount}`
+                      : `Total Received: ${totalIncomingCount} · Pending: ${pendingIncomingCount} · Completed: ${completedIncomingCount}`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIncomingOrdersModal(false)}
+                aria-label={isHi ? 'बंद करें' : 'Close'}
+                className="min-h-[38px] min-w-[38px] rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3 bg-slate-50">
+              {loadingOrders && totalIncomingCount === 0 ? (
+                <div className="rounded-xl bg-white border border-slate-200 p-8 text-center text-sm font-medium text-slate-600">
+                  {isHi ? 'ऑर्डर सूची लोड हो रही है...' : 'Loading incoming orders...'}
+                </div>
+              ) : totalIncomingCount === 0 ? (
+                <div className="rounded-xl bg-white border border-slate-200 p-8 text-center space-y-2">
+                  <p className="text-sm font-bold text-slate-800">
+                    {isHi ? 'कुल आए ऑर्डर: 0' : 'Total Incoming Orders: 0'}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {isHi
+                      ? 'अभी कोई नया ग्राहक ऑर्डर या बुकिंग प्राप्त नहीं हुई है।'
+                      : 'No incoming customer orders or bookings yet.'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {myIncomingOrders.map((order) => {
+                    const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
+                    const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                    return (
+                      <div
+                        key={`modal_${order.id}`}
+                        className="rounded-xl bg-white border border-slate-200 p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-mono tabular-nums text-emerald-800 font-bold">
+                              {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {new Date(order.createdAt).toLocaleString(isHi ? 'hi-IN' : 'en-IN')}
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900 mt-1">
+                              {order.customerName}
+                            </h3>
+                            <p className="text-xs text-slate-600">
+                              {order.deliveryAddress.village}, {order.deliveryAddress.district}
+                            </p>
+                          </div>
+                          <div className="text-right font-mono tabular-nums">
+                            <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
+                            <div className="text-xs text-emerald-700 font-semibold">
+                              {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200/70">
+                          {order.items.map((it) => (
+                            <span key={it.productId} className="inline-flex items-center gap-1 font-medium">
+                              <Package className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              {it.name} × {it.qty} (₹{it.price * it.qty})
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                          {nextStep && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAdvanceOrder(
+                                  order,
+                                  nextStep.status,
+                                  nextStep.status === 'delivered' && order.paymentStatus === 'pending'
+                                )
+                              }
+                              className="min-h-[40px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Truck className="w-4 h-4" />
+                              <span>
+                                {isHi ? `अगला चरण: ${nextStep.hi}` : `Next: ${nextStep.en}`}
+                              </span>
+                            </button>
+                          )}
+
+                          {order.paymentStatus === 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() => handleAdvanceOrder(order, order.status, true)}
+                              className="min-h-[40px] px-3.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {isHi ? 'COD / UPI भुगतान पुष्टि करें' : 'Confirm Payment'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {myIncomingBookings.map((bk) => (
+                    <div
+                      key={`modal_bk_${bk.id}`}
+                      className="rounded-xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="text-xs font-mono text-emerald-800 font-bold">
+                          {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
+                        <p className="text-xs text-slate-600">
+                          {bk.customerName} · {bk.customerAddress.village}
+                        </p>
+                        {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {bk.status === 'requested' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateBooking(bk.id, 'accepted')}
+                            className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {isHi ? 'स्वीकार करें' : 'Accept'}
+                          </button>
+                        )}
+                        {bk.status !== 'completed' && bk.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
+                            className="min-h-[38px] px-3.5 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {isHi ? 'कार्य पूर्ण करें' : 'Mark Completed'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

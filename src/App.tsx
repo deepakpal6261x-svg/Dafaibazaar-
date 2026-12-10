@@ -83,6 +83,7 @@ export default function App() {
   const [providers, setProviders] = useState<UserAccount[]>([]);
   const [myProducts, setMyProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [userDataLoading, setUserDataLoading] = useState(false);
   const [bookings, setBookings] = useState<ServiceBooking[]>([]);
   const [tokens, setTokens] = useState<QueueToken[]>([]);
   const [ledger, setLedger] = useState<PaymentLedgerEntry[]>([]);
@@ -221,6 +222,7 @@ export default function App() {
       setMyProducts([]);
       return;
     }
+    setUserDataLoading(true);
     try {
       const reqs: Promise<any>[] = [
         apiRequest<{ orders: Order[] }>('/api/orders'),
@@ -241,6 +243,8 @@ export default function App() {
       if (results[5]) setMyProducts(results[5].products || []);
     } catch {
       // ignore
+    } finally {
+      setUserDataLoading(false);
     }
   }, []);
 
@@ -665,6 +669,9 @@ export default function App() {
           setDeepLinkVehicleSubId(null);
           setNavigatedFromHome(false);
           if (tab === 'market') setSelectedCategoryId(null);
+          if ((tab === 'orders' || tab === 'dashboard') && user) {
+            void fetchUserData(user);
+          }
         }}
         user={user}
         cartCount={totalCartCount}
@@ -800,6 +807,7 @@ export default function App() {
             onOpenAuth={handleOpenInsideLogin}
             onSpeak={speak}
             paymentGatewayConfigured={paymentGatewayConfigured}
+            loadingOrders={userDataLoading}
             onBackToHome={() => {
               setSelectedCategoryId(null);
               setActiveTab('market');
@@ -827,6 +835,7 @@ export default function App() {
             onLogout={handleLogout}
             onOpenAuth={handleOpenInsideLogin}
             paymentGatewayConfigured={paymentGatewayConfigured}
+            loadingOrders={userDataLoading}
             onBackToHome={() => {
               setSelectedCategoryId(null);
               setActiveTab('market');

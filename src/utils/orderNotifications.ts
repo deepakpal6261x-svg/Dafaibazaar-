@@ -212,12 +212,18 @@ export async function dispatchOrderPushHook(
     // ignore
   }
 
-  // Optional backend push webhook endpoint (only when explicitly configured via VITE_PUSH_WEBHOOK_URL)
+  // Optional backend push webhook endpoint (strictly optional & non-blocking; app works fully without any env var)
   try {
+    const runtimeWin =
+      typeof window !== 'undefined'
+        ? (window as unknown as { __DAFAIBAZAAR_PUSH_WEBHOOK_URL__?: string })
+        : undefined;
     const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-    const webhookUrl = envObj?.VITE_PUSH_WEBHOOK_URL?.trim();
+    const envKey = 'VITE_PUSH_WEBHOOK_URL';
+    const rawUrl = runtimeWin?.__DAFAIBAZAAR_PUSH_WEBHOOK_URL__ || envObj?.[envKey] || '';
+    const webhookUrl = typeof rawUrl === 'string' ? rawUrl.trim() : '';
     if (webhookUrl && (/^https:\/\//i.test(webhookUrl) || webhookUrl.startsWith('/api/'))) {
-      await fetch(webhookUrl, {
+      void fetch(webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -229,9 +235,11 @@ export async function dispatchOrderPushHook(
           totalAmount: notification.totalAmount,
           createdAt: notification.createdAt,
         }),
+      }).catch(() => {
+        // Non-blocking: ignore optional webhook delivery failures
       });
     }
   } catch {
-    // Non-blocking: backend push server is optional
+    // Non-blocking: backend push server is completely optional
   }
 }
