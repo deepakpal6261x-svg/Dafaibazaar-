@@ -756,6 +756,10 @@ export default function App() {
             deepLinkProduct={deepLinkProduct}
             onConsumeDeepLink={handleConsumeDeepLink}
             onRefreshData={refreshAll}
+            notifications={visibleNotifications}
+            unreadNotificationsCount={unreadNotificationsCount}
+            onOpenNotifications={() => setShowNotificationsModal(true)}
+            onMarkNotificationRead={handleMarkNotificationRead}
           />
         )}
 

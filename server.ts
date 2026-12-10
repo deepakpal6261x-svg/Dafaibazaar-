@@ -12,6 +12,7 @@ import type {
   Complaint,
   DeliveryMethod,
   EmployeeCategory,
+  IndiaAddress,
   MasterAdminFinanceSummary,
   MasterAdminReceiptRecord,
   Order,
@@ -673,20 +674,63 @@ function sanitizeSelfOrAdminUser(u: StoredUser): UserAccount {
   };
 }
 
+function mergeAddressWithFallback(
+  primary: IndiaAddress | undefined,
+  fallback: IndiaAddress | undefined
+): IndiaAddress {
+  return {
+    state: primary?.state || fallback?.state || '',
+    district: primary?.district || fallback?.district || '',
+    city: primary?.city || fallback?.city || '',
+    village: primary?.village || fallback?.village || '',
+    pincode: primary?.pincode || fallback?.pincode || '',
+    street: primary?.street || fallback?.street || '',
+    street2: primary?.street2 || fallback?.street2 || '',
+    landmark: primary?.landmark || fallback?.landmark || '',
+    gpsCoords: primary?.gpsCoords || fallback?.gpsCoords,
+    lat: primary?.lat ?? fallback?.lat,
+    lng: primary?.lng ?? fallback?.lng,
+  };
+}
+
 function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
-  // Strict customer privacy: employees NEVER see customer's phone or WhatsApp number
-  if (viewer.role === 'employee' && o.customerId !== viewer.id) {
+  const isAuthorizedParticipant =
+    viewer.role === 'master_admin' ||
+    viewer.role === 'sub_admin' ||
+    o.customerId === viewer.id ||
+    o.shopkeeperId === viewer.id ||
+    o.deliveryPartnerId === viewer.id ||
+    (viewer.role === 'employee' && o.deliveryMethod === 'delivery_partner' && !o.deliveryPartnerId);
+
+  if (!isAuthorizedParticipant) {
     return { ...o, customerMobile: '' };
   }
-  return o;
+
+  const customerAccount = db.users.find((u) => u.id === o.customerId);
+  return {
+    ...o,
+    customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
+    deliveryAddress: mergeAddressWithFallback(o.deliveryAddress, customerAccount?.address),
+  };
 }
 
 function sanitizeBookingForViewer(b: ServiceBooking, viewer: StoredUser): ServiceBooking {
-  // Strict customer privacy: employees NEVER see customer's phone or WhatsApp number
-  if (viewer.role === 'employee' && b.customerId !== viewer.id) {
+  const isAuthorizedParticipant =
+    viewer.role === 'master_admin' ||
+    viewer.role === 'sub_admin' ||
+    b.customerId === viewer.id ||
+    b.providerId === viewer.id;
+
+  if (!isAuthorizedParticipant) {
     return { ...b, customerMobile: '' };
   }
-  return b;
+
+  const customerAccount = db.users.find((u) => u.id === b.customerId);
+  return {
+    ...b,
+    customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerAddress: mergeAddressWithFallback(b.customerAddress, customerAccount?.address),
+  };
 }
 
 function addAudit(actor: { id: string; name: string; role: string }, action: string, details: string, target?: string) {

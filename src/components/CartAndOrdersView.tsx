@@ -7,6 +7,8 @@ import {
   MapPin,
   Minus,
   Package,
+  Phone,
+  PhoneOff,
   Plus,
   QrCode,
   Receipt,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ORDER_TIMELINE_STEPS, PAYMENT_METHOD_LABELS } from '../data/constants';
 import { apiRequest } from '../utils/api';
+import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
 import type {
   CartItem,
@@ -638,13 +641,15 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       {myIncomingOrders.map((order) => {
                         const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                         const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                        const phoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+                        const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                         return (
                           <article
                             key={`incoming_${order.id}`}
                             className="rounded-2xl bg-white border-2 border-emerald-200 p-5 space-y-4"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
-                              <div>
+                              <div className="flex-1 min-w-[220px]">
                                 <div className="text-xs font-mono tabular-nums text-emerald-800 font-bold">
                                   {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
                                 </div>
@@ -654,21 +659,57 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                 <h3 className="text-base font-bold text-slate-900 mt-1">
                                   {order.customerName}
                                 </h3>
-                                <p className="text-xs text-slate-600">
-                                  {order.deliveryAddress.village}, {order.deliveryAddress.district} ·{' '}
+                                <p className="text-xs text-slate-600 mt-0.5">
                                   {order.deliveryMethod === 'shopkeeper_self'
                                     ? isHi
-                                      ? 'दुकानदार खुद डिलीवरी'
-                                      : 'Self-Delivery'
+                                      ? 'डिलीवरी: दुकानदार खुद डिलीवरी'
+                                      : 'Delivery: Self-Delivery'
                                     : isHi
-                                    ? 'डिलीवरी पार्टनर'
-                                    : 'Delivery Partner'}
+                                    ? 'डिलीवरी: डिलीवरी पार्टनर'
+                                    : 'Delivery: Delivery Partner'}
                                 </p>
                               </div>
                               <div className="text-right font-mono tabular-nums">
                                 <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
                                 <div className="text-xs text-emerald-700 font-semibold">
                                   {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-slate-800">
+                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span className="font-semibold text-slate-600">
+                                    {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900">
+                                    {phoneInfo.display}
+                                  </span>
+                                </div>
+                                {phoneInfo.hasPhone && phoneInfo.telHref ? (
+                                  <a
+                                    href={phoneInfo.telHref}
+                                    className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                  </a>
+                                ) : (
+                                  <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                    <PhoneOff className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                                <div>
+                                  <span className="font-semibold text-slate-700">
+                                    {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                  </span>
+                                  <span className="text-slate-900">{fullAddress}</span>
                                 </div>
                               </div>
                             </div>
@@ -719,45 +760,85 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                         );
                       })}
 
-                      {myIncomingBookings.map((bk) => (
-                        <article
-                          key={`incoming_bk_${bk.id}`}
-                          className="rounded-2xl bg-white border-2 border-emerald-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        >
-                          <div>
-                            <div className="text-xs font-mono text-emerald-800 font-bold">
-                              {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                      {myIncomingBookings.map((bk) => {
+                        const bkPhone = formatCustomerPhone(bk.customerMobile, isHi);
+                        const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
+                        return (
+                          <article
+                            key={`incoming_bk_${bk.id}`}
+                            className="rounded-2xl bg-white border-2 border-emerald-200 p-5 space-y-3"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                              <div className="space-y-1.5 flex-1 min-w-[220px]">
+                                <div className="text-xs font-mono text-emerald-800 font-bold">
+                                  {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                                </div>
+                                <h3 className="text-base font-bold text-slate-900">
+                                  {bk.serviceSummary}
+                                </h3>
+                                <p className="text-xs font-semibold text-slate-800">{bk.customerName}</p>
+                                <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-1.5 text-slate-800">
+                                      <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                      <span className="font-semibold text-slate-600">
+                                        {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                      </span>
+                                      <span className="font-mono font-bold text-slate-900">
+                                        {bkPhone.display}
+                                      </span>
+                                    </div>
+                                    {bkPhone.hasPhone && bkPhone.telHref ? (
+                                      <a
+                                        href={bkPhone.telHref}
+                                        className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                      >
+                                        <Phone className="w-3.5 h-3.5" />
+                                        <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                      </a>
+                                    ) : (
+                                      <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                        <PhoneOff className="w-3.5 h-3.5" />
+                                        <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                                    <div>
+                                      <span className="font-semibold text-slate-700">
+                                        {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                      </span>
+                                      <span className="text-slate-900">{bkFullAddress}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {bk.status === 'requested' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateIncomingBooking(bk.id, 'accepted')}
+                                    className="min-h-[38px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    {isHi ? 'स्वीकार करें' : 'Accept'}
+                                  </button>
+                                )}
+                                {bk.status !== 'completed' && bk.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateIncomingBooking(bk.id, 'completed', true)}
+                                    className="min-h-[38px] px-4 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    {isHi ? 'कार्य पूर्ण करें' : 'Mark Completed'}
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                              {bk.serviceSummary}
-                            </h3>
-                            <p className="text-xs text-slate-600">
-                              {bk.customerName} · {bk.customerAddress.village}
-                            </p>
-                            {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {bk.status === 'requested' && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateIncomingBooking(bk.id, 'accepted')}
-                                className="min-h-[38px] px-4 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                              >
-                                {isHi ? 'स्वीकार करें' : 'Accept'}
-                              </button>
-                            )}
-                            {bk.status !== 'completed' && bk.status !== 'cancelled' && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateIncomingBooking(bk.id, 'completed', true)}
-                                className="min-h-[38px] px-4 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
-                              >
-                                {isHi ? 'कार्य पूर्ण करें' : 'Mark Completed'}
-                              </button>
-                            )}
-                          </div>
-                        </article>
-                      ))}
+                          </article>
+                        );
+                      })}
                     </>
                   )}
                 </div>
@@ -779,13 +860,15 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                     myPlacedOrders.map((order) => {
               const currentStepIdx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
               const activeStepObj = ORDER_TIMELINE_STEPS[Math.max(0, currentStepIdx)];
+              const placedPhoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+              const placedFullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
               return (
                 <article
                   key={order.id}
                   className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
-                    <div>
+                    <div className="space-y-1.5 flex-1 min-w-[220px]">
                       <div className="text-xs font-mono tabular-nums text-slate-500 flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-slate-800">{order.receiptNo}</span>
                         <span>·</span>
@@ -797,8 +880,8 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                           </>
                         )}
                       </div>
-                      <h3 className="text-lg font-bold text-slate-900 mt-1">{order.shopName}</h3>
-                      <p className="text-xs text-slate-600 mt-0.5">
+                      <h3 className="text-lg font-bold text-slate-900">{order.shopName}</h3>
+                      <p className="text-xs text-slate-600">
                         {isHi ? PAYMENT_METHOD_LABELS[order.paymentMethod].hi : PAYMENT_METHOD_LABELS[order.paymentMethod].en}
                         {' · '}
                         {order.deliveryMethod === 'shopkeeper_self'
@@ -807,6 +890,42 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             : 'Shopkeeper Self-Delivery'
                           : `${isHi ? 'डिलीवरी पार्टनर' : 'Delivery Partner'}: ${order.deliveryPartnerName || (isHi ? 'नियुक्त हो रहा है' : 'Assigning')}`}
                       </p>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1.5 text-xs mt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-slate-800">
+                            <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span className="font-semibold text-slate-600">
+                              {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                            </span>
+                            <span className="font-mono font-bold text-slate-900">
+                              {placedPhoneInfo.display}
+                            </span>
+                          </div>
+                          {placedPhoneInfo.hasPhone && placedPhoneInfo.telHref ? (
+                            <a
+                              href={placedPhoneInfo.telHref}
+                              className="min-h-[30px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                            >
+                              <Phone className="w-3 h-3" />
+                              <span>{isHi ? 'कॉल करें' : 'Call'}</span>
+                            </a>
+                          ) : (
+                            <span className="min-h-[28px] px-2 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                              <PhoneOff className="w-3 h-3" />
+                              <span>{isHi ? 'कॉल उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                          <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-semibold text-slate-700">
+                              {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                            </span>
+                            <span className="text-slate-900">{placedFullAddress}</span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-3">

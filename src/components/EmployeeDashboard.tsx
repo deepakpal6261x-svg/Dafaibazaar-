@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Lock,
   LogOut,
+  MapPin,
   Package,
   Phone,
   PhoneOff,
@@ -34,6 +35,7 @@ import {
 } from '../data/constants';
 import { apiRequest } from '../utils/api';
 import { isAadhaarPhotoAllowedCategory } from '../utils/contactWindow';
+import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
 import type {
@@ -1927,36 +1929,65 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   {myIncomingOrders.map((order) => {
                     const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                     const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                    const phoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+                    const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                     return (
                       <div
                         key={order.id}
                         className="rounded-2xl bg-white border border-slate-200 p-5 space-y-4"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div>
+                          <div className="space-y-1.5 flex-1 min-w-[220px]">
                             <div className="text-xs font-mono tabular-nums text-slate-500">
                               {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
                             </div>
-                            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                            <h3 className="text-base font-bold text-slate-900">
                               {order.customerName}
                             </h3>
-                            <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                              <span>
-                                {isHi
-                                  ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
-                                  : 'Customer phone & WhatsApp number kept private'}
-                              </span>
-                            </p>
+                            <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-slate-800">
+                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span className="font-semibold text-slate-600">
+                                    {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900">
+                                    {phoneInfo.display}
+                                  </span>
+                                </div>
+                                {phoneInfo.hasPhone && phoneInfo.telHref ? (
+                                  <a
+                                    href={phoneInfo.telHref}
+                                    className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                  </a>
+                                ) : (
+                                  <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                    <PhoneOff className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                                <div>
+                                  <span className="font-semibold text-slate-700">
+                                    {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                  </span>
+                                  <span className="text-slate-900">{fullAddress}</span>
+                                </div>
+                              </div>
+                            </div>
                             <p className="text-xs text-slate-600">
-                              {order.deliveryAddress.village}, {order.deliveryAddress.district} ·{' '}
                               {order.deliveryMethod === 'shopkeeper_self'
                                 ? isHi
-                                  ? 'दुकानदार खुद डिलीवरी'
-                                  : 'Self-Delivery'
+                                  ? 'डिलीवरी: दुकानदार खुद डिलीवरी'
+                                  : 'Delivery: Self-Delivery'
                                 : isHi
-                                ? 'डिलीवरी पार्टनर'
-                                : 'Delivery Partner'}
+                                ? 'डिलीवरी: डिलीवरी पार्टनर'
+                                : 'Delivery: Delivery Partner'}
                             </p>
                           </div>
                           <div className="text-right font-mono tabular-nums">
@@ -2020,29 +2051,58 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     );
                   })}
 
-                  {myIncomingBookings.map((bk) => (
-                    <div
-                      key={bk.id}
-                      className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div>
-                        <div className="text-xs font-mono text-slate-500">
-                          {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                  {myIncomingBookings.map((bk) => {
+                    const bkPhone = formatCustomerPhone(bk.customerMobile, isHi);
+                    const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
+                    return (
+                      <div
+                        key={bk.id}
+                        className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                      >
+                        <div className="space-y-1.5 flex-1 min-w-[220px]">
+                          <div className="text-xs font-mono text-slate-500">
+                            {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                          </div>
+                          <h3 className="text-base font-bold text-slate-900">{bk.serviceSummary}</h3>
+                          <p className="text-xs font-semibold text-slate-800">{bk.customerName}</p>
+                          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-slate-800">
+                                <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                <span className="font-semibold text-slate-600">
+                                  {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                </span>
+                                <span className="font-mono font-bold text-slate-900">
+                                  {bkPhone.display}
+                                </span>
+                              </div>
+                              {bkPhone.hasPhone && bkPhone.telHref ? (
+                                <a
+                                  href={bkPhone.telHref}
+                                  className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                </a>
+                              ) : (
+                                <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                  <PhoneOff className="w-3.5 h-3.5" />
+                                  <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                              <div>
+                                <span className="font-semibold text-slate-700">
+                                  {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                </span>
+                                <span className="text-slate-900">{bkFullAddress}</span>
+                              </div>
+                            </div>
+                          </div>
+                          {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
-                        <p className="text-xs text-slate-600">
-                          {bk.customerName} · {bk.customerAddress.village}
-                        </p>
-                        <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>
-                            {isHi
-                              ? 'ग्राहक का कॉल / WhatsApp नंबर गोपनीय रखा गया है'
-                              : 'Customer phone & WhatsApp number kept private'}
-                          </span>
-                        </p>
-                        {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
-                      </div>
 
                       <div className="flex flex-wrap items-center gap-2">
                         {bk.status === 'requested' && (
@@ -2065,7 +2125,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </>
               )}
             </div>
@@ -2978,13 +3039,15 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   {myIncomingOrders.map((order) => {
                     const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                     const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
+                    const phoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+                    const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                     return (
                       <div
                         key={`modal_${order.id}`}
                         className="rounded-xl bg-white border border-slate-200 p-4 space-y-3"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
+                          <div className="flex-1 min-w-[200px]">
                             <div className="text-xs font-mono tabular-nums text-emerald-800 font-bold">
                               {order.receiptNo} · {order.paymentMethod.toUpperCase()} · {order.status}
                             </div>
@@ -2994,14 +3057,48 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                             <h3 className="text-base font-bold text-slate-900 mt-1">
                               {order.customerName}
                             </h3>
-                            <p className="text-xs text-slate-600">
-                              {order.deliveryAddress.village}, {order.deliveryAddress.district}
-                            </p>
                           </div>
                           <div className="text-right font-mono tabular-nums">
                             <div className="text-lg font-bold text-slate-900">₹{order.totalAmount}</div>
                             <div className="text-xs text-emerald-700 font-semibold">
                               {isHi ? 'कमीशन: ₹0' : 'Commission: ₹0'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-slate-800">
+                              <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span className="font-semibold text-slate-600">
+                                {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                              </span>
+                              <span className="font-mono font-bold text-slate-900">
+                                {phoneInfo.display}
+                              </span>
+                            </div>
+                            {phoneInfo.hasPhone && phoneInfo.telHref ? (
+                              <a
+                                href={phoneInfo.telHref}
+                                className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                              </a>
+                            ) : (
+                              <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                <PhoneOff className="w-3.5 h-3.5" />
+                                <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-semibold text-slate-700">
+                                {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                              </span>
+                              <span className="text-slate-900">{fullAddress}</span>
                             </div>
                           </div>
                         </div>
@@ -3049,43 +3146,83 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     );
                   })}
 
-                  {myIncomingBookings.map((bk) => (
-                    <div
-                      key={`modal_bk_${bk.id}`}
-                      className="rounded-xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="text-xs font-mono text-emerald-800 font-bold">
-                          {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                  {myIncomingBookings.map((bk) => {
+                    const bkPhone = formatCustomerPhone(bk.customerMobile, isHi);
+                    const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
+                    return (
+                      <div
+                        key={`modal_bk_${bk.id}`}
+                        className="rounded-xl bg-white border border-slate-200 p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1.5 flex-1 min-w-[200px]">
+                            <div className="text-xs font-mono text-emerald-800 font-bold">
+                              {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900">{bk.serviceSummary}</h3>
+                            <p className="text-xs font-semibold text-slate-800">{bk.customerName}</p>
+                            <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-slate-800">
+                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span className="font-semibold text-slate-600">
+                                    {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                  </span>
+                                  <span className="font-mono font-bold text-slate-900">
+                                    {bkPhone.display}
+                                  </span>
+                                </div>
+                                {bkPhone.hasPhone && bkPhone.telHref ? (
+                                  <a
+                                    href={bkPhone.telHref}
+                                    className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                  </a>
+                                ) : (
+                                  <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                    <PhoneOff className="w-3.5 h-3.5" />
+                                    <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                                <div>
+                                  <span className="font-semibold text-slate-700">
+                                    {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                  </span>
+                                  <span className="text-slate-900">{bkFullAddress}</span>
+                                </div>
+                              </div>
+                            </div>
+                            {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {bk.status === 'requested' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateBooking(bk.id, 'accepted')}
+                                className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {isHi ? 'स्वीकार करें' : 'Accept'}
+                              </button>
+                            )}
+                            {bk.status !== 'completed' && bk.status !== 'cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
+                                className="min-h-[38px] px-3.5 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {isHi ? 'कार्य पूर्ण करें' : 'Mark Completed'}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 mt-0.5">{bk.serviceSummary}</h3>
-                        <p className="text-xs text-slate-600">
-                          {bk.customerName} · {bk.customerAddress.village}
-                        </p>
-                        {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {bk.status === 'requested' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateBooking(bk.id, 'accepted')}
-                            className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            {isHi ? 'स्वीकार करें' : 'Accept'}
-                          </button>
-                        )}
-                        {bk.status !== 'completed' && bk.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateBooking(bk.id, 'completed', true)}
-                            className="min-h-[38px] px-3.5 rounded-xl bg-orange-600 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            {isHi ? 'कार्य पूर्ण करें' : 'Mark Completed'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </>
               )}
             </div>
