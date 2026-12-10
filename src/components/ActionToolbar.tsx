@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Bell,
   Crosshair,
   Heart,
   MapPin,
@@ -39,6 +40,8 @@ interface ActionToolbarProps {
   onStopSpeaking: () => void;
   favoritesCount: number;
   onOpenFavorites: () => void;
+  unreadNotificationsCount?: number;
+  onOpenNotifications?: () => void;
 }
 
 export const ActionToolbar: React.FC<ActionToolbarProps> = ({
@@ -62,6 +65,8 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   onStopSpeaking,
   favoritesCount,
   onOpenFavorites,
+  unreadNotificationsCount = 0,
+  onOpenNotifications,
 }) => {
   const isHi = isIndicLanguage(lang);
   const isOnline = useOnlineStatus();
@@ -218,6 +223,28 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
                 {favoritesCount > 0 ? ` (${favoritesCount})` : ''}
               </span>
             </button>
+
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                className={`min-h-[36px] px-3 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  unreadNotificationsCount > 0
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-600 hover:text-emerald-800'
+                }`}
+              >
+                <Bell
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    unreadNotificationsCount > 0 ? 'text-emerald-700' : 'text-slate-600'
+                  }`}
+                />
+                <span>
+                  {isHi ? 'नोटिफ़िकेशन' : 'Notifications'}
+                  {unreadNotificationsCount > 0 ? ` (${unreadNotificationsCount})` : ''}
+                </span>
+              </button>
+            )}
           </div>
 
           <span className="text-slate-500 hidden sm:inline">

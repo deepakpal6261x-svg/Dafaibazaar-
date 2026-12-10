@@ -47,6 +47,7 @@ interface CartAndOrdersViewProps {
   onSpeak: (text: string) => void;
   paymentGatewayConfigured: boolean;
   onBackToHome?: () => void;
+  onOrderPlaced?: (newOrders: Order[]) => void;
 }
 
 export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
@@ -65,6 +66,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   onSpeak,
   paymentGatewayConfigured,
   onBackToHome,
+  onOrderPlaced,
 }) => {
   const isHi = lang !== 'en';
   const [subTab, setSubTab] = useState<'cart' | 'orders' | 'bookings' | 'tokens' | 'complaints'>(
@@ -152,6 +154,9 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
       });
       onClearCart();
       setUpiReference('');
+      if (Array.isArray(res.orders) && res.orders.length > 0) {
+        onOrderPlaced?.(res.orders);
+      }
       onRefreshData();
       const first = res.orders[0];
       const msg = isHi

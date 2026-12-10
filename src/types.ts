@@ -379,3 +379,24 @@ export interface MasterAdminFinanceSummary {
   totalCount: number;
   records: MasterAdminReceiptRecord[];
 }
+
+export interface OrderNotification {
+  id: string;
+  orderId: string;
+  receiptNo: string;
+  titleHi: string;
+  titleEn: string;
+  messageHi: string;
+  messageEn: string;
+  shopName: string;
+  customerName: string;
+  totalAmount: number;
+  itemCount: number;
+  status: OrderStatus;
+  createdAt: string;
+  read: boolean;
+  readAt?: string;
+  shopkeeperId?: string;
+  customerId?: string;
+}
+

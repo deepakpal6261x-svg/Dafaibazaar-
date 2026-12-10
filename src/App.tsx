@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, X } from 'lucide-react';
 import { ActionToolbar } from './components/ActionToolbar';
 import { AuthModal } from './components/AuthModal';
 import { CartAndOrdersView } from './components/CartAndOrdersView';
@@ -6,6 +7,7 @@ import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { FavoritesModal } from './components/FavoritesModal';
 import { MarketplaceView } from './components/MarketplaceView';
 import { MasterAdminPanel } from './components/MasterAdminPanel';
+import { NotificationsModal } from './components/NotificationsModal';
 import { ServicesAndVehiclesView } from './components/ServicesAndVehiclesView';
 import { TopBar, type ActiveTab } from './components/TopBar';
 import { WelcomeGate } from './components/WelcomeGate';
@@ -15,12 +17,21 @@ import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './uti
 import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
+import {
+  buildOrderNotification,
+  dispatchOrderPushHook,
+  filterNotificationsForUser,
+  loadAllOrderNotifications,
+  saveAllOrderNotifications,
+  triggerBrowserOrderNotification,
+} from './utils/orderNotifications';
 import type {
   CartItem,
   Complaint,
   EmployeeCategory,
   Language,
   Order,
+  OrderNotification,
   PaymentLedgerEntry,
   Product,
   QueueToken,
@@ -92,6 +103,19 @@ export default function App() {
   const [favoriteShopIds, setFavoriteShopIds] = useState<string[]>([]);
   const [favoriteProductIds, setFavoriteProductIds] = useState<string[]>([]);
   const [showFavoritesModal, setShowFavoritesModal] = useState(false);
+
+  // In-App Order Notifications + Browser/Push Notification Hook
+  const [allNotifications, setAllNotifications] = useState<OrderNotification[]>(() =>
+    loadAllOrderNotifications()
+  );
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [liveToastNotification, setLiveToastNotification] = useState<OrderNotification | null>(
+    null
+  );
+  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const ordersHydratedRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
   const [providerProducts, setProviderProducts] = useState<Product[]>([]);
   const [deepLinkShopId, setDeepLinkShopId] = useState<string | null>(null);
   const [deepLinkProduct, setDeepLinkProduct] = useState<Product | null>(null);
@@ -235,8 +259,123 @@ export default function App() {
   }, [activeTab, fetchCatalog]);
 
   useEffect(() => {
+    ordersHydratedRef.current = false;
+    knownOrderIdsRef.current = new Set();
     fetchUserData(user);
   }, [user, fetchUserData]);
+
+  const allNotificationsRef = useRef<OrderNotification[]>(allNotifications);
+  allNotificationsRef.current = allNotifications;
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showInAppOrderToast = useCallback((notif: OrderNotification) => {
+    setLiveToastNotification(notif);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setLiveToastNotification(null);
+      toastTimerRef.current = null;
+    }, 6500);
+  }, []);
+
+  const pushNewOrdersToNotifications = useCallback(
+    (incomingOrders: Order[], notifyPopup: boolean) => {
+      if (!incomingOrders.length) return;
+      const prev = allNotificationsRef.current;
+      const existingOrderIds = new Set(prev.map((n) => n.orderId));
+      const newlyAdded: { notif: OrderNotification; order: Order }[] = [];
+      const nextList = [...prev];
+
+      for (const ord of incomingOrders) {
+        knownOrderIdsRef.current.add(ord.id);
+        if (!existingOrderIds.has(ord.id)) {
+          const notif = buildOrderNotification(ord);
+          nextList.unshift(notif);
+          existingOrderIds.add(ord.id);
+          newlyAdded.push({ notif, order: ord });
+        }
+      }
+
+      if (newlyAdded.length === 0) return;
+
+      allNotificationsRef.current = nextList;
+      saveAllOrderNotifications(nextList);
+      setAllNotifications(nextList);
+
+      if (notifyPopup) {
+        const latest = newlyAdded[0];
+        showInAppOrderToast(latest.notif);
+        for (const item of newlyAdded) {
+          void triggerBrowserOrderNotification(item.notif, lang);
+          void dispatchOrderPushHook(item.notif, item.order);
+        }
+      }
+    },
+    [lang, showInAppOrderToast]
+  );
+
+  // Sync incoming/placed orders into the notifications list automatically
+  useEffect(() => {
+    if (!user) return;
+    if (!ordersHydratedRef.current) {
+      ordersHydratedRef.current = true;
+      for (const ord of orders) {
+        knownOrderIdsRef.current.add(ord.id);
+      }
+      if (orders.length > 0) {
+        // Ensure existing recent orders are present in notification history without firing old pop-ups
+        pushNewOrdersToNotifications(orders, false);
+      }
+      return;
+    }
+
+    const unseen = orders.filter((ord) => !knownOrderIdsRef.current.has(ord.id));
+    if (unseen.length > 0) {
+      pushNewOrdersToNotifications(unseen, true);
+    }
+  }, [orders, user, pushNewOrdersToNotifications]);
+
+  const visibleNotifications = useMemo(
+    () => filterNotificationsForUser(allNotifications, user?.id, user?.role),
+    [allNotifications, user?.id, user?.role]
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => visibleNotifications.filter((n) => !n.read).length,
+    [visibleNotifications]
+  );
+
+  const handleMarkNotificationRead = useCallback((notifId: string) => {
+    setAllNotifications((prev) => {
+      const next = prev.map((n) =>
+        n.id === notifId && !n.read
+          ? { ...n, read: true, readAt: new Date().toISOString() }
+          : n
+      );
+      saveAllOrderNotifications(next);
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const visibleIds = new Set(visibleNotifications.map((n) => n.id));
+    setAllNotifications((prev) => {
+      const next = prev.map((n) =>
+        visibleIds.has(n.id) && !n.read ? { ...n, read: true, readAt: nowIso } : n
+      );
+      saveAllOrderNotifications(next);
+      return next;
+    });
+  }, [visibleNotifications]);
 
   // Restore and merge Favorites / Like List from localStorage + authenticated user profile
   const favStorageKey = `dafaibazaar_favorites_${user?.id || 'guest'}`;
@@ -563,6 +702,8 @@ export default function App() {
           onStopSpeaking={stopSpeaking}
           favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
           onOpenFavorites={() => setShowFavoritesModal(true)}
+          unreadNotificationsCount={unreadNotificationsCount}
+          onOpenNotifications={() => setShowNotificationsModal(true)}
         />
       )}
 
@@ -655,6 +796,7 @@ export default function App() {
             tokens={tokens}
             complaints={complaints}
             onRefreshData={refreshAll}
+            onOrderPlaced={(newOrders) => pushNewOrdersToNotifications(newOrders, true)}
             onOpenAuth={handleOpenInsideLogin}
             onSpeak={speak}
             paymentGatewayConfigured={paymentGatewayConfigured}
@@ -807,6 +949,64 @@ export default function App() {
           onAddToCart={handleAddToCart}
           onUpdateCartQty={handleUpdateCartQty}
         />
+      )}
+
+      {showNotificationsModal && (
+        <NotificationsModal
+          lang={lang}
+          notifications={visibleNotifications}
+          orders={orders}
+          onClose={() => setShowNotificationsModal(false)}
+          onMarkRead={handleMarkNotificationRead}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+          onOpenOrderDetails={(orderId) => {
+            setShowNotificationsModal(false);
+            const matched = orders.find((o) => o.id === orderId);
+            if (matched && user && matched.shopkeeperId === user.id) {
+              setActiveTab('dashboard');
+            } else {
+              setActiveTab('orders');
+            }
+          }}
+        />
+      )}
+
+      {liveToastNotification && (
+        <div className="fixed bottom-20 md:bottom-5 right-3 sm:right-5 z-50 w-[calc(100%-1.5rem)] max-w-sm rounded-2xl bg-slate-900 text-white shadow-2xl border border-emerald-500/40 p-3.5 flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              handleMarkNotificationRead(liveToastNotification.id);
+              setLiveToastNotification(null);
+              setShowNotificationsModal(true);
+            }}
+            className="flex-1 min-w-0 text-left flex items-start gap-2.5 cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+              <Bell className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-emerald-300 truncate">
+                {isIndicLanguage(lang)
+                  ? liveToastNotification.titleHi
+                  : liveToastNotification.titleEn}
+              </div>
+              <div className="text-xs text-slate-100 leading-snug mt-0.5 line-clamp-2">
+                {isIndicLanguage(lang)
+                  ? liveToastNotification.messageHi
+                  : liveToastNotification.messageEn}
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveToastNotification(null)}
+            aria-label={isIndicLanguage(lang) ? 'बंद करें' : 'Close'}
+            className="w-7 h-7 rounded-lg hover:bg-white/10 text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {authOpen && (

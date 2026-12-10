@@ -1,0 +1,237 @@
+import type { Language, Order, OrderNotification } from '../types';
+
+const STORAGE_KEY = 'dafaibazaar_order_notifications_v1';
+const MAX_STORED_NOTIFICATIONS = 100;
+
+export interface OrderPushPayload {
+  notification: OrderNotification;
+  order?: Order;
+}
+
+export type OrderPushHandler = (payload: OrderPushPayload) => void | Promise<void>;
+
+const registeredPushHandlers = new Set<OrderPushHandler>();
+
+/**
+ * Register a custom backend / FCM / WebPush / native bridge handler for new order notifications.
+ * Returns an unsubscribe function.
+ */
+export function registerOrderPushHandler(handler: OrderPushHandler): () => void {
+  registeredPushHandlers.add(handler);
+  return () => {
+    registeredPushHandlers.delete(handler);
+  };
+}
+
+export function loadAllOrderNotifications(): OrderNotification[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is OrderNotification =>
+        Boolean(item && typeof item.id === 'string' && typeof item.orderId === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveAllOrderNotifications(items: OrderNotification[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(items.slice(0, MAX_STORED_NOTIFICATIONS))
+    );
+  } catch {
+    // ignore quota or storage restriction errors
+  }
+}
+
+export function filterNotificationsForUser(
+  all: OrderNotification[],
+  userId?: string | null,
+  role?: string | null
+): OrderNotification[] {
+  if (!userId) return [];
+  if (role === 'master_admin' || role === 'sub_admin') {
+    return all;
+  }
+  return all.filter(
+    (n) =>
+      n.shopkeeperId === userId ||
+      n.customerId === userId ||
+      (!n.shopkeeperId && !n.customerId)
+  );
+}
+
+export function buildOrderNotification(order: Order): OrderNotification {
+  const itemCount = Array.isArray(order.items)
+    ? order.items.reduce((sum, item) => sum + (Number(item.qty) || 1), 0)
+    : 1;
+  const orderRef = order.receiptNo || order.id;
+  return {
+    id: `notif_${order.id}`,
+    orderId: order.id,
+    receiptNo: orderRef,
+    titleHi: `नया ऑर्डर प्राप्त · ${orderRef}`,
+    titleEn: `New Order · ${orderRef}`,
+    messageHi: `${order.shopName} पर ${order.customerName} का नया ऑर्डर (${itemCount} आइटम · ₹${order.totalAmount})`,
+    messageEn: `New order from ${order.customerName} at ${order.shopName} (${itemCount} items · ₹${order.totalAmount})`,
+    shopName: order.shopName,
+    customerName: order.customerName,
+    totalAmount: order.totalAmount,
+    itemCount,
+    status: order.status,
+    createdAt: order.createdAt || new Date().toISOString(),
+    read: false,
+    shopkeeperId: order.shopkeeperId,
+    customerId: order.customerId,
+  };
+}
+
+export function getNotificationPermissionState(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestBrowserNotificationPermission(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  try {
+    if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+      return Notification.permission;
+    }
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
+}
+
+/**
+ * Triggers a browser / ServiceWorker / Android WebView bridge pop-up notification when permitted.
+ */
+export async function triggerBrowserOrderNotification(
+  notif: OrderNotification,
+  lang: Language
+): Promise<boolean> {
+  const isHi = lang !== 'en';
+  const title = isHi ? notif.titleHi : notif.titleEn;
+  const body = isHi ? notif.messageHi : notif.messageEn;
+
+  // 1. Optional Native Android WebView bridge hook if app wrapper exposes one
+  try {
+    const w = window as unknown as Record<string, any>;
+    if (typeof w.DafaiBazaarPush?.showNotification === 'function') {
+      w.DafaiBazaarPush.showNotification(title, body, notif.orderId);
+      return true;
+    }
+    if (typeof w.AndroidNotification?.showNotification === 'function') {
+      w.AndroidNotification.showNotification(title, body, notif.orderId);
+      return true;
+    }
+  } catch {
+    // fall through to standard Web Notification API
+  }
+
+  // 2. Standard Web Notification API / ServiceWorker showNotification
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return false;
+  }
+  if (Notification.permission !== 'granted') {
+    return false;
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: `order-${notif.orderId}`,
+          data: { orderId: notif.orderId, receiptNo: notif.receiptNo },
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to direct Notification constructor below
+  }
+
+  try {
+    new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag: `order-${notif.orderId}`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Dispatches the new order notification to:
+ * 1) Any registered client push handlers (`registerOrderPushHandler`)
+ * 2) Standard DOM event (`dafaibazaar:new-order-notification`) for external/WebView listeners
+ * 3) Optional backend push server webhook (`VITE_PUSH_WEBHOOK_URL`) when configured
+ */
+export async function dispatchOrderPushHook(
+  notification: OrderNotification,
+  order?: Order
+): Promise<void> {
+  const payload: OrderPushPayload = { notification, order };
+
+  // Invoke registered handlers safely
+  for (const handler of registeredPushHandlers) {
+    try {
+      await handler(payload);
+    } catch {
+      // keep other handlers isolated
+    }
+  }
+
+  // Broadcast window event for external integrations / WebView bridges
+  try {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('dafaibazaar:new-order-notification', { detail: payload })
+      );
+    }
+  } catch {
+    // ignore
+  }
+
+  // Optional backend push webhook endpoint (only when explicitly configured via VITE_PUSH_WEBHOOK_URL)
+  try {
+    const envObj = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const webhookUrl = envObj?.VITE_PUSH_WEBHOOK_URL?.trim();
+    if (webhookUrl && (/^https:\/\//i.test(webhookUrl) || webhookUrl.startsWith('/api/'))) {
+      await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'new_order',
+          orderId: notification.orderId,
+          receiptNo: notification.receiptNo,
+          shopName: notification.shopName,
+          customerName: notification.customerName,
+          totalAmount: notification.totalAmount,
+          createdAt: notification.createdAt,
+        }),
+      });
+    }
+  } catch {
+    // Non-blocking: backend push server is optional
+  }
+}
