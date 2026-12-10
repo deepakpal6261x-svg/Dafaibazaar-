@@ -224,11 +224,23 @@ function isIndicVoice(voice: SpeechSynthesisVoice | null): boolean {
   ].includes(prefix);
 }
 
+function isHindiVoice(voice: SpeechSynthesisVoice): boolean {
+  const normLang = (voice.lang || '').toLowerCase().replace('_', '-');
+  const name = (voice.name || '').toLowerCase();
+  return (
+    normLang === 'hi-in' ||
+    normLang === 'hi' ||
+    normLang.startsWith('hi-') ||
+    name.includes('hindi') ||
+    name.includes('हिन्दी') ||
+    name.includes('हिंदी')
+  );
+}
+
 /**
- * Picks primary & instant-local fallback voices so audio ALWAYS begins inside 1–2 seconds:
- * - Primary: fastest matching voice for target language (localService preferred; Bhojpuri/Maithili map directly to Hindi).
- * - Fast Local Fallback: fastest on-device localService voice (Hindi -> Indian English -> system local voice)
- *   used immediately if a cloud voice stalls past 800ms.
+ * Picks primary & fallback voices:
+ * - Prioritizes hi-IN / Hindi voice (exact hi-IN first, then any Hindi voice, preferring on-device localService).
+ * - If no Hindi voice is found, falls back to the browser's default available voice (v.default), then first available voice.
  */
 function pickVoiceCandidates(
   voices: SpeechSynthesisVoice[],
@@ -236,54 +248,143 @@ function pickVoiceCandidates(
 ): { primary: SpeechSynthesisVoice | null; localFallback: SpeechSynthesisVoice | null } {
   if (!voices.length) return { primary: null, localFallback: null };
 
-  const targetLocale = getSpeechLocale(lang).toLowerCase(); // 'hi-in' for hi/bho/mai
+  const targetLocale = getSpeechLocale(lang).toLowerCase().replace('_', '-');
   const targetPrefix = targetLocale.split('-')[0];
-
-  const norm = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().replace('_', '-');
+  const norm = (v: SpeechSynthesisVoice) => (v.lang || '').toLowerCase().replace('_', '-');
   const localOnly = voices.filter((v) => v.localService);
 
-  const findIn = (pool: SpeechSynthesisVoice[]) => {
-    const exact = pool.find((v) => norm(v) === targetLocale);
-    if (exact) return exact;
-
-    const prefix = pool.find((v) => norm(v).startsWith(`${targetPrefix}-`) || norm(v) === targetPrefix);
-    if (prefix) return prefix;
-
-    // For Bhojpuri / Maithili / any Indian language without native OS voice, fall back immediately to Hindi
-    if (lang !== 'en') {
-      const hi = pool.find((v) => norm(v) === 'hi-in' || norm(v).startsWith('hi-') || norm(v) === 'hi');
-      if (hi) return hi;
-    }
-
-    // Next: any Indian voice (*-IN)
-    const indian = pool.find((v) => norm(v).endsWith('-in'));
-    if (indian) return indian;
-
+  const findHindiIn = (pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null => {
+    const exactHiIn = pool.find((v) => norm(v) === 'hi-in');
+    if (exactHiIn) return exactHiIn;
+    const anyHi = pool.find((v) => isHindiVoice(v));
+    if (anyHi) return anyHi;
     return null;
   };
 
-  // Prefer instant on-device localService voice for target or Hindi first
-  const localExactOrHindi = localOnly.find(
-    (v) =>
-      norm(v) === targetLocale ||
-      norm(v).startsWith(`${targetPrefix}-`) ||
-      (lang !== 'en' && (norm(v) === 'hi-in' || norm(v).startsWith('hi-')))
-  );
+  const findExactLangIn = (pool: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null => {
+    const exact = pool.find((v) => norm(v) === targetLocale);
+    if (exact) return exact;
+    const prefix = pool.find((v) => norm(v) === targetPrefix || norm(v).startsWith(`${targetPrefix}-`));
+    if (prefix) return prefix;
+    return null;
+  };
 
-  // If no local Hindi/target voice, try cloud Hindi/target voice first (with 800ms watchdog),
-  // and keep fastest local Indian/system voice ready as instant fallback.
-  const primary = localExactOrHindi || findIn(voices) || localOnly[0] || voices[0];
-
-  const localFallback =
-    localExactOrHindi ||
-    localOnly.find((v) => norm(v) === 'en-in' || norm(v).endsWith('-in')) ||
+  const defaultAvailable =
+    voices.find((v) => v.default) ||
     localOnly.find((v) => v.default) ||
     localOnly[0] ||
-    voices.find((v) => norm(v) === 'hi-in') ||
-    voices.find((v) => norm(v).endsWith('-in')) ||
-    voices[0];
+    voices[0] ||
+    null;
+
+  // Priority 1: hi-IN / Hindi voice (or exact selected regional/English voice when not hi/bho/mai, with hi-IN priority for Hindi/Indic)
+  const hindiLocal = findHindiIn(localOnly);
+  const hindiAny = hindiLocal || findHindiIn(voices);
+
+  let primary: SpeechSynthesisVoice | null = null;
+  if (lang === 'en') {
+    primary =
+      findExactLangIn(localOnly) ||
+      findExactLangIn(voices) ||
+      hindiAny ||
+      defaultAvailable;
+  } else if (targetPrefix === 'hi') {
+    // Hindi / Bhojpuri / Maithili: strictly prioritize hi-IN / Hindi first, then default available voice
+    primary = hindiAny || defaultAvailable;
+  } else {
+    // Other Indian languages: match exact language if present, else hi-IN / Hindi, else default available voice
+    primary =
+      findExactLangIn(localOnly) ||
+      findExactLangIn(voices) ||
+      hindiAny ||
+      defaultAvailable;
+  }
+
+  const localFallback =
+    hindiLocal ||
+    localOnly.find((v) => v.default) ||
+    defaultAvailable ||
+    localOnly[0] ||
+    voices[0] ||
+    null;
 
   return { primary, localFallback };
+}
+
+function isSpeechSynthesisSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    Boolean(window.speechSynthesis) &&
+    typeof window.speechSynthesis.speak === 'function' &&
+    typeof window.SpeechSynthesisUtterance !== 'undefined'
+  );
+}
+
+function loadAvailableVoices(
+  synth: SpeechSynthesis,
+  cached: SpeechSynthesisVoice[],
+  timeoutMs = 350
+): Promise<SpeechSynthesisVoice[]> {
+  try {
+    const immediate = synth.getVoices();
+    if (immediate && immediate.length > 0) {
+      return Promise.resolve(immediate);
+    }
+  } catch {
+    // ignore
+  }
+  if (cached.length > 0) {
+    return Promise.resolve(cached);
+  }
+
+  return new Promise<SpeechSynthesisVoice[]>((resolve) => {
+    let settled = false;
+    let pollTimer: number | null = null;
+    let maxTimer: number | null = null;
+
+    const finish = (list: SpeechSynthesisVoice[]) => {
+      if (settled) return;
+      settled = true;
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (maxTimer !== null) window.clearTimeout(maxTimer);
+      try {
+        synth.removeEventListener?.('voiceschanged', handleVoicesChanged);
+      } catch {
+        // ignore
+      }
+      resolve(list);
+    };
+
+    const tryRead = () => {
+      try {
+        const list = synth.getVoices();
+        if (list && list.length > 0) {
+          finish(list);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleVoicesChanged = () => {
+      tryRead();
+    };
+
+    try {
+      synth.addEventListener?.('voiceschanged', handleVoicesChanged);
+    } catch {
+      // ignore
+    }
+
+    pollTimer = window.setInterval(tryRead, 50);
+    maxTimer = window.setTimeout(() => {
+      try {
+        finish(synth.getVoices() || []);
+      } catch {
+        finish([]);
+      }
+    }, timeoutMs);
+  });
 }
 
 export function useVoice(lang: Language) {
@@ -317,7 +418,7 @@ export function useVoice(lang: Language) {
 
   // Pre-load & cache device TTS voices on mount and on first user interaction for <1s instant playback
   useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (!isSpeechSynthesisSupported()) return;
     const synth = window.speechSynthesis;
 
     const loadVoices = () => {
@@ -332,7 +433,19 @@ export function useVoice(lang: Language) {
     };
 
     loadVoices();
-    synth.addEventListener?.('voiceschanged', loadVoices);
+    try {
+      synth.addEventListener?.('voiceschanged', loadVoices);
+    } catch {
+      // ignore
+    }
+    const prevOnVoicesChanged = synth.onvoiceschanged;
+    synth.onvoiceschanged = (ev) => {
+      loadVoices();
+      if (typeof prevOnVoicesChanged === 'function') {
+        prevOnVoicesChanged.call(synth, ev);
+      }
+    };
+
     // Warm up voice list after first pointer/touch gesture (helps Android WebView & iOS Safari)
     const warmUpOnce = () => {
       loadVoices();
@@ -343,7 +456,14 @@ export function useVoice(lang: Language) {
     window.addEventListener('touchstart', warmUpOnce, { passive: true });
 
     return () => {
-      synth.removeEventListener?.('voiceschanged', loadVoices);
+      try {
+        synth.removeEventListener?.('voiceschanged', loadVoices);
+      } catch {
+        // ignore
+      }
+      if (synth.onvoiceschanged) {
+        synth.onvoiceschanged = prevOnVoicesChanged ?? null;
+      }
       window.removeEventListener('pointerdown', warmUpOnce);
       window.removeEventListener('touchstart', warmUpOnce);
       clearTimers();
@@ -355,185 +475,198 @@ export function useVoice(lang: Language) {
       const text = rawText.trim();
       if (!text) return;
 
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (!isSpeechSynthesisSupported()) {
         setVoiceError(
-          lang === 'bho'
-            ? 'ई ब्राउज़र में बोल के सुनावे (TTS) के सुविधा उपलब्ध नइखे।'
-            : isIndic
+          isIndic
             ? 'इस ब्राउज़र में बोलकर सुनाने (TTS) की सुविधा उपलब्ध नहीं है।'
             : 'Text-to-Speech is not available in this browser.'
         );
         return;
       }
 
-      try {
-        const synth = window.speechSynthesis;
-        clearTimers();
+      const synth = window.speechSynthesis;
+      clearTimers();
+      setVoiceError(null);
+      setIsSpeaking(true);
 
-        const fresh = synth.getVoices();
-        if (fresh && fresh.length > 0) {
-          voicesRef.current = fresh;
-        }
+      const myId = ++activeUtteranceIdRef.current;
 
-        const myId = ++activeUtteranceIdRef.current;
-        const { primary, localFallback } = pickVoiceCandidates(voicesRef.current, lang);
-        const targetLocale = getSpeechLocale(lang);
-        const chunks = splitIntoFastChunks(text);
-
-        /**
-         * stage 0: primary voice (exact/Hindi local or cloud)
-         * stage 1: fast localFallback Indian/Hindi/system voice (auto-triggers at 800ms if stage 0 hasn't started!)
-         * stage 2: unpinned browser default Indian/Hindi utterance (auto-triggers at 1600ms if stage 1 hasn't started!)
-         */
-        const speakChunkAt = (chunkIdx: number, stage: 0 | 1 | 2) => {
-          if (activeUtteranceIdRef.current !== myId) return;
-          if (chunkIdx >= chunks.length) {
-            clearTimers();
-            activeUtteranceRef.current = null;
-            setIsSpeaking(false);
-            return;
+      const startWithVoices = (voicesList: SpeechSynthesisVoice[]) => {
+        if (activeUtteranceIdRef.current !== myId) return;
+        try {
+          if (voicesList.length > 0) {
+            voicesRef.current = voicesList;
           }
 
-          const rawChunk = chunks[chunkIdx];
-          let chosenVoice: SpeechSynthesisVoice | null = null;
-          let chosenLang = targetLocale;
+          const { primary, localFallback } = pickVoiceCandidates(voicesRef.current, lang);
+          const targetLocale = getSpeechLocale(lang);
+          const chunks = splitIntoFastChunks(text);
 
-          if (stage === 0 && primary) {
-            chosenVoice = primary;
-            chosenLang = primary.lang || targetLocale;
-          } else if (stage === 1 && localFallback) {
-            chosenVoice = localFallback;
-            chosenLang = localFallback.lang || 'hi-IN';
-          } else {
-            chosenVoice = null;
-            chosenLang = lang === 'en' ? 'en-IN' : 'hi-IN';
-          }
-
-          // If the chosen voice does not support Devanagari/Indic script (e.g., an English-only OS voice),
-          // convert Devanagari to clean phonetic Roman so it speaks audibly within 1 second instead of silence.
-          const needsPhonetic =
-            DEVANAGARI_RE.test(rawChunk) &&
-            ((chosenVoice && !isIndicVoice(chosenVoice)) ||
-              (!chosenVoice && voicesRef.current.length > 0 && !voicesRef.current.some((v) => isIndicVoice(v))));
-
-          const spokenText = needsPhonetic ? devanagariToPhonetic(rawChunk) : rawChunk;
-          const utterance = new SpeechSynthesisUtterance(spokenText);
-          if (chosenVoice) {
-            utterance.voice = chosenVoice;
-            utterance.lang = chosenVoice.lang || chosenLang;
-          } else {
-            utterance.lang = needsPhonetic ? 'en-IN' : chosenLang;
-          }
-          utterance.rate = 1.03;
-          utterance.pitch = 1.0;
-          utterance.volume = 1.0;
-
-          activeUtteranceRef.current = utterance;
-          let started = false;
-
-          utterance.onstart = () => {
-            started = true;
-            if (watchdogTimerRef.current !== null) {
-              window.clearTimeout(watchdogTimerRef.current);
-              watchdogTimerRef.current = null;
-            }
-            if (activeUtteranceIdRef.current === myId) {
-              setIsSpeaking(true);
-            }
-          };
-
-          utterance.onend = () => {
+          /**
+           * stage 0: hi-IN / Hindi priority voice (or default available voice if Hindi not available)
+           * stage 1: fast local / default fallback voice (if stage 0 stalls > 800ms)
+           * stage 2: unpinned browser default utterance with hi-IN / target lang
+           */
+          const speakChunkAt = (chunkIdx: number, stage: 0 | 1 | 2) => {
             if (activeUtteranceIdRef.current !== myId) return;
-            if (watchdogTimerRef.current !== null) {
-              window.clearTimeout(watchdogTimerRef.current);
-              watchdogTimerRef.current = null;
-            }
-            if (chunkIdx + 1 < chunks.length) {
-              speakChunkAt(chunkIdx + 1, stage);
-            } else {
+            if (chunkIdx >= chunks.length) {
               clearTimers();
               activeUtteranceRef.current = null;
               setIsSpeaking(false);
+              return;
             }
-          };
 
-          utterance.onerror = () => {
-            if (activeUtteranceIdRef.current !== myId) return;
-            if (!started && stage < 2) {
+            const rawChunk = chunks[chunkIdx];
+            let chosenVoice: SpeechSynthesisVoice | null = null;
+            let chosenLang = targetLocale;
+
+            if (stage === 0 && primary) {
+              chosenVoice = primary;
+              chosenLang = primary.lang || targetLocale;
+            } else if (stage === 1 && localFallback) {
+              chosenVoice = localFallback;
+              chosenLang = localFallback.lang || 'hi-IN';
+            } else {
+              chosenVoice = null;
+              chosenLang = lang === 'en' ? 'en-IN' : 'hi-IN';
+            }
+
+            // If the chosen fallback voice does not support Devanagari/Indic script,
+            // transliterate Devanagari to clean phonetic Roman so the default voice still speaks audibly.
+            const needsPhonetic =
+              DEVANAGARI_RE.test(rawChunk) &&
+              Boolean(chosenVoice && !isIndicVoice(chosenVoice) && !isHindiVoice(chosenVoice));
+
+            const spokenText = needsPhonetic ? devanagariToPhonetic(rawChunk) : rawChunk;
+            const utterance = new SpeechSynthesisUtterance(spokenText);
+            if (chosenVoice) {
+              utterance.voice = chosenVoice;
+              utterance.lang = chosenVoice.lang || chosenLang;
+            } else {
+              utterance.lang = chosenLang;
+            }
+            utterance.rate = 1.0;
+            utterance.pitch = 1.0;
+            utterance.volume = 1.0;
+
+            activeUtteranceRef.current = utterance;
+            let started = false;
+
+            utterance.onstart = () => {
+              started = true;
               if (watchdogTimerRef.current !== null) {
                 window.clearTimeout(watchdogTimerRef.current);
                 watchdogTimerRef.current = null;
               }
-              try {
-                synth.cancel();
-              } catch {
-                // ignore
+              if (activeUtteranceIdRef.current === myId) {
+                setIsSpeaking(true);
               }
-              deferTimerRef.current = window.setTimeout(() => {
-                speakChunkAt(chunkIdx, (stage + 1) as 1 | 2);
-              }, 30);
-              return;
-            }
-            clearTimers();
-            activeUtteranceRef.current = null;
-            setIsSpeaking(false);
-          };
+            };
 
-          if (synth.paused) {
-            synth.resume();
-          }
-          synth.speak(utterance);
+            utterance.onend = () => {
+              if (activeUtteranceIdRef.current !== myId) return;
+              if (watchdogTimerRef.current !== null) {
+                window.clearTimeout(watchdogTimerRef.current);
+                watchdogTimerRef.current = null;
+              }
+              if (chunkIdx + 1 < chunks.length) {
+                speakChunkAt(chunkIdx + 1, stage);
+              } else {
+                clearTimers();
+                activeUtteranceRef.current = null;
+                setIsSpeaking(false);
+              }
+            };
 
-          // Strict 800ms startup watchdog on first chunk: if audio has not started within 0.8s,
-          // immediately switch to instant local Indian/Hindi fallback so speech ALWAYS begins inside 1–2 seconds!
-          if (chunkIdx === 0 && stage < 2) {
-            watchdogTimerRef.current = window.setTimeout(() => {
-              if (!started && activeUtteranceIdRef.current === myId) {
+            utterance.onerror = () => {
+              if (activeUtteranceIdRef.current !== myId) return;
+              if (!started && stage < 2) {
+                if (watchdogTimerRef.current !== null) {
+                  window.clearTimeout(watchdogTimerRef.current);
+                  watchdogTimerRef.current = null;
+                }
                 try {
                   synth.cancel();
                 } catch {
                   // ignore
                 }
                 deferTimerRef.current = window.setTimeout(() => {
-                  speakChunkAt(0, (stage + 1) as 1 | 2);
-                }, 25);
-              }
-            }, 800);
-          }
-
-          // Guard against Chromium silently pausing speech after ~14 seconds
-          if (resumeIntervalRef.current === null) {
-            resumeIntervalRef.current = window.setInterval(() => {
-              if (activeUtteranceIdRef.current !== myId) {
-                clearTimers();
+                  speakChunkAt(chunkIdx, (stage + 1) as 1 | 2);
+                }, 30);
                 return;
               }
-              if (synth.paused) {
-                synth.resume();
-              } else if (!synth.speaking && !synth.pending && started) {
-                clearTimers();
-                activeUtteranceRef.current = null;
-                setIsSpeaking(false);
-              }
-            }, 4000);
+              clearTimers();
+              activeUtteranceRef.current = null;
+              setIsSpeaking(false);
+            };
+
+            if (synth.paused) {
+              synth.resume();
+            }
+            synth.speak(utterance);
+
+            if (chunkIdx === 0 && stage < 2) {
+              watchdogTimerRef.current = window.setTimeout(() => {
+                if (!started && activeUtteranceIdRef.current === myId) {
+                  try {
+                    synth.cancel();
+                  } catch {
+                    // ignore
+                  }
+                  deferTimerRef.current = window.setTimeout(() => {
+                    speakChunkAt(0, (stage + 1) as 1 | 2);
+                  }, 25);
+                }
+              }, 800);
+            }
+
+            // Guard against Chromium silently pausing speech after ~14 seconds
+            if (resumeIntervalRef.current === null) {
+              resumeIntervalRef.current = window.setInterval(() => {
+                if (activeUtteranceIdRef.current !== myId) {
+                  clearTimers();
+                  return;
+                }
+                if (synth.paused) {
+                  synth.resume();
+                } else if (!synth.speaking && !synth.pending && started) {
+                  clearTimers();
+                  activeUtteranceRef.current = null;
+                  setIsSpeaking(false);
+                }
+              }, 4000);
+            }
+          };
+
+          if (synth.speaking || synth.pending) {
+            synth.cancel();
+            deferTimerRef.current = window.setTimeout(() => speakChunkAt(0, 0), 35);
+          } else {
+            speakChunkAt(0, 0);
           }
-        };
-
-        setVoiceError(null);
-        setIsSpeaking(true);
-
-        if (synth.speaking || synth.pending) {
-          synth.cancel();
-          // Brief 35ms defer avoids Chromium's synchronous cancel()+speak() audio drop bug
-          deferTimerRef.current = window.setTimeout(() => speakChunkAt(0, 0), 35);
-        } else {
-          // 100% synchronous inside user tap handler for sub-second instant playback on Android/iOS/Desktop
-          speakChunkAt(0, 0);
+        } catch {
+          clearTimers();
+          activeUtteranceRef.current = null;
+          setIsSpeaking(false);
         }
+      };
+
+      // Check voices immediately first (keeps synchronous user-gesture playback when voices are ready)
+      let immediateVoices: SpeechSynthesisVoice[] = [];
+      try {
+        immediateVoices = synth.getVoices() || [];
       } catch {
-        clearTimers();
-        activeUtteranceRef.current = null;
-        setIsSpeaking(false);
+        immediateVoices = [];
+      }
+
+      if (immediateVoices.length > 0) {
+        startWithVoices(immediateVoices);
+      } else if (voicesRef.current.length > 0) {
+        startWithVoices(voicesRef.current);
+      } else {
+        void loadAvailableVoices(synth, voicesRef.current, 350).then((loaded) => {
+          startWithVoices(loaded);
+        });
       }
     },
     [lang, isIndic, clearTimers]
@@ -543,7 +676,7 @@ export function useVoice(lang: Language) {
     activeUtteranceIdRef.current += 1;
     clearTimers();
     activeUtteranceRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (isSpeechSynthesisSupported()) {
       try {
         window.speechSynthesis.cancel();
       } catch {
