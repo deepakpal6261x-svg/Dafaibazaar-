@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ExternalLink, QrCode, Smartphone } from 'lucide-react';
+import { ExternalLink, Smartphone } from 'lucide-react';
 import type { Language } from '../types';
 
 export type UpiAppChoice = 'Paytm' | 'PhonePe' | 'Google Pay';
@@ -81,6 +81,107 @@ function buildStandardUpiIntentUrl(
   return `upi://pay?${params.toString()}`;
 }
 
+function isAndroidWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /\bwv\b|; wv\)/i.test(ua);
+}
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
+    if (!match) return null;
+    const mimeType = match[1];
+    const base64 = match[2].replace(/\s+/g, '');
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
+async function toPngDataUrl(src: string): Promise<string | null> {
+  if (!isSafeQrSrc(src)) return null;
+  const trimmed = src.trim();
+  if (/^data:image\/png;base64,/i.test(trimmed)) return trimmed;
+  return new Promise<string | null>((resolve) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 720;
+          canvas.height = img.naturalHeight || 720;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = trimmed;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function triggerDirectQrDownload(src: string, fileName: string): Promise<void> {
+  if (!isSafeQrSrc(src)) return;
+  const safeFile = fileName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'DafaiBazaar-UPI-QR.png';
+  const webView = isAndroidWebView();
+
+  const pngDataUrl = (await toPngDataUrl(src)) || src.trim();
+
+  // In strict Android WebView, avoid blob: URLs (which can crash DownloadManager);
+  // prefer Web Share file save if available, else trigger safe direct link download.
+  if (webView) {
+    try {
+      const blob = pngDataUrl.startsWith('data:image/') ? dataUrlToBlob(pngDataUrl) : null;
+      if (
+        blob &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        typeof File !== 'undefined'
+      ) {
+        const file = new File([blob], safeFile, { type: blob.type || 'image/png' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: safeFile });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to direct link download below
+    }
+  }
+
+  try {
+    const link = document.createElement('a');
+    link.href = pngDataUrl;
+    link.download = safeFile;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch {
+    // Ignore if environment blocks programmatic download
+  }
+}
+
 export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
   lang,
   amount,
@@ -128,10 +229,16 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
   }, [uploadedQr, upiIntentUrl]);
 
   const effectiveQrSrc = uploadedQr || generatedQrUrl;
+  const qrFileName = `DafaiBazaar-UPI-QR-${formattedAmount || 'pay'}.png`;
+
+  const handleQrOneTapDownload = () => {
+    if (!effectiveQrSrc) return;
+    void triggerDirectQrDownload(effectiveQrSrc, qrFileName);
+  };
 
   return (
     <div className="space-y-3">
-      {/* 1. One-tap UPI App Redirect Options */}
+      {/* One-tap UPI App Redirect Options */}
       <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
         <Smartphone className="w-4 h-4 text-emerald-700 shrink-0" />
         <span>
@@ -189,7 +296,7 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
       </div>
 
       {cleanUpi ? (
-        <div className="p-2.5 sm:p-3.5 rounded-xl bg-white border border-slate-200 space-y-3.5">
+        <div className="p-2.5 sm:p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
           {upiIntentUrl && (
             <a
               href={upiIntentUrl}
@@ -204,42 +311,21 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
             </a>
           )}
 
-          {/* 2. Very Large, Clear QR Code (Scan or Screenshot to Pay — no download buttons or modals) */}
+          {/* Clean QR Scanner Only — fills the entire space with zero surrounding text; one tap downloads directly */}
           {effectiveQrSrc && (
-            <div className="p-2.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center text-center space-y-3">
-              <div className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
-                <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>
-                  {isHi
-                    ? `QR स्कैन करें या स्क्रीनशॉट लेकर ₹${formattedAmount} भुगतान करें`
-                    : `Scan QR or take a screenshot to pay ₹${formattedAmount}`}
-                </span>
-              </div>
-
-              <div className="w-full max-w-[380px] mx-auto rounded-2xl bg-white p-2.5 sm:p-3 border-2 border-slate-300 shadow-xs">
-                <img
-                  src={effectiveQrSrc}
-                  alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
-                  referrerPolicy="no-referrer"
-                  className="w-full aspect-square block object-contain bg-white"
-                />
-              </div>
-
-              <div className="space-y-0.5">
-                <div className="text-sm font-bold text-emerald-800 tabular-nums">
-                  ₹{formattedAmount} · {cleanPayee}
-                </div>
-                <div className="text-xs font-mono font-semibold text-slate-700 select-all break-all">
-                  {cleanUpi}
-                </div>
-              </div>
-
-              <p className="text-xs font-medium text-slate-700 leading-relaxed max-w-md">
-                {isHi
-                  ? 'QR स्कैन करें या स्क्रीनशॉट लेकर Paytm, PhonePe या Google Pay से भुगतान करें।'
-                  : 'Scan this QR code or take a screenshot to pay with Paytm, PhonePe, or Google Pay.'}
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={handleQrOneTapDownload}
+              aria-label={isHi ? 'QR डाउनलोड करें' : 'Download QR'}
+              className="w-full max-w-[400px] mx-auto rounded-2xl bg-white p-2 sm:p-2.5 border-2 border-slate-200 hover:border-emerald-600 shadow-xs transition-colors cursor-pointer block"
+            >
+              <img
+                src={effectiveQrSrc}
+                alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
+                referrerPolicy="no-referrer"
+                className="w-full aspect-square block object-contain bg-white"
+              />
+            </button>
           )}
         </div>
       ) : (
@@ -252,21 +338,19 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
                 'Payee UPI ID is not saved yet. Once added, payment options will appear here.'}
           </p>
           {uploadedQr && (
-            <div className="flex flex-col items-center text-center gap-2.5 bg-white p-2.5 sm:p-3.5 rounded-xl border border-amber-200">
-              <div className="w-full max-w-[380px] mx-auto rounded-2xl bg-white p-2.5 sm:p-3 border-2 border-slate-300">
-                <img
-                  src={uploadedQr}
-                  alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
-                  referrerPolicy="no-referrer"
-                  className="w-full aspect-square block object-contain bg-white"
-                />
-              </div>
-              <p className="text-xs font-medium text-slate-700 leading-relaxed">
-                {isHi
-                  ? 'QR स्कैन करें या स्क्रीनशॉट लेकर भुगतान करें।'
-                  : 'Scan this QR code or take a screenshot to pay.'}
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={handleQrOneTapDownload}
+              aria-label={isHi ? 'QR डाउनलोड करें' : 'Download QR'}
+              className="w-full max-w-[400px] mx-auto rounded-2xl bg-white p-2 sm:p-2.5 border-2 border-slate-200 hover:border-emerald-600 shadow-xs transition-colors cursor-pointer block"
+            >
+              <img
+                src={uploadedQr}
+                alt={isHi ? 'UPI QR कोड' : 'UPI QR Code'}
+                referrerPolicy="no-referrer"
+                className="w-full aspect-square block object-contain bg-white"
+              />
+            </button>
           )}
         </div>
       )}
