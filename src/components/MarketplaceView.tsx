@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bell,
   Camera,
   Heart,
   Map as MapIcon,
@@ -38,7 +37,6 @@ import type {
   CartItem,
   EmployeeCategory,
   Language,
-  OrderNotification,
   Product,
   ShopCategory,
   UserAccount,
@@ -159,10 +157,6 @@ interface MarketplaceViewProps {
   deepLinkProduct?: Product | null;
   onConsumeDeepLink?: () => void;
   onRefreshData?: () => void;
-  notifications?: OrderNotification[];
-  unreadNotificationsCount?: number;
-  onOpenNotifications?: () => void;
-  onMarkNotificationRead?: (id: string) => void;
 }
 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
@@ -191,10 +185,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   deepLinkProduct,
   onConsumeDeepLink,
   onRefreshData,
-  notifications = [],
-  unreadNotificationsCount = 0,
-  onOpenNotifications,
-  onMarkNotificationRead,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [showCategoryMap, setShowCategoryMap] = useState(false);
@@ -1919,103 +1909,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   // --- VIEW A: MAIN MARKETPLACE HOME (DIRECTLY CATEGORIES & OPTIONS — ZERO BANNERS / PROMO POSTERS) ---
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-10">
-
-      {/* Home Screen Notification Panel / Card */}
-      {!searchQuery.trim() && (
-        <section
-          aria-label={isHi ? 'नोटिफ़िकेशन' : 'Notifications'}
-          className="rounded-2xl bg-white border border-emerald-200 shadow-xs overflow-hidden"
-        >
-          <div className="px-4 py-3 bg-emerald-50/80 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-emerald-700 text-white flex items-center justify-center shrink-0">
-                <Bell className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                    {isHi ? 'नोटिफ़िकेशन / सूचनाएँ' : 'Notifications'}
-                  </h2>
-                  {unreadNotificationsCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold font-mono tabular-nums">
-                      {isHi ? `${unreadNotificationsCount} नए` : `${unreadNotificationsCount} new`}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-600">
-                  {isHi
-                    ? 'नए ऑर्डर और ताज़ा सूचनाएँ यहाँ देखें'
-                    : 'View new orders and latest alerts here'}
-                </p>
-              </div>
-            </div>
-            {onOpenNotifications && (
-              <button
-                type="button"
-                onClick={onOpenNotifications}
-                className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <span>{isHi ? 'सभी नोटिफ़िकेशन देखें' : 'View All'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="p-3 sm:p-4">
-            {notifications.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                <span>
-                  {isHi
-                    ? 'अभी कोई नया नोटिफ़िकेशन नहीं है। नया ऑर्डर या अपडेट आते ही यहाँ दिखेगा।'
-                    : 'No notifications yet. New orders and updates will appear here.'}
-                </span>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {notifications.slice(0, 3).map((notif) => (
-                  <button
-                    key={notif.id}
-                    type="button"
-                    onClick={() => {
-                      if (!notif.read) onMarkNotificationRead?.(notif.id);
-                      onOpenNotifications?.();
-                    }}
-                    className={`w-full text-left rounded-xl border px-3 py-2.5 transition-colors flex items-start justify-between gap-3 cursor-pointer ${
-                      notif.read
-                        ? 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70'
-                        : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-50'
-                    }`}
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        {!notif.read && (
-                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
-                        )}
-                        <span className="text-xs font-bold text-slate-900 truncate">
-                          {isHi ? notif.titleHi : notif.titleEn}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-700 line-clamp-1">
-                        {isHi ? notif.messageHi : notif.messageEn}
-                      </p>
-                      <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                        {new Date(notif.createdAt).toLocaleString(isHi ? 'hi-IN' : 'en-IN')}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold shrink-0 mt-0.5 ${
-                        notif.read ? 'text-slate-500' : 'text-emerald-700'
-                      }`}
-                    >
-                      {notif.read ? (isHi ? 'पढ़ा गया' : 'Read') : isHi ? 'नया' : 'Unread'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
 
       {/* Back Button when user is viewing Search Results */}
       {searchQuery.trim() && onClearSearch && (

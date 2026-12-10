@@ -706,7 +706,12 @@ function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
     return { ...o, customerMobile: '' };
   }
 
-  const customerAccount = db.users.find((u) => u.id === o.customerId);
+  const cleanOrderName = (o.customerName || '').trim().toLowerCase();
+  const customerAccount =
+    db.users.find((u) => u.id === o.customerId) ||
+    (cleanOrderName
+      ? db.users.find((u) => u.name.trim().toLowerCase() === cleanOrderName && Boolean(u.mobile))
+      : undefined);
   return {
     ...o,
     customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
@@ -725,7 +730,12 @@ function sanitizeBookingForViewer(b: ServiceBooking, viewer: StoredUser): Servic
     return { ...b, customerMobile: '' };
   }
 
-  const customerAccount = db.users.find((u) => u.id === b.customerId);
+  const cleanBookingName = (b.customerName || '').trim().toLowerCase();
+  const customerAccount =
+    db.users.find((u) => u.id === b.customerId) ||
+    (cleanBookingName
+      ? db.users.find((u) => u.name.trim().toLowerCase() === cleanBookingName && Boolean(u.mobile))
+      : undefined);
   return {
     ...b,
     customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',

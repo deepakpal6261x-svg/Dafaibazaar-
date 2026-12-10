@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CreditCard,
   MapPin,
+  MessageCircle,
   Minus,
   Package,
   Phone,
@@ -641,7 +642,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       {myIncomingOrders.map((order) => {
                         const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                         const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
-                        const phoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+                        const phoneInfo = formatCustomerPhone(order, isHi);
                         const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                         return (
                           <article
@@ -678,30 +679,59 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             </div>
 
                             <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 text-slate-800">
-                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                  <span className="font-semibold text-slate-600">
-                                    {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
-                                  </span>
-                                  <span className="font-mono font-bold text-slate-900">
-                                    {phoneInfo.display}
-                                  </span>
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-800">
+                                  <div className="flex items-center gap-1.5">
+                                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span className="font-semibold text-slate-600">
+                                      {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                    </span>
+                                    <span className="font-mono font-bold text-slate-900">
+                                      {phoneInfo.display}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <MessageCircle className="w-3.5 h-3.5 text-green-700 shrink-0" />
+                                    <span className="font-semibold text-slate-600">
+                                      {isHi ? 'WhatsApp:' : 'WhatsApp:'}
+                                    </span>
+                                    <span className="font-mono font-bold text-slate-900">
+                                      {phoneInfo.whatsappDisplay}
+                                    </span>
+                                  </div>
                                 </div>
-                                {phoneInfo.hasPhone && phoneInfo.telHref ? (
-                                  <a
-                                    href={phoneInfo.telHref}
-                                    className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-                                  >
-                                    <Phone className="w-3.5 h-3.5" />
-                                    <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
-                                  </a>
-                                ) : (
-                                  <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
-                                    <PhoneOff className="w-3.5 h-3.5" />
-                                    <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
-                                  </span>
-                                )}
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  {phoneInfo.hasPhone && phoneInfo.telHref ? (
+                                    <a
+                                      href={phoneInfo.telHref}
+                                      className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                    >
+                                      <Phone className="w-3.5 h-3.5" />
+                                      <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                    </a>
+                                  ) : (
+                                    <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                      <PhoneOff className="w-3.5 h-3.5" />
+                                      <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                    </span>
+                                  )}
+                                  {phoneInfo.hasWhatsapp && phoneInfo.whatsappHref ? (
+                                    <a
+                                      href={phoneInfo.whatsappHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="min-h-[34px] px-3 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      <span>{isHi ? 'WhatsApp करें' : 'WhatsApp'}</span>
+                                    </a>
+                                  ) : (
+                                    <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
                                 <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
@@ -761,7 +791,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       })}
 
                       {myIncomingBookings.map((bk) => {
-                        const bkPhone = formatCustomerPhone(bk.customerMobile, isHi);
+                        const bkPhone = formatCustomerPhone(bk, isHi);
                         const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
                         return (
                           <article
@@ -778,30 +808,59 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                 </h3>
                                 <p className="text-xs font-semibold text-slate-800">{bk.customerName}</p>
                                 <div className="rounded-xl bg-emerald-50/75 border border-emerald-200/80 p-3 space-y-2 text-xs">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex items-center gap-1.5 text-slate-800">
-                                      <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                      <span className="font-semibold text-slate-600">
-                                        {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
-                                      </span>
-                                      <span className="font-mono font-bold text-slate-900">
-                                        {bkPhone.display}
-                                      </span>
+                                  <div className="flex flex-col gap-1.5">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-800">
+                                      <div className="flex items-center gap-1.5">
+                                        <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                        <span className="font-semibold text-slate-600">
+                                          {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-900">
+                                          {bkPhone.display}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <MessageCircle className="w-3.5 h-3.5 text-green-700 shrink-0" />
+                                        <span className="font-semibold text-slate-600">
+                                          {isHi ? 'WhatsApp:' : 'WhatsApp:'}
+                                        </span>
+                                        <span className="font-mono font-bold text-slate-900">
+                                          {bkPhone.whatsappDisplay}
+                                        </span>
+                                      </div>
                                     </div>
-                                    {bkPhone.hasPhone && bkPhone.telHref ? (
-                                      <a
-                                        href={bkPhone.telHref}
-                                        className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-                                      >
-                                        <Phone className="w-3.5 h-3.5" />
-                                        <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
-                                      </a>
-                                    ) : (
-                                      <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
-                                        <PhoneOff className="w-3.5 h-3.5" />
-                                        <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
-                                      </span>
-                                    )}
+                                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                      {bkPhone.hasPhone && bkPhone.telHref ? (
+                                        <a
+                                          href={bkPhone.telHref}
+                                          className="min-h-[34px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                        >
+                                          <Phone className="w-3.5 h-3.5" />
+                                          <span>{isHi ? 'सीधे कॉल करें' : 'Call Now'}</span>
+                                        </a>
+                                      ) : (
+                                        <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                          <PhoneOff className="w-3.5 h-3.5" />
+                                          <span>{isHi ? 'कॉल नंबर उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                                        </span>
+                                      )}
+                                      {bkPhone.hasWhatsapp && bkPhone.whatsappHref ? (
+                                        <a
+                                          href={bkPhone.whatsappHref}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="min-h-[34px] px-3 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                                        >
+                                          <MessageCircle className="w-3.5 h-3.5" />
+                                          <span>{isHi ? 'WhatsApp करें' : 'WhatsApp'}</span>
+                                        </a>
+                                      ) : (
+                                        <span className="min-h-[32px] px-2.5 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                          <MessageCircle className="w-3.5 h-3.5" />
+                                          <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
                                   <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
                                     <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
@@ -860,7 +919,11 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                     myPlacedOrders.map((order) => {
               const currentStepIdx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
               const activeStepObj = ORDER_TIMELINE_STEPS[Math.max(0, currentStepIdx)];
-              const placedPhoneInfo = formatCustomerPhone(order.customerMobile, isHi);
+              const placedPhoneInfo = formatCustomerPhone(
+                order,
+                isHi,
+                order.customerId === user.id ? user.mobile : undefined
+              );
               const placedFullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
               return (
                 <article
@@ -891,30 +954,59 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                           : `${isHi ? 'डिलीवरी पार्टनर' : 'Delivery Partner'}: ${order.deliveryPartnerName || (isHi ? 'नियुक्त हो रहा है' : 'Assigning')}`}
                       </p>
                       <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1.5 text-xs mt-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-slate-800">
-                            <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span className="font-semibold text-slate-600">
-                              {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
-                            </span>
-                            <span className="font-mono font-bold text-slate-900">
-                              {placedPhoneInfo.display}
-                            </span>
+                        <div className="flex flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-800">
+                            <div className="flex items-center gap-1.5">
+                              <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span className="font-semibold text-slate-600">
+                                {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                              </span>
+                              <span className="font-mono font-bold text-slate-900">
+                                {placedPhoneInfo.display}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <MessageCircle className="w-3.5 h-3.5 text-green-700 shrink-0" />
+                              <span className="font-semibold text-slate-600">
+                                {isHi ? 'WhatsApp:' : 'WhatsApp:'}
+                              </span>
+                              <span className="font-mono font-bold text-slate-900">
+                                {placedPhoneInfo.whatsappDisplay}
+                              </span>
+                            </div>
                           </div>
-                          {placedPhoneInfo.hasPhone && placedPhoneInfo.telHref ? (
-                            <a
-                              href={placedPhoneInfo.telHref}
-                              className="min-h-[30px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                            >
-                              <Phone className="w-3 h-3" />
-                              <span>{isHi ? 'कॉल करें' : 'Call'}</span>
-                            </a>
-                          ) : (
-                            <span className="min-h-[28px] px-2 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
-                              <PhoneOff className="w-3 h-3" />
-                              <span>{isHi ? 'कॉल उपलब्ध नहीं' : 'Call Unavailable'}</span>
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {placedPhoneInfo.hasPhone && placedPhoneInfo.telHref ? (
+                              <a
+                                href={placedPhoneInfo.telHref}
+                                className="min-h-[30px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>{isHi ? 'कॉल करें' : 'Call'}</span>
+                              </a>
+                            ) : (
+                              <span className="min-h-[28px] px-2 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                <PhoneOff className="w-3 h-3" />
+                                <span>{isHi ? 'कॉल उपलब्ध नहीं' : 'Call Unavailable'}</span>
+                              </span>
+                            )}
+                            {placedPhoneInfo.hasWhatsapp && placedPhoneInfo.whatsappHref ? (
+                              <a
+                                href={placedPhoneInfo.whatsappHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[30px] px-2.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>{isHi ? 'WhatsApp करें' : 'WhatsApp'}</span>
+                              </a>
+                            ) : (
+                              <span className="min-h-[28px] px-2 rounded-lg bg-slate-200/80 text-slate-600 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
+                                <MessageCircle className="w-3 h-3" />
+                                <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
                           <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />

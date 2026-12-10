@@ -7,6 +7,7 @@ import type {
   Complaint,
   DeliveryMethod,
   EmployeeCategory,
+  IndiaAddress,
   MasterAdminFinanceSummary,
   MasterAdminReceiptRecord,
   Order,
@@ -470,18 +471,83 @@ function sanitizePublicUser(u: LocalStoredUser): UserAccount {
   };
 }
 
-function sanitizeOrderForViewer(o: Order, viewer: LocalStoredUser): Order {
-  if (viewer.role === 'employee' && o.customerId !== viewer.id) {
-    return { ...o, customerMobile: '' };
-  }
-  return o;
+function mergeLocalAddressWithFallback(
+  primary: IndiaAddress | undefined,
+  fallback: IndiaAddress | undefined
+): IndiaAddress {
+  return {
+    state: primary?.state || fallback?.state || '',
+    district: primary?.district || fallback?.district || '',
+    city: primary?.city || fallback?.city || '',
+    village: primary?.village || fallback?.village || '',
+    pincode: primary?.pincode || fallback?.pincode || '',
+    street: primary?.street || fallback?.street || '',
+    street2: primary?.street2 || fallback?.street2 || '',
+    landmark: primary?.landmark || fallback?.landmark || '',
+    gpsCoords: primary?.gpsCoords || fallback?.gpsCoords,
+    lat: primary?.lat ?? fallback?.lat,
+    lng: primary?.lng ?? fallback?.lng,
+  };
 }
 
-function sanitizeBookingForViewer(b: ServiceBooking, viewer: LocalStoredUser): ServiceBooking {
-  if (viewer.role === 'employee' && b.customerId !== viewer.id) {
+function findLocalCustomerAccount(
+  users: LocalStoredUser[],
+  customerId: string,
+  customerName?: string
+): LocalStoredUser | undefined {
+  const byId = users.find((u) => u.id === customerId);
+  if (byId) return byId;
+  const cleanName = (customerName || '').trim().toLowerCase();
+  if (!cleanName) return undefined;
+  return users.find((u) => u.name.trim().toLowerCase() === cleanName && Boolean(u.mobile));
+}
+
+function sanitizeOrderForViewer(
+  o: Order,
+  viewer: LocalStoredUser,
+  users: LocalStoredUser[] = []
+): Order {
+  const isAuthorizedParticipant =
+    viewer.role === 'master_admin' ||
+    viewer.role === 'sub_admin' ||
+    o.customerId === viewer.id ||
+    o.shopkeeperId === viewer.id ||
+    o.deliveryPartnerId === viewer.id ||
+    (viewer.role === 'employee' && o.deliveryMethod === 'delivery_partner' && !o.deliveryPartnerId);
+
+  if (!isAuthorizedParticipant) {
+    return { ...o, customerMobile: '' };
+  }
+
+  const customerAccount = findLocalCustomerAccount(users, o.customerId, o.customerName);
+  return {
+    ...o,
+    customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
+    deliveryAddress: mergeLocalAddressWithFallback(o.deliveryAddress, customerAccount?.address),
+  };
+}
+
+function sanitizeBookingForViewer(
+  b: ServiceBooking,
+  viewer: LocalStoredUser,
+  users: LocalStoredUser[] = []
+): ServiceBooking {
+  const isAuthorizedParticipant =
+    viewer.role === 'master_admin' ||
+    viewer.role === 'sub_admin' ||
+    b.customerId === viewer.id ||
+    b.providerId === viewer.id;
+
+  if (!isAuthorizedParticipant) {
     return { ...b, customerMobile: '' };
   }
-  return b;
+
+  const customerAccount = findLocalCustomerAccount(users, b.customerId, b.customerName);
+  return {
+    ...b,
+    customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerAddress: mergeLocalAddressWithFallback(b.customerAddress, customerAccount?.address),
+  };
 }
 
 function isValidMobile(m: unknown): m is string {
@@ -1894,7 +1960,7 @@ export async function handleLocalApiRequest<T = any>(
     } else {
       orders = db.orders.filter((o) => o.shopkeeperId === user.id || o.customerId === user.id);
     }
-    return { orders: orders.map((o) => sanitizeOrderForViewer(o, user)) } as T;
+    return { orders: orders.map((o) => sanitizeOrderForViewer(o, user, db.users)) } as T;
   }
 
   if (pathname === '/api/orders' && upperMethod === 'POST') {
@@ -2113,7 +2179,7 @@ export async function handleLocalApiRequest<T = any>(
     }
     order.updatedAt = now;
     saveLocalDb(db);
-    return { order: sanitizeOrderForViewer(order, user) } as T;
+    return { order: sanitizeOrderForViewer(order, user, db.users) } as T;
   }
 
   const settleMatch = pathname.match(/^\/api\/orders\/([^/]+)\/settle$/);
@@ -2155,7 +2221,7 @@ export async function handleLocalApiRequest<T = any>(
       order.id
     );
     saveLocalDb(db);
-    return { order: sanitizeOrderForViewer(order, user) } as T;
+    return { order: sanitizeOrderForViewer(order, user, db.users) } as T;
   }
 
   // --- Bookings ---
@@ -2167,7 +2233,7 @@ export async function handleLocalApiRequest<T = any>(
         : user.role === 'customer'
         ? db.bookings.filter((b) => b.customerId === user.id)
         : db.bookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
-    return { bookings: visible.map((b) => sanitizeBookingForViewer(b, user)) } as T;
+    return { bookings: visible.map((b) => sanitizeBookingForViewer(b, user, db.users)) } as T;
   }
 
   if (pathname === '/api/bookings' && upperMethod === 'POST') {
@@ -2235,7 +2301,7 @@ export async function handleLocalApiRequest<T = any>(
     }
     booking.updatedAt = now;
     saveLocalDb(db);
-    return { booking: sanitizeBookingForViewer(booking, user) } as T;
+    return { booking: sanitizeBookingForViewer(booking, user, db.users) } as T;
   }
 
   // --- Salon & CSC Tokens ---
