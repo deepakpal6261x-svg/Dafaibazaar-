@@ -1,4 +1,4 @@
-import type { IndiaAddress } from '../types';
+import type { IndiaAddress, Order, ServiceBooking, UserAccount } from '../types';
 
 export interface FormattedCustomerPhone {
   display: string;
@@ -167,4 +167,197 @@ export function formatFullCustomerAddress(
   }
 
   return rawParts.join(', ');
+}
+
+/**
+ * Copies text to clipboard using Clipboard API with a safe textarea fallback for WebView/older browsers.
+ */
+export async function copyTextSafely(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+
+  try {
+    if (typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.pointerEvents = 'none';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return copied;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export function buildWhatsAppTextShareHref(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+/**
+ * Shares text using Web Share API (`navigator.share`) when available,
+ * falling back cleanly to copying the text to clipboard so it never fails in WebView/desktop.
+ */
+export async function shareTextSafely(params: {
+  title: string;
+  text: string;
+  url?: string;
+}): Promise<'shared' | 'copied' | 'cancelled'> {
+  const { title, text, url } = params;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      await navigator.share(url ? { title, text, url } : { title, text });
+      return 'shared';
+    }
+  } catch (err: any) {
+    if (err && err.name === 'AbortError') {
+      return 'cancelled';
+    }
+    // Fall through to clipboard copy fallback
+  }
+
+  const combined = url && !text.includes(url) ? `${text}\n${url}` : text;
+  await copyTextSafely(combined);
+  return 'copied';
+}
+
+/**
+ * Builds a complete, ready-to-forward delivery summary for an incoming Order.
+ */
+export function buildOrderDeliveryShareText(order: Order, isHi: boolean): string {
+  const phone = formatCustomerPhone(order, isHi);
+  const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
+  const itemsText = Array.isArray(order.items)
+    ? order.items.map((it) => `${it.name} × ${it.qty}`).join(', ')
+    : '';
+
+  if (isHi) {
+    const lines = [
+      `DafaiBazaar डिलीवरी विवरण`,
+      `ऑर्डर नंबर: ${order.receiptNo || order.id}`,
+      `कस्टमर: ${order.customerName}`,
+      `मोबाइल नंबर: ${phone.display}`,
+      `WhatsApp नंबर: ${phone.whatsappDisplay}`,
+      `पूरा पता: ${fullAddress}`,
+    ];
+    if (itemsText) lines.push(`सामान: ${itemsText}`);
+    lines.push(`कुल राशि: ₹${order.totalAmount} (${order.paymentMethod.toUpperCase()})`);
+    return lines.join('\n');
+  }
+
+  const lines = [
+    `DafaiBazaar Delivery Details`,
+    `Order No: ${order.receiptNo || order.id}`,
+    `Customer: ${order.customerName}`,
+    `Mobile: ${phone.display}`,
+    `WhatsApp: ${phone.whatsappDisplay}`,
+    `Full Address: ${fullAddress}`,
+  ];
+  if (itemsText) lines.push(`Items: ${itemsText}`);
+  lines.push(`Total: ₹${order.totalAmount} (${order.paymentMethod.toUpperCase()})`);
+  return lines.join('\n');
+}
+
+/**
+ * Builds a complete, ready-to-forward customer contact & address summary for an incoming Booking.
+ */
+export function buildBookingDeliveryShareText(bk: ServiceBooking, isHi: boolean): string {
+  const phone = formatCustomerPhone(bk, isHi);
+  const fullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
+
+  if (isHi) {
+    const lines = [
+      `DafaiBazaar बुकिंग विवरण`,
+      `बुकिंग नंबर: ${bk.bookingNo || bk.id}`,
+      `सेवा: ${bk.serviceSummary}`,
+      `तारीख: ${bk.scheduledDate}`,
+      `कस्टमर: ${bk.customerName}`,
+      `मोबाइल नंबर: ${phone.display}`,
+      `WhatsApp नंबर: ${phone.whatsappDisplay}`,
+      `पूरा पता: ${fullAddress}`,
+    ];
+    if (bk.notes) lines.push(`नोट: ${bk.notes}`);
+    return lines.join('\n');
+  }
+
+  const lines = [
+    `DafaiBazaar Booking Details`,
+    `Booking No: ${bk.bookingNo || bk.id}`,
+    `Service: ${bk.serviceSummary}`,
+    `Date: ${bk.scheduledDate}`,
+    `Customer: ${bk.customerName}`,
+    `Mobile: ${phone.display}`,
+    `WhatsApp: ${phone.whatsappDisplay}`,
+    `Full Address: ${fullAddress}`,
+  ];
+  if (bk.notes) lines.push(`Notes: ${bk.notes}`);
+  return lines.join('\n');
+}
+
+/**
+ * Builds a clean shareable payload (title, text, link, WhatsApp href) for any Shop.
+ */
+export function buildShopSharePayload(
+  shop: UserAccount,
+  isHi: boolean
+): { title: string; text: string; url: string; whatsappHref: string } {
+  const shopName = shop.shopProfile?.shopName || shop.name;
+  const fullAddress = formatFullCustomerAddress(shop.address, isHi);
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://dafaibazaarhai.vercel.app';
+  const url = `${origin}/?shop=${encodeURIComponent(shop.id)}`;
+
+  const lines = isHi
+    ? [
+        `दफ़ाई बाज़ार (DafaiBazaar) — दुकान विवरण`,
+        `दुकान का नाम: ${shopName}`,
+        `मालिक: ${shop.name}`,
+        `पता: ${fullAddress}`,
+      ]
+    : [
+        `DafaiBazaar — Shop Details`,
+        `Shop Name: ${shopName}`,
+        `Owner: ${shop.name}`,
+        `Address: ${fullAddress}`,
+      ];
+
+  if (shop.shopProfile?.openTime && shop.shopProfile?.closeTime) {
+    lines.push(
+      isHi
+        ? `समय: ${shop.shopProfile.openTime} – ${shop.shopProfile.closeTime}`
+        : `Hours: ${shop.shopProfile.openTime} – ${shop.shopProfile.closeTime}`
+    );
+  }
+  if (shop.shopProfile?.deliveryArea) {
+    lines.push(
+      isHi
+        ? `डिलीवरी क्षेत्र: ${shop.shopProfile.deliveryArea}`
+        : `Delivery Area: ${shop.shopProfile.deliveryArea}`
+    );
+  }
+  lines.push(isHi ? `दुकान लिंक: ${url}` : `Shop Link: ${url}`);
+
+  const text = lines.join('\n');
+  return {
+    title: `${shopName} · DafaiBazaar`,
+    text,
+    url,
+    whatsappHref: buildWhatsAppTextShareHref(text),
+  };
 }

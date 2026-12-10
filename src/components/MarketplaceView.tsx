@@ -32,6 +32,7 @@ import { isIndicLanguage, t } from '../utils/i18n';
 import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
+import { ShopShareButton } from './ShopShareButton';
 import { TokenModal } from './TokenModal';
 import type {
   CartItem,
@@ -756,6 +757,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               </span>
             </button>
 
+            <ShopShareButton shop={selectedShop} isHi={isHi} />
+
             <ContactActionButtons
               lang={lang}
               mobile={selectedShop.mobile}
@@ -1196,6 +1199,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           >
                             {isHi ? 'दुकान खोलें →' : 'Open Shop →'}
                           </button>
+                          <ShopShareButton shop={shop} isHi={isHi} compact />
                         </div>
                         <ContactActionButtons
                           lang={lang}
@@ -1697,6 +1701,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           >
                             {isHi ? 'दुकान खोलें →' : 'Open Shop →'}
                           </button>
+                          <ShopShareButton shop={shop} isHi={isHi} />
                         </div>
                         <ContactActionButtons
                           lang={lang}

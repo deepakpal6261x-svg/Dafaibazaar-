@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import { ORDER_TIMELINE_STEPS, PAYMENT_METHOD_LABELS } from '../data/constants';
 import { apiRequest } from '../utils/api';
-import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
+import {
+  buildBookingDeliveryShareText,
+  buildOrderDeliveryShareText,
+  formatCustomerPhone,
+  formatFullCustomerAddress,
+} from '../utils/customerContact';
+import { DeliveryShareActions } from './DeliveryShareActions';
 import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
 import type {
   CartItem,
@@ -742,6 +748,11 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                   <span className="text-slate-900">{fullAddress}</span>
                                 </div>
                               </div>
+                              <DeliveryShareActions
+                                shareTitle={`${isHi ? 'ऑर्डर डिलीवरी' : 'Order Delivery'} · ${order.receiptNo}`}
+                                shareText={buildOrderDeliveryShareText(order, isHi)}
+                                isHi={isHi}
+                              />
                             </div>
 
                             <div className="flex flex-wrap gap-2 text-xs text-slate-700">
@@ -871,6 +882,11 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                       <span className="text-slate-900">{bkFullAddress}</span>
                                     </div>
                                   </div>
+                                  <DeliveryShareActions
+                                    shareTitle={`${isHi ? 'बुकिंग विवरण' : 'Booking Details'} · ${bk.bookingNo}`}
+                                    shareText={buildBookingDeliveryShareText(bk, isHi)}
+                                    isHi={isHi}
+                                  />
                                 </div>
                                 {bk.notes && <p className="text-xs text-slate-500 mt-1">{bk.notes}</p>}
                               </div>
