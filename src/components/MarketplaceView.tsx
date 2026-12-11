@@ -159,6 +159,8 @@ interface MarketplaceViewProps {
   onConsumeDeepLink?: () => void;
   onRefreshData?: () => void;
   categoryRegisteredShopCounts?: Record<string, number>;
+  serviceRegisteredCounts?: Record<string, number>;
+  vehicleGroupRegisteredCounts?: Partial<Record<VehicleMainGroupId, number>>;
 }
 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
@@ -188,6 +190,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onConsumeDeepLink,
   onRefreshData,
   categoryRegisteredShopCounts = {},
+  serviceRegisteredCounts = {},
+  vehicleGroupRegisteredCounts = {},
 }) => {
   const isHi = isIndicLanguage(lang);
   const [showCategoryMap, setShowCategoryMap] = useState(false);
@@ -2167,6 +2171,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
             {homeServiceCards.map((role) => {
               const liveCount = providers.filter((p) => p.employeeCategory === role.id).length;
+              const registeredCount = Math.max(serviceRegisteredCounts[role.id] ?? 0, liveCount);
               const imgKey = `home_svc_${role.id}`;
               const photoUrl = EMPLOYEE_ROLE_PHOTOS[role.id];
               return (
@@ -2200,16 +2205,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
                         {isHi ? role.labelHi : role.labelEn}
                       </h3>
+                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                        {isHi
+                          ? `जुड़े सेवा प्रदाता: ${registeredCount}`
+                          : `Registered providers: ${registeredCount}`}
+                      </div>
                       <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                         {isHi ? role.shortDescHi : role.shortDescEn}
                       </p>
                     </div>
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                       <span>
-                        {liveCount > 0
+                        {registeredCount > 0
                           ? isHi
-                            ? `${liveCount} जुड़े`
-                            : `${liveCount} joined`
+                            ? `${registeredCount} जुड़े`
+                            : `${registeredCount} joined`
                           : t(lang, 'openInside')}
                       </span>
                       <span className="font-semibold text-emerald-700">
@@ -2241,6 +2251,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             {homeVehicleCards.map((vc) => {
               const liveCount = providers.filter(vc.countFilter).length;
+              const registeredCount = Math.max(
+                vehicleGroupRegisteredCounts[vc.groupId] ?? 0,
+                liveCount
+              );
               return (
                 <button
                   key={vc.id}
@@ -2272,16 +2286,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
                         {isHi ? vc.labelHi : vc.labelEn}
                       </h3>
+                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                        {isHi
+                          ? `जुड़े वाहन: ${registeredCount}`
+                          : `Registered vehicles: ${registeredCount}`}
+                      </div>
                       <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                         {isHi ? vc.descHi : vc.descEn}
                       </p>
                     </div>
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                       <span>
-                        {liveCount > 0
+                        {registeredCount > 0
                           ? isHi
-                            ? `${liveCount} जुड़े`
-                            : `${liveCount} joined`
+                            ? `${registeredCount} जुड़े`
+                            : `${registeredCount} joined`
                           : t(lang, 'openInside')}
                       </span>
                       <span className="font-semibold text-emerald-700">

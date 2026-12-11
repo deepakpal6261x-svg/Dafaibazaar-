@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { INITIAL_SHOP_CATEGORIES, LEGACY_CATEGORY_MERGE_MAP } from './src/data/constants.ts';
+import { computeRegisteredCategoryCounts } from './src/utils/categoryCounts.ts';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -942,27 +943,22 @@ app.get('/api/bootstrap', (req, res) => {
     (u) => isEmployeeVisibleInListings(u) && u.employeeCategory !== 'shopkeeper'
   ).length;
 
-  const categoryRegisteredShopCounts: Record<string, number> = {};
-  for (const u of db.users) {
-    if (u.role !== 'employee' || u.status === 'blocked') continue;
-    let effectiveCatId: string | null = null;
-    if (u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId) {
-      effectiveCatId = u.shopProfile.categoryId;
-    } else if (u.employeeCategory === 'beauty_parlour') {
-      effectiveCatId = 'all_beauty_parlour_shop';
-    } else if (u.employeeCategory === 'csc_operator') {
-      effectiveCatId = 'all_csc_center_shop';
-    }
-    if (effectiveCatId) {
-      categoryRegisteredShopCounts[effectiveCatId] =
-        (categoryRegisteredShopCounts[effectiveCatId] || 0) + 1;
-    }
-  }
+  const {
+    categoryRegisteredShopCounts,
+    serviceRegisteredCounts,
+    serviceSubRegisteredCounts,
+    vehicleGroupRegisteredCounts,
+    vehicleSubRegisteredCounts,
+  } = computeRegisteredCategoryCounts(db.users);
 
   res.json({
     user: resolved ? sanitizeSelfOrAdminUser(resolved.user) : null,
     categories: db.categories,
     categoryRegisteredShopCounts,
+    serviceRegisteredCounts,
+    serviceSubRegisteredCounts,
+    vehicleGroupRegisteredCounts,
+    vehicleSubRegisteredCounts,
     subscriptionConfig: db.subscriptionConfig,
     subscriptionPayee: {
       accountHolder: db.masterAdminBank?.accountHolder?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_NAME,
@@ -2891,6 +2887,7 @@ function buildMasterAdminFinance(): MasterAdminFinanceSummary {
 
 // --- Master Admin APIs ---
 app.get('/api/admin/overview', requireAdmin, (req: AuthedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const admin = req.authUser!;
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
@@ -2908,8 +2905,17 @@ app.get('/api/admin/overview', requireAdmin, (req: AuthedRequest, res) => {
     };
   };
 
+  // Master Admin sees ALL accounts from across all of India (no region/pincode limit); non-master roles never see the full user list
+  const allIndiaUsers =
+    admin.role === 'master_admin'
+      ? db.users
+          .filter((u) => u.role !== 'master_admin')
+          .map(sanitizeSelfOrAdminUser)
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      : [];
+
   res.json({
-    users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeSelfOrAdminUser),
+    users: allIndiaUsers,
     categories: db.categories,
     categoryRequests: db.categoryRequests,
     products: db.products,
@@ -3140,6 +3146,28 @@ app.patch('/api/admin/users/:id/status', requireAdmin, (req: AuthedRequest, res)
   target.status = status;
   if (status !== 'active') {
     db.sessions = db.sessions.filter((s) => s.userId !== target.id);
+  } else if (target.role === 'employee') {
+    // When Master Admin approves/activates an employee/shop, make it LIVE immediately for all users
+    if (target.shopProfile) {
+      target.shopProfile.isOpen = true;
+    } else if (target.employeeCategory === 'shopkeeper') {
+      target.shopProfile = {
+        shopName: `${target.name} स्टोर`,
+        categoryId: 'kirana',
+        openTime: '08:00',
+        closeTime: '21:00',
+        deliveryArea: target.address.village || target.address.city || 'आसपास का क्षेत्र',
+        codEnabled: true,
+        isOpen: true,
+        description: '',
+      };
+    }
+    if (target.serviceProfile) {
+      target.serviceProfile.availability = 'available';
+    }
+    if (!isEmployeeVisibleInListings(target)) {
+      target.subscriptionFreeOverride = true;
+    }
   }
   addAudit(
     { id: admin.id, name: admin.name, role: admin.role },
@@ -3148,10 +3176,13 @@ app.patch('/api/admin/users/:id/status', requireAdmin, (req: AuthedRequest, res)
     target.id
   );
   saveDatabase(db);
-  res.json({ user: sanitizeSelfOrAdminUser(target) });
+  res.json({
+    user: sanitizeSelfOrAdminUser(target),
+    isLive: target.role === 'employee' ? isEmployeeVisibleInListings(target) : target.status === 'active',
+  });
 });
 
-// Master Admin: Grant individual free subscription & expiry date
+// Master Admin: Grant individual free subscription & make shop/account LIVE immediately
 app.patch('/api/admin/users/:id/subscription', requireAdmin, (req: AuthedRequest, res) => {
   const admin = req.authUser!;
   const target = db.users.find((u) => u.id === req.params.id && u.role === 'employee');
@@ -3162,18 +3193,42 @@ app.patch('/api/admin/users/:id/subscription', requireAdmin, (req: AuthedRequest
   const { subscriptionFreeOverride, subscriptionValidUntil } = req.body || {};
   if (typeof subscriptionFreeOverride === 'boolean') {
     target.subscriptionFreeOverride = subscriptionFreeOverride;
+    if (subscriptionFreeOverride) {
+      // Immediately activate & open shop/provider so it is LIVE and visible to everyone right away
+      target.status = 'active';
+      if (target.shopProfile) {
+        target.shopProfile.isOpen = true;
+      } else if (target.employeeCategory === 'shopkeeper') {
+        target.shopProfile = {
+          shopName: `${target.name} स्टोर`,
+          categoryId: 'kirana',
+          openTime: '08:00',
+          closeTime: '21:00',
+          deliveryArea: target.address.village || target.address.city || 'आसपास का क्षेत्र',
+          codEnabled: true,
+          isOpen: true,
+          description: '',
+        };
+      }
+      if (target.serviceProfile) {
+        target.serviceProfile.availability = 'available';
+      }
+    }
   }
-  if (typeof subscriptionValidUntil === 'string') {
-    target.subscriptionValidUntil = subscriptionValidUntil.slice(0, 20);
+  if (typeof subscriptionValidUntil === 'string' && subscriptionValidUntil.trim()) {
+    target.subscriptionValidUntil = subscriptionValidUntil.trim().slice(0, 20);
   }
   addAudit(
     { id: admin.id, name: admin.name, role: admin.role },
     'EMPLOYEE_SUBSCRIPTION_UPDATED',
-    `${target.name}: मुफ्त सदस्यता=${target.subscriptionFreeOverride ? 'हाँ' : 'नहीं'}, वैधता=${target.subscriptionValidUntil || 'नियमित'}`,
+    `${target.name}: मुफ्त सदस्यता=${target.subscriptionFreeOverride ? 'हाँ (तुरंत लाइव)' : 'नहीं'}, वैधता=${target.subscriptionValidUntil || 'नियमित'}`,
     target.id
   );
   saveDatabase(db);
-  res.json({ user: sanitizeSelfOrAdminUser(target) });
+  res.json({
+    user: sanitizeSelfOrAdminUser(target),
+    isLive: isEmployeeVisibleInListings(target),
+  });
 });
 
 // Master Admin: Global Subscription Policy (FREE / ON / OFF — OFF never auto-blocks!)

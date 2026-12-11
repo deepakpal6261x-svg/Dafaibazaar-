@@ -121,6 +121,18 @@ export default function App() {
   const [categoryRegisteredShopCounts, setCategoryRegisteredShopCounts] = useState<
     Record<string, number>
   >({});
+  const [serviceRegisteredCounts, setServiceRegisteredCounts] = useState<Record<string, number>>(
+    {}
+  );
+  const [serviceSubRegisteredCounts, setServiceSubRegisteredCounts] = useState<
+    Record<string, number>
+  >({});
+  const [vehicleGroupRegisteredCounts, setVehicleGroupRegisteredCounts] = useState<
+    Partial<Record<VehicleMainGroupId, number>>
+  >({});
+  const [vehicleSubRegisteredCounts, setVehicleSubRegisteredCounts] = useState<
+    Record<string, number>
+  >({});
   const [deepLinkShopId, setDeepLinkShopId] = useState<string | null>(null);
   const [deepLinkProduct, setDeepLinkProduct] = useState<Product | null>(null);
 
@@ -142,6 +154,10 @@ export default function App() {
         user: UserAccount | null;
         categories: ShopCategory[];
         categoryRegisteredShopCounts?: Record<string, number>;
+        serviceRegisteredCounts?: Record<string, number>;
+        serviceSubRegisteredCounts?: Record<string, number>;
+        vehicleGroupRegisteredCounts?: Partial<Record<VehicleMainGroupId, number>>;
+        vehicleSubRegisteredCounts?: Record<string, number>;
         subscriptionConfig: SubscriptionConfig;
         subscriptionPayee?: SubscriptionPayeeInfo | null;
         stats: { activeShopCount: number; activeProviderCount: number; totalProducts: number };
@@ -171,6 +187,18 @@ export default function App() {
       setCategories(boot.categories);
       if (boot.categoryRegisteredShopCounts) {
         setCategoryRegisteredShopCounts(boot.categoryRegisteredShopCounts);
+      }
+      if (boot.serviceRegisteredCounts) {
+        setServiceRegisteredCounts(boot.serviceRegisteredCounts);
+      }
+      if (boot.serviceSubRegisteredCounts) {
+        setServiceSubRegisteredCounts(boot.serviceSubRegisteredCounts);
+      }
+      if (boot.vehicleGroupRegisteredCounts) {
+        setVehicleGroupRegisteredCounts(boot.vehicleGroupRegisteredCounts);
+      }
+      if (boot.vehicleSubRegisteredCounts) {
+        setVehicleSubRegisteredCounts(boot.vehicleSubRegisteredCounts);
       }
       setSubscriptionConfig(boot.subscriptionConfig);
       setSubscriptionPayee(boot.subscriptionPayee || null);
@@ -265,9 +293,10 @@ export default function App() {
 
   useEffect(() => {
     if (activeTab === 'market' || activeTab === 'services' || activeTab === 'vehicles') {
+      fetchBootstrap();
       fetchCatalog();
     }
-  }, [activeTab, fetchCatalog]);
+  }, [activeTab, fetchBootstrap, fetchCatalog]);
 
   useEffect(() => {
     ordersHydratedRef.current = false;
@@ -765,6 +794,8 @@ export default function App() {
             onConsumeDeepLink={handleConsumeDeepLink}
             onRefreshData={refreshAll}
             categoryRegisteredShopCounts={categoryRegisteredShopCounts}
+            serviceRegisteredCounts={serviceRegisteredCounts}
+            vehicleGroupRegisteredCounts={vehicleGroupRegisteredCounts}
           />
         )}
 
@@ -787,6 +818,10 @@ export default function App() {
             onOpenAuth={handleOpenInsideLogin}
             onBookingCreated={refreshAll}
             onSpeak={speak}
+            serviceRegisteredCounts={serviceRegisteredCounts}
+            serviceSubRegisteredCounts={serviceSubRegisteredCounts}
+            vehicleGroupRegisteredCounts={vehicleGroupRegisteredCounts}
+            vehicleSubRegisteredCounts={vehicleSubRegisteredCounts}
             onBackToHome={() => {
               setDeepLinkServiceCat(null);
               setDeepLinkVehicleGroup(null);

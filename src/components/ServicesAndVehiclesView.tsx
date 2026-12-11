@@ -65,6 +65,10 @@ interface ServicesAndVehiclesViewProps {
   onBookingCreated: () => void;
   onSpeak: (text: string) => void;
   onBackToHome?: () => void;
+  serviceRegisteredCounts?: Record<string, number>;
+  serviceSubRegisteredCounts?: Record<string, number>;
+  vehicleGroupRegisteredCounts?: Partial<Record<VehicleMainGroupId, number>>;
+  vehicleSubRegisteredCounts?: Record<string, number>;
 }
 
 const SERVICE_CATS: EmployeeCategory[] = [
@@ -324,6 +328,10 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   onBookingCreated,
   onSpeak,
   onBackToHome,
+  serviceRegisteredCounts = {},
+  serviceSubRegisteredCounts = {},
+  vehicleGroupRegisteredCounts = {},
+  vehicleSubRegisteredCounts = {},
 }) => {
   const isHi = isIndicLanguage(lang);
   const isBho = lang === 'bho';
@@ -1610,7 +1618,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
           {openedVehicleGroupMeta.vehicles.map((veh) => {
             const label = getVehicleSubLabel(veh);
-            const vehCount = modeProviders.filter((p) => providerMatchesVehicleSub(p, veh)).length;
+            const vehLiveCount = modeProviders.filter((p) => providerMatchesVehicleSub(p, veh)).length;
+            const vehCount = Math.max(vehicleSubRegisteredCounts[veh.id] ?? 0, vehLiveCount);
             return (
               <button
                 key={veh.id}
@@ -1631,8 +1640,13 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
                 {/* Clear Hindi Vehicle Name Strictly Below Photo */}
                 <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
-                  <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
-                    {label}
+                  <div>
+                    <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
+                      {label}
+                    </div>
+                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      {isHi ? `जुड़े वाहन: ${vehCount}` : `Registered vehicles: ${vehCount}`}
+                    </div>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
                     <span className="font-semibold text-emerald-800">
@@ -1932,7 +1946,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
               {openedServiceVisualSubs.map((sub) => {
                 const subLabel = isBho ? sub.labelBho : isHi ? sub.labelHi : sub.labelEn;
-                const subCount = modeProviders.filter((p) => providerMatchesServiceSub(p, sub)).length;
+                const subLiveCount = modeProviders.filter((p) => providerMatchesServiceSub(p, sub)).length;
+                const subCount = Math.max(serviceSubRegisteredCounts[sub.id] ?? 0, subLiveCount);
                 return (
                   <button
                     key={sub.id}
@@ -1957,9 +1972,14 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
                     {/* Hindi Name Strictly BELOW the Photo Frame */}
                     <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
-                      <h2 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
-                        {subLabel}
-                      </h2>
+                      <div>
+                        <h2 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                          {subLabel}
+                        </h2>
+                        <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                          {isHi ? `जुड़े सेवा प्रदाता: ${subCount}` : `Registered providers: ${subCount}`}
+                        </div>
+                      </div>
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                         <span>
                           {subCount > 0
@@ -2167,9 +2187,13 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             {VEHICLE_MAIN_GROUPS.map((group) => {
               const label = getVehicleGroupLabel(group.id);
               const desc = isBho ? group.shortDescBho : isHi ? group.shortDescHi : group.shortDescEn;
-              const groupCount = modeProviders.filter((p) =>
+              const liveGroupCount = modeProviders.filter((p) =>
                 providerBelongsToVehicleGroup(p, group.id)
               ).length;
+              const groupCount = Math.max(
+                vehicleGroupRegisteredCounts[group.id] ?? 0,
+                liveGroupCount
+              );
               return (
                 <button
                   key={group.id}
@@ -2194,6 +2218,11 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                       <h3 className="text-lg sm:text-xl font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
                         {label}
                       </h3>
+                      <div className="inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                        {isHi
+                          ? `इस श्रेणी में जुड़े वाहन: ${groupCount}`
+                          : `Registered vehicles: ${groupCount}`}
+                      </div>
                       <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                         {desc}
                       </p>
@@ -2230,7 +2259,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 {filteredServiceCatIds.map((catId) => {
                   const meta = EMPLOYEE_ROLES.find((r) => r.id === catId);
                   if (!meta) return null;
-                  const catCount = modeProviders.filter((p) => p.employeeCategory === catId).length;
+                  const liveCatCount = modeProviders.filter((p) => p.employeeCategory === catId).length;
+                  const catCount = Math.max(serviceRegisteredCounts[catId] ?? 0, liveCatCount);
                   const label = getCategoryCardLabel(catId, meta.labelHi, meta.labelEn);
                   return (
                     <button
@@ -2248,8 +2278,15 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                       </div>
 
                       <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
-                        <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
-                          {label}
+                        <div>
+                          <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
+                            {label}
+                          </div>
+                          <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                            {isHi
+                              ? `जुड़े सेवा प्रदाता: ${catCount}`
+                              : `Registered providers: ${catCount}`}
+                          </div>
                         </div>
                         <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
                           <span className="font-semibold text-slate-600">

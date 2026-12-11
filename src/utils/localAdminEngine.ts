@@ -1,4 +1,5 @@
 import { INITIAL_SHOP_CATEGORIES } from '../data/constants';
+import { computeRegisteredCategoryCounts } from './categoryCounts';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -798,27 +799,22 @@ export async function handleLocalApiRequest<T = any>(
     const activeProviders = db.users.filter(
       (u) => isEmployeeVisibleInListings(u, db) && u.employeeCategory !== 'shopkeeper'
     );
-    const categoryRegisteredShopCounts: Record<string, number> = {};
-    for (const u of db.users) {
-      if (u.role !== 'employee' || u.status === 'blocked') continue;
-      let effectiveCatId: string | null = null;
-      if (u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId) {
-        effectiveCatId = u.shopProfile.categoryId;
-      } else if (u.employeeCategory === 'beauty_parlour') {
-        effectiveCatId = 'all_beauty_parlour_shop';
-      } else if (u.employeeCategory === 'csc_operator') {
-        effectiveCatId = 'all_csc_center_shop';
-      }
-      if (effectiveCatId) {
-        categoryRegisteredShopCounts[effectiveCatId] =
-          (categoryRegisteredShopCounts[effectiveCatId] || 0) + 1;
-      }
-    }
+    const {
+      categoryRegisteredShopCounts,
+      serviceRegisteredCounts,
+      serviceSubRegisteredCounts,
+      vehicleGroupRegisteredCounts,
+      vehicleSubRegisteredCounts,
+    } = computeRegisteredCategoryCounts(db.users);
     const current = resolveActiveLocalUser(db);
     return {
       user: current ? sanitizeSelfOrAdminUser(current) : null,
       categories: db.categories,
       categoryRegisteredShopCounts,
+      serviceRegisteredCounts,
+      serviceSubRegisteredCounts,
+      vehicleGroupRegisteredCounts,
+      vehicleSubRegisteredCounts,
       subscriptionConfig: db.subscriptionConfig,
       subscriptionPayee: buildSubscriptionPayee(db),
       stats: {
@@ -2516,8 +2512,16 @@ export async function handleLocalApiRequest<T = any>(
       };
     };
 
+    const allIndiaUsers =
+      admin.role === 'master_admin'
+        ? db.users
+            .filter((u) => u.role !== 'master_admin')
+            .map(sanitizeSelfOrAdminUser)
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        : [];
+
     return {
-      users: db.users.filter((u) => u.role !== 'master_admin').map(sanitizeSelfOrAdminUser),
+      users: allIndiaUsers,
       categories: db.categories,
       categoryRequests: db.categoryRequests,
       products: db.products,
@@ -2745,6 +2749,28 @@ export async function handleLocalApiRequest<T = any>(
     const target = db.users.find((u) => u.id === userStatusMatch[1] && u.role !== 'master_admin');
     if (!target) throw new Error('यूज़र नहीं मिला');
     target.status = status;
+    if (status === 'active' && target.role === 'employee') {
+      if (target.shopProfile) {
+        target.shopProfile.isOpen = true;
+      } else if (target.employeeCategory === 'shopkeeper') {
+        target.shopProfile = {
+          shopName: `${target.name} स्टोर`,
+          categoryId: 'kirana',
+          openTime: '08:00',
+          closeTime: '21:00',
+          deliveryArea: target.address.village || target.address.city || 'आसपास का क्षेत्र',
+          codEnabled: true,
+          isOpen: true,
+          description: '',
+        };
+      }
+      if (target.serviceProfile) {
+        target.serviceProfile.availability = 'available';
+      }
+      if (!isEmployeeVisibleInListings(target, db)) {
+        target.subscriptionFreeOverride = true;
+      }
+    }
     addAudit(
       db,
       { id: admin.id, name: admin.name, role: admin.role },
@@ -2753,7 +2779,10 @@ export async function handleLocalApiRequest<T = any>(
       target.id
     );
     saveLocalDb(db);
-    return { user: sanitizeSelfOrAdminUser(target) } as T;
+    return {
+      user: sanitizeSelfOrAdminUser(target),
+      isLive: target.role === 'employee' ? isEmployeeVisibleInListings(target, db) : target.status === 'active',
+    } as T;
   }
 
   // --- User Subscription Override ---
@@ -2765,19 +2794,42 @@ export async function handleLocalApiRequest<T = any>(
     const { subscriptionFreeOverride, subscriptionValidUntil } = body || {};
     if (typeof subscriptionFreeOverride === 'boolean') {
       target.subscriptionFreeOverride = subscriptionFreeOverride;
+      if (subscriptionFreeOverride) {
+        target.status = 'active';
+        if (target.shopProfile) {
+          target.shopProfile.isOpen = true;
+        } else if (target.employeeCategory === 'shopkeeper') {
+          target.shopProfile = {
+            shopName: `${target.name} स्टोर`,
+            categoryId: 'kirana',
+            openTime: '08:00',
+            closeTime: '21:00',
+            deliveryArea: target.address.village || target.address.city || 'आसपास का क्षेत्र',
+            codEnabled: true,
+            isOpen: true,
+            description: '',
+          };
+        }
+        if (target.serviceProfile) {
+          target.serviceProfile.availability = 'available';
+        }
+      }
     }
-    if (typeof subscriptionValidUntil === 'string') {
-      target.subscriptionValidUntil = subscriptionValidUntil.slice(0, 20);
+    if (typeof subscriptionValidUntil === 'string' && subscriptionValidUntil.trim()) {
+      target.subscriptionValidUntil = subscriptionValidUntil.trim().slice(0, 20);
     }
     addAudit(
       db,
       { id: admin.id, name: admin.name, role: admin.role },
       'EMPLOYEE_SUBSCRIPTION_UPDATED',
-      `${target.name}: मुफ्त सदस्यता=${target.subscriptionFreeOverride ? 'हाँ' : 'नहीं'}, वैधता=${target.subscriptionValidUntil || 'नियमित'}`,
+      `${target.name}: मुफ्त सदस्यता=${target.subscriptionFreeOverride ? 'हाँ (तुरंत लाइव)' : 'नहीं'}, वैधता=${target.subscriptionValidUntil || 'नियमित'}`,
       target.id
     );
     saveLocalDb(db);
-    return { user: sanitizeSelfOrAdminUser(target) } as T;
+    return {
+      user: sanitizeSelfOrAdminUser(target),
+      isLive: isEmployeeVisibleInListings(target, db),
+    } as T;
   }
 
   // --- Subscription Config ---

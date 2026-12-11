@@ -226,8 +226,16 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
         method: 'PATCH',
         body: { status },
       });
-      setFeedback(isHi ? `खाता स्थिति "${status}" अपडेट की गई।` : `Account status changed to ${status}.`);
-      loadOverview();
+      setFeedback(
+        status === 'active'
+          ? isHi
+            ? 'खाता स्वीकृत व सक्रिय हो गया — अब यह दुकान/अकाउंट तुरंत लाइव (LIVE) होकर सभी यूज़र्स को दिख रहा है।'
+            : 'Account approved & active — now immediately LIVE and visible to all users.'
+          : isHi
+          ? `खाता स्थिति "${status}" अपडेट की गई।`
+          : `Account status changed to ${status}.`
+      );
+      await loadOverview();
       onGlobalRefresh();
     } catch (err: any) {
       setFeedback(err.message);
@@ -236,17 +244,30 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
 
   const handleToggleFreeSub = async (u: UserAccount) => {
     try {
-      const nextDate = new Date();
-      nextDate.setMonth(nextDate.getMonth() + 3);
+      const nextFree = !u.subscriptionFreeOverride;
+      const body: Record<string, unknown> = {
+        subscriptionFreeOverride: nextFree,
+      };
+      if (nextFree) {
+        const nextDate = new Date();
+        nextDate.setFullYear(nextDate.getFullYear() + 1);
+        body.subscriptionValidUntil = nextDate.toISOString().slice(0, 10);
+      }
       await apiRequest(`/api/admin/users/${u.id}/subscription`, {
         method: 'PATCH',
-        body: {
-          subscriptionFreeOverride: !u.subscriptionFreeOverride,
-          subscriptionValidUntil: nextDate.toISOString().slice(0, 10),
-        },
+        body,
       });
-      setFeedback(isHi ? `${u.name} की सदस्यता अपडेट हो गई।` : `Updated subscription for ${u.name}.`);
-      loadOverview();
+      setFeedback(
+        nextFree
+          ? isHi
+            ? `${u.name} को फ्री व स्वीकृत कर दिया गया — अब यह दुकान/अकाउंट तुरंत लाइव (LIVE) होकर सभी यूज़र्स को दिख रहा है।`
+            : `${u.name} marked Free & Approved — immediately LIVE and visible across the app.`
+          : isHi
+          ? `${u.name} की फ्री सदस्यता हटाई गई।`
+          : `Removed Free subscription override for ${u.name}.`
+      );
+      await loadOverview();
+      onGlobalRefresh();
     } catch (err: any) {
       setFeedback(err.message);
     }
@@ -658,6 +679,14 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   const allOtherAccounts =
     data?.users.filter((u) => u.role !== 'employee' && u.role !== 'customer') || [];
   const isMasterAdmin = user.role === 'master_admin';
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const isEmployeeLive = (u: UserAccount) =>
+    u.role === 'employee' &&
+    u.status === 'active' &&
+    (data?.subscriptionConfig.mode === 'FREE' ||
+      data?.subscriptionConfig.mode === 'OFF' ||
+      Boolean(u.subscriptionFreeOverride) ||
+      Boolean(u.subscriptionValidUntil && u.subscriptionValidUntil >= todayStr));
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -713,10 +742,15 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
       <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100">
         {([
           ['overview', isHi ? 'रिपोर्ट व सारांश' : 'Analytics'],
-          ...(user.role === 'master_admin'
-            ? ([['my_bank', isHi ? 'मेरा बैंक / UPI व प्राप्त राशि' : 'My Bank, UPI & Received']] as const)
+          ...(isMasterAdmin
+            ? ([
+                ['my_bank', isHi ? 'मेरा बैंक / UPI व प्राप्त राशि' : 'My Bank, UPI & Received'],
+                [
+                  'users',
+                  `${isHi ? 'पूरे भारत के सभी यूज़र व PIN रीसेट' : 'All India Users & PIN Reset'} (${data?.users.length || 0})`,
+                ],
+              ] as const)
             : []),
-          ['users', `${isHi ? 'यूज़र, दस्तावेज़ व PIN रीसेट' : 'Users, Docs & PIN Reset'} (${data?.users.length || 0})`],
           ['subscription', isHi ? 'सदस्यता (FREE/ON/OFF)' : 'Subscription'],
           ['categories', `${isHi ? 'श्रेणियाँ व अनुरोध' : 'Categories'} (${pendingCatRequests.length})`],
           ['orders', `${isHi ? 'ऑर्डर, COD सेटलमेंट व शिकायत' : 'Orders, COD & Support'}`],
@@ -1406,8 +1440,8 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                     </h2>
                     <p className="text-xs text-emerald-200">
                       {isHi
-                        ? 'केवल Master Admin को दिखाई देने वाली संपूर्ण सूची'
-                        : 'Master Admin exclusive complete directory'}
+                        ? 'पूरे भारत से सभी रजिस्टर्ड खाते — कोई क्षेत्र या पिनकोड सीमा नहीं (केवल Master Admin)'
+                        : 'All accounts across India — no region or pincode filter (Master Admin only)'}
                     </p>
                   </div>
                   <span className="px-3 py-1 rounded-xl bg-white/15 text-sm font-bold font-mono tabular-nums">
@@ -1430,6 +1464,7 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                       const shopCatMeta = emp.shopProfile?.categoryId
                         ? data.categories.find((c) => c.id === emp.shopProfile?.categoryId)
                         : null;
+                      const liveNow = isEmployeeLive(emp);
                       return (
                         <div key={emp.id} className="p-4 flex items-start justify-between gap-3 text-xs">
                           <div className="space-y-0.5 min-w-0">
@@ -1459,21 +1494,58 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                                 emp.address?.city,
                                 emp.address?.district,
                                 emp.address?.state,
+                                emp.address?.pincode,
                               ]
                                 .filter(Boolean)
                                 .join(', ')}
                             </div>
                           </div>
                           <div className="text-right shrink-0 space-y-1">
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                                emp.status === 'active'
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                  : 'bg-red-50 text-red-700 border border-red-200'
-                              }`}
-                            >
-                              {emp.status.toUpperCase()}
-                            </span>
+                            <div className="flex flex-wrap items-center justify-end gap-1">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                  liveNow
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {liveNow
+                                  ? isHi
+                                    ? '● LIVE'
+                                    : '● LIVE'
+                                  : isHi
+                                  ? 'लंबित'
+                                  : 'PENDING'}
+                              </span>
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                  emp.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    : 'bg-red-50 text-red-700 border border-red-200'
+                                }`}
+                              >
+                                {emp.status.toUpperCase()}
+                              </span>
+                            </div>
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFreeSub(emp)}
+                                className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                                  emp.subscriptionFreeOverride
+                                    ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                                    : 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
+                                }`}
+                              >
+                                {emp.subscriptionFreeOverride
+                                  ? isHi
+                                    ? 'फ्री व लाइव ✓'
+                                    : 'Free & Live ✓'
+                                  : isHi
+                                  ? 'फ्री / लाइव करें'
+                                  : 'Make Free & Live'}
+                              </button>
+                            </div>
                             <div className="text-[10px] text-slate-400 font-mono">
                               {new Date(emp.createdAt).toLocaleDateString(isHi ? 'hi-IN' : 'en-IN')}
                             </div>
@@ -1494,8 +1566,8 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                     </h2>
                     <p className="text-xs text-slate-300">
                       {isHi
-                        ? 'केवल Master Admin को दिखाई देने वाली संपूर्ण सूची'
-                        : 'Master Admin exclusive complete directory'}
+                        ? 'पूरे भारत से सभी रजिस्टर्ड कस्टमर — कोई क्षेत्र या पिनकोड सीमा नहीं (केवल Master Admin)'
+                        : 'All customers across India — no region or pincode filter (Master Admin only)'}
                     </p>
                   </div>
                   <span className="px-3 py-1 rounded-xl bg-white/15 text-sm font-bold font-mono tabular-nums">
@@ -1558,9 +1630,14 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
         </div>
       )}
 
-      {/* TAB 2: USERS, PRIVATE DOCS, BANK/UPI/QR, PIN RESET & BLOCK/ACTIVE (Separated Employees & Customers) */}
-      {data && adminTab === 'users' && (
+      {/* TAB 2: MASTER ADMIN ONLY — ALL INDIA USERS, PRIVATE DOCS, BANK/UPI/QR, PIN RESET & BLOCK/ACTIVE */}
+      {data && adminTab === 'users' && isMasterAdmin && (
         <div className="space-y-6">
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-emerald-900">
+            {isHi
+              ? 'पूरे भारत (Pan-India) से बनाए गए सभी खाते यहाँ बिना किसी क्षेत्र या पिनकोड सीमा के दिखते हैं। यह सूची केवल Master Admin के लिए सुरक्षित है।'
+              : 'All accounts registered anywhere across India appear here with no region or pincode restrictions (Master Admin only).'}
+          </div>
           {([
             {
               key: 'employees',
@@ -1612,6 +1689,16 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                 <div className="space-y-3">
                   {group.list.map((u) => {
                     const empLabel = EMPLOYEE_ROLES.find((r) => r.id === u.employeeCategory);
+                    const liveNow = isEmployeeLive(u);
+                    const fullAddr = [
+                      u.address?.village,
+                      u.address?.city,
+                      u.address?.district,
+                      u.address?.state,
+                      u.address?.pincode,
+                    ]
+                      .filter(Boolean)
+                      .join(', ');
                     return (
                       <div key={u.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1634,12 +1721,30 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                               >
                                 {u.status.toUpperCase()}
                               </span>
+                              {u.role === 'employee' && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                    liveNow
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {liveNow
+                                    ? isHi
+                                      ? '● लाइव (सभी को दिख रहा है)'
+                                      : '● LIVE (Visible to All)'
+                                    : isHi
+                                    ? '● लाइव नहीं (सदस्यता लंबित)'
+                                    : '● NOT LIVE (Pending)'}
+                                </span>
+                              )}
                             </div>
                             <h3 className="text-base font-bold text-slate-900 mt-0.5">
                               {u.name} {u.shopProfile ? `— ${u.shopProfile.shopName}` : ''}
                             </h3>
                             <div className="text-xs text-slate-600 font-mono tabular-nums">
-                              {u.mobile} · {u.address.village}, {u.address.district}, {u.address.state}
+                              {u.mobile}
+                              {fullAddr ? ` · ${fullAddr}` : ''}
                             </div>
                           </div>
 
@@ -1664,16 +1769,16 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                                 className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
                                   u.subscriptionFreeOverride
                                     ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                                    : 'bg-white border-slate-200 text-slate-700'
+                                    : 'bg-emerald-700 border-emerald-700 text-white hover:bg-emerald-800'
                                 }`}
                               >
                                 {u.subscriptionFreeOverride
                                   ? isHi
-                                    ? 'मुफ्त सदस्यता सक्रिय'
-                                    : 'Free Sub Active'
+                                    ? 'फ्री व लाइव सक्रिय ✓'
+                                    : 'Free & Live Active ✓'
                                   : isHi
-                                  ? 'मुफ्त सदस्यता दें'
-                                  : 'Grant Free Sub'}
+                                  ? 'फ्री / स्वीकृत करें (तुरंत लाइव)'
+                                  : 'Make Free & Live'}
                               </button>
                             )}
 
@@ -1691,7 +1796,7 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                                 onClick={() => handleChangeUserStatus(u.id, 'active')}
                                 className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                               >
-                                {isHi ? 'पुनः सक्रिय करें' : 'Reactivate'}
+                                {isHi ? 'स्वीकृत / सक्रिय करें (तुरंत लाइव)' : 'Approve / Activate (Go Live)'}
                               </button>
                             )}
                           </div>
