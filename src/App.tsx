@@ -118,6 +118,9 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const [providerProducts, setProviderProducts] = useState<Product[]>([]);
+  const [categoryRegisteredShopCounts, setCategoryRegisteredShopCounts] = useState<
+    Record<string, number>
+  >({});
   const [deepLinkShopId, setDeepLinkShopId] = useState<string | null>(null);
   const [deepLinkProduct, setDeepLinkProduct] = useState<Product | null>(null);
 
@@ -138,6 +141,7 @@ export default function App() {
       const boot = await apiRequest<{
         user: UserAccount | null;
         categories: ShopCategory[];
+        categoryRegisteredShopCounts?: Record<string, number>;
         subscriptionConfig: SubscriptionConfig;
         subscriptionPayee?: SubscriptionPayeeInfo | null;
         stats: { activeShopCount: number; activeProviderCount: number; totalProducts: number };
@@ -165,6 +169,9 @@ export default function App() {
         }
       }
       setCategories(boot.categories);
+      if (boot.categoryRegisteredShopCounts) {
+        setCategoryRegisteredShopCounts(boot.categoryRegisteredShopCounts);
+      }
       setSubscriptionConfig(boot.subscriptionConfig);
       setSubscriptionPayee(boot.subscriptionPayee || null);
       setPaymentGatewayConfigured(Boolean(boot.integrations?.paymentGatewayConfigured));
@@ -513,6 +520,7 @@ export default function App() {
     } else {
       setActiveTab('market');
     }
+    fetchBootstrap();
     fetchCatalog();
     fetchUserData(loggedUser);
   };
@@ -756,6 +764,7 @@ export default function App() {
             deepLinkProduct={deepLinkProduct}
             onConsumeDeepLink={handleConsumeDeepLink}
             onRefreshData={refreshAll}
+            categoryRegisteredShopCounts={categoryRegisteredShopCounts}
           />
         )}
 

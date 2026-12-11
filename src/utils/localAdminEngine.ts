@@ -798,10 +798,27 @@ export async function handleLocalApiRequest<T = any>(
     const activeProviders = db.users.filter(
       (u) => isEmployeeVisibleInListings(u, db) && u.employeeCategory !== 'shopkeeper'
     );
+    const categoryRegisteredShopCounts: Record<string, number> = {};
+    for (const u of db.users) {
+      if (u.role !== 'employee' || u.status === 'blocked') continue;
+      let effectiveCatId: string | null = null;
+      if (u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId) {
+        effectiveCatId = u.shopProfile.categoryId;
+      } else if (u.employeeCategory === 'beauty_parlour') {
+        effectiveCatId = 'all_beauty_parlour_shop';
+      } else if (u.employeeCategory === 'csc_operator') {
+        effectiveCatId = 'all_csc_center_shop';
+      }
+      if (effectiveCatId) {
+        categoryRegisteredShopCounts[effectiveCatId] =
+          (categoryRegisteredShopCounts[effectiveCatId] || 0) + 1;
+      }
+    }
     const current = resolveActiveLocalUser(db);
     return {
       user: current ? sanitizeSelfOrAdminUser(current) : null,
       categories: db.categories,
+      categoryRegisteredShopCounts,
       subscriptionConfig: db.subscriptionConfig,
       subscriptionPayee: buildSubscriptionPayee(db),
       stats: {

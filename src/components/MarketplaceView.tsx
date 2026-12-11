@@ -158,6 +158,7 @@ interface MarketplaceViewProps {
   deepLinkProduct?: Product | null;
   onConsumeDeepLink?: () => void;
   onRefreshData?: () => void;
+  categoryRegisteredShopCounts?: Record<string, number>;
 }
 
 export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
@@ -186,6 +187,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   deepLinkProduct,
   onConsumeDeepLink,
   onRefreshData,
+  categoryRegisteredShopCounts = {},
 }) => {
   const isHi = isIndicLanguage(lang);
   const [showCategoryMap, setShowCategoryMap] = useState(false);
@@ -2079,6 +2081,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
           {filteredCategories.map((cat) => {
             const liveShopCount = shops.filter((s) => s.shopProfile?.categoryId === cat.id).length;
+            const registeredShopCount = Math.max(
+              categoryRegisteredShopCounts[cat.id] ?? 0,
+              liveShopCount
+            );
             return (
               <button
                 key={cat.id}
@@ -2112,16 +2118,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
                       {isHi ? cat.nameHi : cat.nameEn}
                     </h3>
+                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      {isHi
+                        ? `इस श्रेणी में रजिस्टर्ड दुकानें: ${registeredShopCount}`
+                        : `Registered shops: ${registeredShopCount}`}
+                    </div>
                     <p className="text-xs text-slate-600 mt-1 line-clamp-2">
                       {isHi ? cat.sampleDescriptionHi : cat.sampleDescriptionEn}
                     </p>
                   </div>
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                     <span>
-                      {liveShopCount > 0
+                      {registeredShopCount > 0
                         ? isHi
-                          ? `${liveShopCount} दुकानें`
-                          : `${liveShopCount} shops`
+                          ? `${registeredShopCount} दुकानें`
+                          : `${registeredShopCount} shops`
                         : isHi
                         ? 'सभी दुकानें देखें'
                         : 'Open shops'}

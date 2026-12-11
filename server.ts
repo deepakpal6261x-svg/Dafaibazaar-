@@ -942,9 +942,27 @@ app.get('/api/bootstrap', (req, res) => {
     (u) => isEmployeeVisibleInListings(u) && u.employeeCategory !== 'shopkeeper'
   ).length;
 
+  const categoryRegisteredShopCounts: Record<string, number> = {};
+  for (const u of db.users) {
+    if (u.role !== 'employee' || u.status === 'blocked') continue;
+    let effectiveCatId: string | null = null;
+    if (u.employeeCategory === 'shopkeeper' && u.shopProfile?.categoryId) {
+      effectiveCatId = u.shopProfile.categoryId;
+    } else if (u.employeeCategory === 'beauty_parlour') {
+      effectiveCatId = 'all_beauty_parlour_shop';
+    } else if (u.employeeCategory === 'csc_operator') {
+      effectiveCatId = 'all_csc_center_shop';
+    }
+    if (effectiveCatId) {
+      categoryRegisteredShopCounts[effectiveCatId] =
+        (categoryRegisteredShopCounts[effectiveCatId] || 0) + 1;
+    }
+  }
+
   res.json({
     user: resolved ? sanitizeSelfOrAdminUser(resolved.user) : null,
     categories: db.categories,
+    categoryRegisteredShopCounts,
     subscriptionConfig: db.subscriptionConfig,
     subscriptionPayee: {
       accountHolder: db.masterAdminBank?.accountHolder?.trim() || DEFAULT_SUBSCRIPTION_PAYEE_NAME,

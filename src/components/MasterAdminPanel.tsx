@@ -653,6 +653,11 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   }
 
   const pendingCatRequests = data?.categoryRequests.filter((r) => r.status === 'pending') || [];
+  const allEmployees = data?.users.filter((u) => u.role === 'employee') || [];
+  const allCustomers = data?.users.filter((u) => u.role === 'customer') || [];
+  const allOtherAccounts =
+    data?.users.filter((u) => u.role !== 'employee' && u.role !== 'customer') || [];
+  const isMasterAdmin = user.role === 'master_admin';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -1348,11 +1353,31 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-white border border-slate-200 p-5 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+          <div className="rounded-2xl bg-white border border-slate-200 p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-sm">
             <div>
               <div className="text-xs text-slate-500">{isHi ? 'कुल खाते' : 'Total Accounts'}</div>
               <div className="text-xl font-bold font-mono tabular-nums">{data.users.length}</div>
             </div>
+            {isMasterAdmin && (
+              <>
+                <div>
+                  <div className="text-xs text-emerald-700 font-semibold">
+                    {isHi ? 'कुल कर्मचारी / दुकानदार' : 'Total Employees / Shops'}
+                  </div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-emerald-800">
+                    {allEmployees.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-blue-700 font-semibold">
+                    {isHi ? 'कुल कस्टमर / ग्राहक' : 'Total Customers'}
+                  </div>
+                  <div className="text-xl font-bold font-mono tabular-nums text-blue-800">
+                    {allCustomers.length}
+                  </div>
+                </div>
+              </>
+            )}
             <div>
               <div className="text-xs text-slate-500">{isHi ? 'कुल सामान (फोटो सहित)' : 'Total Products'}</div>
               <div className="text-xl font-bold font-mono tabular-nums">{data.products.length}</div>
@@ -1366,172 +1391,389 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
               <div className="text-xl font-bold font-mono text-emerald-800">{data.subscriptionConfig.mode}</div>
             </div>
           </div>
+
+          {/* MASTER ADMIN ONLY: Separate Full Lists of All Employees/Shopkeepers and All Customers */}
+          {isMasterAdmin && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              {/* Section 1: All Employees & Shopkeepers */}
+              <section className="rounded-2xl bg-white border border-emerald-200 overflow-hidden">
+                <div className="px-5 py-4 bg-emerald-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold">
+                      {isHi
+                        ? 'सभी कर्मचारी व दुकानदार की पूरी सूची'
+                        : 'All Employees & Shopkeepers'}
+                    </h2>
+                    <p className="text-xs text-emerald-200">
+                      {isHi
+                        ? 'केवल Master Admin को दिखाई देने वाली संपूर्ण सूची'
+                        : 'Master Admin exclusive complete directory'}
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-xl bg-white/15 text-sm font-bold font-mono tabular-nums">
+                    {isHi ? `कुल: ${allEmployees.length}` : `Total: ${allEmployees.length}`}
+                  </span>
+                </div>
+
+                {allEmployees.length === 0 ? (
+                  <div className="p-6 text-center text-sm text-slate-500">
+                    {isHi
+                      ? 'अभी कोई कर्मचारी या दुकानदार रजिस्टर्ड नहीं है।'
+                      : 'No registered employees or shopkeepers yet.'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
+                    {allEmployees.map((emp, idx) => {
+                      const empRoleMeta = EMPLOYEE_ROLES.find(
+                        (r) => r.id === emp.employeeCategory
+                      );
+                      const shopCatMeta = emp.shopProfile?.categoryId
+                        ? data.categories.find((c) => c.id === emp.shopProfile?.categoryId)
+                        : null;
+                      return (
+                        <div key={emp.id} className="p-4 flex items-start justify-between gap-3 text-xs">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-slate-400">#{idx + 1}</span>
+                              <span className="text-sm font-bold text-slate-900">
+                                {emp.name}
+                                {emp.shopProfile?.shopName ? ` — ${emp.shopProfile.shopName}` : ''}
+                              </span>
+                            </div>
+                            <div className="text-emerald-800 font-semibold">
+                              {empRoleMeta
+                                ? isHi
+                                  ? empRoleMeta.labelHi
+                                  : empRoleMeta.labelEn
+                                : emp.customCategoryName || emp.employeeCategory || 'Employee'}
+                              {shopCatMeta
+                                ? ` · ${isHi ? shopCatMeta.nameHi : shopCatMeta.nameEn}`
+                                : ''}
+                            </div>
+                            <div className="text-slate-700 font-mono tabular-nums">
+                              {emp.mobile}
+                            </div>
+                            <div className="text-slate-500">
+                              {[
+                                emp.address?.village,
+                                emp.address?.city,
+                                emp.address?.district,
+                                emp.address?.state,
+                              ]
+                                .filter(Boolean)
+                                .join(', ')}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 space-y-1">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                emp.status === 'active'
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}
+                            >
+                              {emp.status.toUpperCase()}
+                            </span>
+                            <div className="text-[10px] text-slate-400 font-mono">
+                              {new Date(emp.createdAt).toLocaleDateString(isHi ? 'hi-IN' : 'en-IN')}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Section 2: All Customers */}
+              <section className="rounded-2xl bg-white border border-blue-200 overflow-hidden">
+                <div className="px-5 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold">
+                      {isHi ? 'सभी कस्टमर / ग्राहकों की पूरी सूची' : 'All Registered Customers'}
+                    </h2>
+                    <p className="text-xs text-slate-300">
+                      {isHi
+                        ? 'केवल Master Admin को दिखाई देने वाली संपूर्ण सूची'
+                        : 'Master Admin exclusive complete directory'}
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-xl bg-white/15 text-sm font-bold font-mono tabular-nums">
+                    {isHi ? `कुल: ${allCustomers.length}` : `Total: ${allCustomers.length}`}
+                  </span>
+                </div>
+
+                {allCustomers.length === 0 ? (
+                  <div className="p-6 text-center text-sm text-slate-500">
+                    {isHi
+                      ? 'अभी कोई कस्टमर रजिस्टर्ड नहीं है।'
+                      : 'No registered customers yet.'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
+                    {allCustomers.map((cust, idx) => (
+                      <div key={cust.id} className="p-4 flex items-start justify-between gap-3 text-xs">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-slate-400">#{idx + 1}</span>
+                            <span className="text-sm font-bold text-slate-900">{cust.name}</span>
+                          </div>
+                          <div className="text-slate-700 font-mono tabular-nums">
+                            {cust.mobile}
+                          </div>
+                          <div className="text-slate-500">
+                            {[
+                              cust.address?.street,
+                              cust.address?.village,
+                              cust.address?.city,
+                              cust.address?.district,
+                              cust.address?.state,
+                              cust.address?.pincode,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 space-y-1">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                              cust.status === 'active'
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-red-50 text-red-700 border border-red-200'
+                            }`}
+                          >
+                            {cust.status.toUpperCase()}
+                          </span>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            {new Date(cust.createdAt).toLocaleDateString(isHi ? 'hi-IN' : 'en-IN')}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 2: USERS, PRIVATE DOCS, BANK/UPI/QR, PIN RESET & BLOCK/ACTIVE */}
+      {/* TAB 2: USERS, PRIVATE DOCS, BANK/UPI/QR, PIN RESET & BLOCK/ACTIVE (Separated Employees & Customers) */}
       {data && adminTab === 'users' && (
-        <div className="space-y-4">
-          {data.users.map((u) => {
-            const empLabel = EMPLOYEE_ROLES.find((r) => r.id === u.employeeCategory);
-            return (
-              <div key={u.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-slate-800 uppercase">{u.role}</span>
-                      {empLabel && (
-                        <>
-                          <span>·</span>
-                          <span>{isHi ? empLabel.labelHi : empLabel.labelEn}</span>
-                        </>
-                      )}
-                      <span>·</span>
-                      <span
-                        className={
-                          u.status === 'active'
-                            ? 'font-bold text-emerald-700'
-                            : 'font-bold text-red-700'
-                        }
-                      >
-                        {u.status.toUpperCase()}
-                      </span>
-                    </div>
-                    <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                      {u.name} {u.shopProfile ? `— ${u.shopProfile.shopName}` : ''}
-                    </h3>
-                    <div className="text-xs text-slate-600 font-mono tabular-nums">
-                      {u.mobile} · {u.address.village}, {u.address.district}, {u.address.state}
-                    </div>
-                  </div>
+        <div className="space-y-6">
+          {([
+            {
+              key: 'employees',
+              titleHi: 'सभी कर्मचारी व दुकानदार (Employees & Shopkeepers)',
+              titleEn: 'All Employees & Shopkeepers',
+              headerClass: 'bg-emerald-900 text-white',
+              emptyHi: 'अभी कोई कर्मचारी या दुकानदार रजिस्टर्ड नहीं है।',
+              emptyEn: 'No employees or shopkeepers registered yet.',
+              list: allEmployees,
+            },
+            {
+              key: 'customers',
+              titleHi: 'सभी कस्टमर / ग्राहक (Customers)',
+              titleEn: 'All Customers',
+              headerClass: 'bg-slate-900 text-white',
+              emptyHi: 'अभी कोई कस्टमर रजिस्टर्ड नहीं है।',
+              emptyEn: 'No customers registered yet.',
+              list: allCustomers,
+            },
+            ...(allOtherAccounts.length > 0
+              ? [
+                  {
+                    key: 'other',
+                    titleHi: 'अन्य एडमिन खाते (Admin / Sub-Admin)',
+                    titleEn: 'Admin / Sub-Admin Accounts',
+                    headerClass: 'bg-slate-700 text-white',
+                    emptyHi: '',
+                    emptyEn: '',
+                    list: allOtherAccounts,
+                  },
+                ]
+              : []),
+          ] as const).map((group) => (
+            <section key={group.key} className="space-y-3">
+              <div
+                className={`rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 ${group.headerClass}`}
+              >
+                <h2 className="text-base font-bold">{isHi ? group.titleHi : group.titleEn}</h2>
+                <span className="px-3 py-1 rounded-xl bg-white/15 text-xs sm:text-sm font-bold font-mono tabular-nums">
+                  {isHi ? `कुल संख्या: ${group.list.length}` : `Total: ${group.list.length}`}
+                </span>
+              </div>
 
-                  {/* Account Controls */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResetTargetId(resetTargetId === u.id ? null : u.id);
-                        setNewPinValue('');
-                      }}
-                      className="min-h-[38px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>{isHi ? '4-अंक PIN रीसेट' : 'Reset 4-Digit PIN'}</span>
-                    </button>
-
-                    {u.role === 'employee' && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFreeSub(u)}
-                        className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
-                          u.subscriptionFreeOverride
-                            ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                            : 'bg-white border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {u.subscriptionFreeOverride
-                          ? isHi
-                            ? 'मुफ्त सदस्यता सक्रिय'
-                            : 'Free Sub Active'
-                          : isHi
-                          ? 'मुफ्त सदस्यता दें'
-                          : 'Grant Free Sub'}
-                      </button>
-                    )}
-
-                    {u.status === 'active' ? (
-                      <button
-                        type="button"
-                        onClick={() => handleChangeUserStatus(u.id, 'blocked')}
-                        className="min-h-[38px] px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
-                      >
-                        {isHi ? 'अकाउंट रोकें / बंद करें' : 'Suspend / Block'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleChangeUserStatus(u.id, 'active')}
-                        className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        {isHi ? 'पुनः सक्रिय करें' : 'Reactivate'}
-                      </button>
-                    )}
-                  </div>
+              {group.list.length === 0 ? (
+                <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center text-sm text-slate-500">
+                  {isHi ? group.emptyHi : group.emptyEn}
                 </div>
-
-                {/* Inline Master Admin 4-digit PIN Reset Box */}
-                {resetTargetId === u.id && (
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-700">
-                      {isHi ? 'नया 4-अंक पासवर्ड सेट करें:' : 'Set New 4-Digit PIN:'}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={newPinValue}
-                      onChange={(e) => setNewPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder={isHi ? 'नया 4-अंक PIN' : 'New 4-digit PIN'}
-                      className="w-28 min-h-[38px] px-3 rounded-lg border border-slate-300 font-mono text-sm tracking-widest bg-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleResetPin(u.id)}
-                      className="min-h-[38px] px-4 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {isHi ? 'सेव करें' : 'Save PIN'}
-                    </button>
-                  </div>
-                )}
-
-                {/* Admin-Only Private Docs & Bank/UPI/QR Inspection */}
-                {(u.bankUpi || u.privateDocs) && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
-                    {u.bankUpi && (
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
-                        <div className="font-bold text-slate-800">
-                          {isHi ? 'बैंक / UPI / QR विवरण (Admin दृश्य)' : 'Bank / UPI / QR (Admin View)'}
-                        </div>
-                        <div>UPI: <span className="font-mono">{u.bankUpi.upiId || '—'}</span></div>
-                        <div>
-                          {isHi ? 'बैंक' : 'Bank'}: {u.bankUpi.bankName || '—'} · A/C:{' '}
-                          <span className="font-mono">{u.bankUpi.accountNumber || '—'}</span> · IFSC:{' '}
-                          <span className="font-mono">{u.bankUpi.ifsc || '—'}</span>
-                        </div>
-                      </div>
-                    )}
-                    {u.privateDocs && (u.privateDocs.aadhaarPhoto || u.privateDocs.drivingLicenseNo || u.privateDocs.vehicleNumber) && (
-                      <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                        <div className="font-bold text-amber-950">
-                          {isHi ? 'निजी सत्यापन दस्तावेज़ (ग्राहकों से छिपा)' : 'Private Verification Docs (Hidden from Customers)'}
-                        </div>
-                        {u.privateDocs.aadhaarPhoto && (
-                          <div className="space-y-1">
-                            <div className="text-[11px] font-semibold text-amber-900">
-                              {isHi ? 'आधार कार्ड फ़ोटो (केवल राइडर / डिलीवरी मैन — कोई नंबर नहीं)' : 'Aadhaar Card Photo (Rider / Delivery Man only)'}
+              ) : (
+                <div className="space-y-3">
+                  {group.list.map((u) => {
+                    const empLabel = EMPLOYEE_ROLES.find((r) => r.id === u.employeeCategory);
+                    return (
+                      <div key={u.id} className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-800 uppercase">{u.role}</span>
+                              {empLabel && (
+                                <>
+                                  <span>·</span>
+                                  <span>{isHi ? empLabel.labelHi : empLabel.labelEn}</span>
+                                </>
+                              )}
+                              <span>·</span>
+                              <span
+                                className={
+                                  u.status === 'active'
+                                    ? 'font-bold text-emerald-700'
+                                    : 'font-bold text-red-700'
+                                }
+                              >
+                                {u.status.toUpperCase()}
+                              </span>
                             </div>
-                            <img
-                              src={u.privateDocs.aadhaarPhoto}
-                              alt={isHi ? 'आधार कार्ड फ़ोटो' : 'Aadhaar Card Photo'}
-                              className="w-40 h-24 object-cover rounded-lg border border-amber-300 bg-white"
+                            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                              {u.name} {u.shopProfile ? `— ${u.shopProfile.shopName}` : ''}
+                            </h3>
+                            <div className="text-xs text-slate-600 font-mono tabular-nums">
+                              {u.mobile} · {u.address.village}, {u.address.district}, {u.address.state}
+                            </div>
+                          </div>
+
+                          {/* Account Controls */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetTargetId(resetTargetId === u.id ? null : u.id);
+                                setNewPinValue('');
+                              }}
+                              className="min-h-[38px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>{isHi ? '4-अंक PIN रीसेट' : 'Reset 4-Digit PIN'}</span>
+                            </button>
+
+                            {u.role === 'employee' && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFreeSub(u)}
+                                className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                  u.subscriptionFreeOverride
+                                    ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                                    : 'bg-white border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {u.subscriptionFreeOverride
+                                  ? isHi
+                                    ? 'मुफ्त सदस्यता सक्रिय'
+                                    : 'Free Sub Active'
+                                  : isHi
+                                  ? 'मुफ्त सदस्यता दें'
+                                  : 'Grant Free Sub'}
+                              </button>
+                            )}
+
+                            {u.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleChangeUserStatus(u.id, 'blocked')}
+                                className="min-h-[38px] px-3 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+                              >
+                                {isHi ? 'अकाउंट रोकें / बंद करें' : 'Suspend / Block'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleChangeUserStatus(u.id, 'active')}
+                                className="min-h-[38px] px-3 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {isHi ? 'पुनः सक्रिय करें' : 'Reactivate'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Inline Master Admin 4-digit PIN Reset Box */}
+                        {resetTargetId === u.id && (
+                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold text-slate-700">
+                              {isHi ? 'नया 4-अंक पासवर्ड सेट करें:' : 'Set New 4-Digit PIN:'}
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={newPinValue}
+                              onChange={(e) => setNewPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                              placeholder={isHi ? 'नया 4-अंक PIN' : 'New 4-digit PIN'}
+                              className="w-28 min-h-[38px] px-3 rounded-lg border border-slate-300 font-mono text-sm tracking-widest bg-white"
                             />
+                            <button
+                              type="button"
+                              onClick={() => handleResetPin(u.id)}
+                              className="min-h-[38px] px-4 rounded-lg bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {isHi ? 'सेव करें' : 'Save PIN'}
+                            </button>
                           </div>
                         )}
-                        {(u.employeeCategory === 'vehicle_driver' || u.employeeCategory === 'delivery_partner') &&
-                          (u.privateDocs.drivingLicenseNo || u.privateDocs.vehicleNumber) && (
-                            <div>
-                              DL: <span className="font-mono">{u.privateDocs.drivingLicenseNo || '—'}</span> ·{' '}
-                              {isHi ? 'वाहन नं.' : 'Vehicle No'}:{' '}
-                              <span className="font-mono">{u.privateDocs.vehicleNumber || '—'}</span>
-                            </div>
-                          )}
+
+                        {/* Admin-Only Private Docs & Bank/UPI/QR Inspection */}
+                        {(u.bankUpi || u.privateDocs) && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
+                            {u.bankUpi && (
+                              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                                <div className="font-bold text-slate-800">
+                                  {isHi ? 'बैंक / UPI / QR विवरण (Admin दृश्य)' : 'Bank / UPI / QR (Admin View)'}
+                                </div>
+                                <div>UPI: <span className="font-mono">{u.bankUpi.upiId || '—'}</span></div>
+                                <div>
+                                  {isHi ? 'बैंक' : 'Bank'}: {u.bankUpi.bankName || '—'} · A/C:{' '}
+                                  <span className="font-mono">{u.bankUpi.accountNumber || '—'}</span> · IFSC:{' '}
+                                  <span className="font-mono">{u.bankUpi.ifsc || '—'}</span>
+                                </div>
+                              </div>
+                            )}
+                            {u.privateDocs && (u.privateDocs.aadhaarPhoto || u.privateDocs.drivingLicenseNo || u.privateDocs.vehicleNumber) && (
+                              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                                <div className="font-bold text-amber-950">
+                                  {isHi ? 'निजी सत्यापन दस्तावेज़ (ग्राहकों से छिपा)' : 'Private Verification Docs (Hidden from Customers)'}
+                                </div>
+                                {u.privateDocs.aadhaarPhoto && (
+                                  <div className="space-y-1">
+                                    <div className="text-[11px] font-semibold text-amber-900">
+                                      {isHi ? 'आधार कार्ड फ़ोटो (केवल राइडर / डिलीवरी मैन — कोई नंबर नहीं)' : 'Aadhaar Card Photo (Rider / Delivery Man only)'}
+                                    </div>
+                                    <img
+                                      src={u.privateDocs.aadhaarPhoto}
+                                      alt={isHi ? 'आधार कार्ड फ़ोटो' : 'Aadhaar Card Photo'}
+                                      className="w-40 h-24 object-cover rounded-lg border border-amber-300 bg-white"
+                                    />
+                                  </div>
+                                )}
+                                {(u.employeeCategory === 'vehicle_driver' || u.employeeCategory === 'delivery_partner') &&
+                                  (u.privateDocs.drivingLicenseNo || u.privateDocs.vehicleNumber) && (
+                                    <div>
+                                      DL: <span className="font-mono">{u.privateDocs.drivingLicenseNo || '—'}</span> ·{' '}
+                                      {isHi ? 'वाहन नं.' : 'Vehicle No'}:{' '}
+                                      <span className="font-mono">{u.privateDocs.vehicleNumber || '—'}</span>
+                                    </div>
+                                  )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ))}
         </div>
       )}
 
