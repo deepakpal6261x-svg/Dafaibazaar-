@@ -1,5 +1,10 @@
 import { INITIAL_SHOP_CATEGORIES } from '../data/constants';
 import { computeRegisteredCategoryCounts } from './categoryCounts';
+import {
+  hydrateDatabaseFromFirestore,
+  syncDatabaseDiffToFirestore,
+  type CloudDatabaseShape,
+} from '../services/firestoreService';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -259,7 +264,81 @@ function loadLocalDb(): LocalAdminDatabase {
   }
 }
 
-function saveLocalDb(db: LocalAdminDatabase) {
+let lastSyncedCloudSnapshot: LocalAdminDatabase | null = null;
+let lastFirestoreHydrateAt = 0;
+let firestoreHydrateInFlight: Promise<void> | null = null;
+let pendingCloudSync: Promise<void> = Promise.resolve();
+let cloudSyncDirty = false;
+const FIRESTORE_HYDRATE_TTL_MS = 8000;
+
+function cloneLocalDb(db: LocalAdminDatabase): LocalAdminDatabase {
+  return JSON.parse(JSON.stringify(db)) as LocalAdminDatabase;
+}
+
+function mergeSnapshotIntoDb(
+  base: LocalAdminDatabase,
+  snapshot: Partial<CloudDatabaseShape>
+): LocalAdminDatabase {
+  const cloudCats = Array.isArray(snapshot.categories)
+    ? (snapshot.categories as unknown as ShopCategory[])
+    : [];
+  const existingCatIds = new Set(cloudCats.map((c) => c.id));
+  const mergedCategories = [
+    ...cloudCats,
+    ...INITIAL_SHOP_CATEGORIES.filter((c) => !existingCatIds.has(c.id)),
+  ];
+
+  const cloudSub = snapshot.subscriptionConfig as Partial<SubscriptionConfig> | undefined;
+
+  return {
+    users: Array.isArray(snapshot.users)
+      ? (snapshot.users as unknown as LocalStoredUser[])
+      : base.users,
+    categories: mergedCategories.length > 0 ? mergedCategories : [...INITIAL_SHOP_CATEGORIES],
+    categoryRequests: Array.isArray(snapshot.categoryRequests)
+      ? (snapshot.categoryRequests as unknown as CategoryRequest[])
+      : base.categoryRequests,
+    products: Array.isArray(snapshot.products)
+      ? (snapshot.products as unknown as Product[])
+      : base.products,
+    orders: Array.isArray(snapshot.orders)
+      ? (snapshot.orders as unknown as Order[])
+      : base.orders,
+    bookings: Array.isArray(snapshot.bookings)
+      ? (snapshot.bookings as unknown as ServiceBooking[])
+      : base.bookings,
+    tokens: Array.isArray(snapshot.tokens)
+      ? (snapshot.tokens as unknown as QueueToken[])
+      : base.tokens,
+    ledger: Array.isArray(snapshot.ledger)
+      ? (snapshot.ledger as unknown as PaymentLedgerEntry[])
+      : base.ledger,
+    complaints: Array.isArray(snapshot.complaints)
+      ? (snapshot.complaints as unknown as Complaint[])
+      : base.complaints,
+    masterAdminBank: snapshot.masterAdminBank
+      ? (snapshot.masterAdminBank as unknown as BankUpiDetails)
+      : base.masterAdminBank,
+    masterAdminReceipts: Array.isArray(snapshot.masterAdminReceipts)
+      ? (snapshot.masterAdminReceipts as unknown as MasterAdminReceiptRecord[])
+      : base.masterAdminReceipts,
+    subscriptionConfig: cloudSub
+      ? {
+          ...base.subscriptionConfig,
+          ...cloudSub,
+          categoryFees: {
+            ...base.subscriptionConfig.categoryFees,
+            ...(cloudSub.categoryFees || {}),
+          },
+        }
+      : base.subscriptionConfig,
+    auditLogs: Array.isArray(snapshot.auditLogs)
+      ? (snapshot.auditLogs as unknown as AuditLogEntry[])
+      : base.auditLogs,
+  };
+}
+
+function writeLocalStorageCache(db: LocalAdminDatabase) {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(LOCAL_ADMIN_DB_KEY, JSON.stringify(db));
@@ -274,6 +353,75 @@ function saveLocalDb(db: LocalAdminDatabase) {
       );
     }
   }
+}
+
+export async function ensureFirestoreHydrated(force = false): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (!force && lastFirestoreHydrateAt > 0 && now - lastFirestoreHydrateAt < FIRESTORE_HYDRATE_TTL_MS) {
+    return;
+  }
+  if (firestoreHydrateInFlight) {
+    return firestoreHydrateInFlight;
+  }
+
+  firestoreHydrateInFlight = (async () => {
+    try {
+      const { snapshot, hasCloudData } = await hydrateDatabaseFromFirestore();
+      const base = createDefaultLocalDb();
+      if (hasCloudData) {
+        const hydrated = mergeSnapshotIntoDb(base, snapshot);
+        writeLocalStorageCache(hydrated);
+        lastSyncedCloudSnapshot = cloneLocalDb(hydrated);
+      } else {
+        // First run against an empty Firestore project: keep local defaults ready to seed on first write
+        const localCurrent = loadLocalDb();
+        lastSyncedCloudSnapshot = null;
+        if (localCurrent.users.length > 0 || localCurrent.products.length > 0) {
+          await syncDatabaseDiffToFirestore(
+            null,
+            localCurrent as unknown as CloudDatabaseShape
+          );
+          lastSyncedCloudSnapshot = cloneLocalDb(localCurrent);
+        }
+      }
+      lastFirestoreHydrateAt = Date.now();
+    } catch {
+      // Firestore error (e.g. production security rules permission-denied or offline)
+      // is already broadcast to UI subscribers via firestoreService; gracefully continue with local cache.
+    } finally {
+      firestoreHydrateInFlight = null;
+    }
+  })();
+
+  return firestoreHydrateInFlight;
+}
+
+function saveLocalDb(db: LocalAdminDatabase) {
+  writeLocalStorageCache(db);
+  cloudSyncDirty = true;
+  const nextSnapshot = cloneLocalDb(db);
+  pendingCloudSync = pendingCloudSync
+    .catch(() => undefined)
+    .then(async () => {
+      try {
+        await syncDatabaseDiffToFirestore(
+          lastSyncedCloudSnapshot as unknown as CloudDatabaseShape | null,
+          nextSnapshot as unknown as CloudDatabaseShape
+        );
+        lastSyncedCloudSnapshot = nextSnapshot;
+        lastFirestoreHydrateAt = Date.now();
+        cloudSyncDirty = false;
+      } catch {
+        // Production security-rule / network error is already surfaced via subscribeToFirestoreErrors;
+        // keep local cache intact so the user does not lose their in-progress view.
+      }
+    });
+}
+
+async function flushPendingCloudSync(): Promise<void> {
+  if (!cloudSyncDirty) return;
+  await pendingCloudSync;
 }
 
 function generateId(prefix: string): string {
@@ -782,6 +930,25 @@ export function getLocalAdminSessionUser(): UserAccount | null {
 }
 
 export async function handleLocalApiRequest<T = any>(
+  rawUrl: string,
+  method: string,
+  body?: any
+): Promise<T> {
+  const upperMethod = method.toUpperCase();
+  const [pathname] = rawUrl.split('?');
+  const forceHydrate =
+    upperMethod !== 'GET' ||
+    pathname === '/api/bootstrap' ||
+    pathname === '/api/admin/overview';
+  await ensureFirestoreHydrated(forceHydrate);
+  const result = await executeLocalApiRequest<T>(rawUrl, method, body);
+  if (upperMethod !== 'GET') {
+    await flushPendingCloudSync();
+  }
+  return result;
+}
+
+async function executeLocalApiRequest<T = any>(
   rawUrl: string,
   method: string,
   body?: any

@@ -1,8 +1,11 @@
 import { canHandleLocally, clearLocalAdminSession, handleLocalApiRequest } from './localAdminEngine';
 
-// Keep Bearer token strictly in JS memory (server sets HttpOnly cookie for persistence)
+// Keep Bearer token strictly in JS memory
 let inMemoryToken: string | null = null;
-let staticClientOnly = false;
+
+// Route DafaiBazaar API operations directly through the Firebase Firestore client engine
+// so both local preview and Vercel (https://dafaibazaarhai.vercel.app) persist to Firestore seamlessly.
+let staticClientOnly = true;
 
 export function setInMemoryToken(token: string | null) {
   inMemoryToken = token;

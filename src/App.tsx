@@ -25,6 +25,11 @@ import {
   saveAllOrderNotifications,
   triggerBrowserOrderNotification,
 } from './utils/orderNotifications';
+import {
+  clearLastFirestoreError,
+  subscribeToFirestoreErrors,
+} from './services/firestoreService';
+import type { FirestoreErrorDetails } from './firebase';
 import type {
   CartItem,
   Complaint,
@@ -116,6 +121,13 @@ export default function App() {
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const ordersHydratedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
+  const [firestoreError, setFirestoreError] = useState<FirestoreErrorDetails | null>(null);
+
+  useEffect(() => {
+    return subscribeToFirestoreErrors((err) => {
+      setFirestoreError(err);
+    });
+  }, []);
 
   const [providerProducts, setProviderProducts] = useState<Product[]>([]);
   const [categoryRegisteredShopCounts, setCategoryRegisteredShopCounts] = useState<
@@ -749,6 +761,37 @@ export default function App() {
           unreadNotificationsCount={unreadNotificationsCount}
           onOpenNotifications={() => setShowNotificationsModal(true)}
         />
+      )}
+
+      {firestoreError && (
+        <div
+          role="alert"
+          className="bg-amber-50 border-b border-amber-300 text-amber-950 px-4 py-2.5"
+        >
+          <div className="max-w-7xl mx-auto flex items-start justify-between gap-3 text-xs sm:text-sm">
+            <div className="space-y-0.5">
+              <div className="font-bold">
+                {lang === 'en'
+                  ? 'Firebase Firestore Access Notice'
+                  : 'Firebase Firestore सुरक्षा नियम सूचना'}
+              </div>
+              <p className="text-amber-900">
+                {lang === 'en' ? firestoreError.messageEn : firestoreError.messageHi}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearLastFirestoreError();
+                setFirestoreError(null);
+              }}
+              aria-label={lang === 'en' ? 'Dismiss notice' : 'बंद करें'}
+              className="p-1 rounded-lg hover:bg-amber-200/70 shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       )}
 
       <main className="flex-1">

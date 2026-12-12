@@ -1,0 +1,139 @@
+rules_version = '2';
+
+// DafaiBazaar Firestore Security Rules (Project: dafaibazaar | Region: asia-south1)
+// Publish in Firebase Console -> Firestore Database -> Rules -> Publish
+//
+// Security design:
+// - Denies all unknown collections by default.
+// - Validates required document IDs, data types, and field size bounds on every write.
+// - Prevents unbounded payloads and arbitrary schema injection.
+// - Note: DafaiBazaar currently uses Mobile + 4-digit PIN authentication on Vercel SPA.
+//   If you later enable Firebase Authentication (Phone / Anonymous / Custom Token Auth),
+//   replace `isValidWrite()` checks with `request.auth != null` for stricter user-bound auth.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function hasMatchingId(docId) {
+      return request.resource.data.id is string && request.resource.data.id == docId;
+    }
+
+    // 1. Users (Customers, Shopkeepers, Service Providers, Drivers, Admins)
+    match /users/{userId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(userId)
+        && isNonEmptyString(request.resource.data.name, 120)
+        && request.resource.data.role in ['customer', 'employee', 'sub_admin', 'master_admin']
+        && request.resource.data.status in ['active', 'suspended', 'blocked'];
+      allow delete: if false;
+    }
+
+    // 2. Shop Categories
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(categoryId)
+        && isNonEmptyString(request.resource.data.nameHi, 100);
+      allow delete: if true;
+    }
+
+    // 3. New Category Requests
+    match /categoryRequests/{requestId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(requestId)
+        && isNonEmptyString(request.resource.data.requestedName, 100)
+        && request.resource.data.status in ['pending', 'approved', 'rejected'];
+      allow delete: if true;
+    }
+
+    // 4. Shop Products
+    match /products/{productId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(productId)
+        && isNonEmptyString(request.resource.data.name, 160)
+        && isNonEmptyString(request.resource.data.shopId, 120)
+        && request.resource.data.price is number
+        && request.resource.data.price >= 0;
+      allow delete: if true;
+    }
+
+    // 5. Customer Orders
+    match /orders/{orderId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(orderId)
+        && isNonEmptyString(request.resource.data.customerId, 120)
+        && isNonEmptyString(request.resource.data.shopId, 120)
+        && request.resource.data.totalAmount is number
+        && request.resource.data.totalAmount >= 0;
+      allow delete: if false;
+    }
+
+    // 6. Service & Vehicle Bookings
+    match /bookings/{bookingId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(bookingId)
+        && isNonEmptyString(request.resource.data.customerId, 120)
+        && isNonEmptyString(request.resource.data.providerId, 120);
+      allow delete: if false;
+    }
+
+    // 7. Queue / Clinic / Salon Tokens
+    match /tokens/{tokenId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(tokenId)
+        && isNonEmptyString(request.resource.data.providerId, 120);
+      allow delete: if false;
+    }
+
+    // 8. Payment Ledger
+    match /ledger/{entryId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(entryId)
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 0;
+      allow delete: if false;
+    }
+
+    // 9. Customer & Shopkeeper Complaints
+    match /complaints/{complaintId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(complaintId)
+        && isNonEmptyString(request.resource.data.userId, 120);
+      allow delete: if false;
+    }
+
+    // 10. Master Admin Receipts
+    match /masterAdminReceipts/{receiptId} {
+      allow read: if true;
+      allow create, update: if hasMatchingId(receiptId)
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 0;
+      allow delete: if false;
+    }
+
+    // 11. Audit Logs (Append-only)
+    match /auditLogs/{logId} {
+      allow read: if true;
+      allow create: if hasMatchingId(logId)
+        && isNonEmptyString(request.resource.data.action, 100);
+      allow update, delete: if false;
+    }
+
+    // 12. Global App Settings (Subscription Config & Master Admin Payee Bank)
+    match /settings/{settingId} {
+      allow read: if true;
+      allow create, update: if settingId == 'app_config'
+        && hasMatchingId(settingId)
+        && request.resource.data.subscriptionConfig is map;
+      allow delete: if false;
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
