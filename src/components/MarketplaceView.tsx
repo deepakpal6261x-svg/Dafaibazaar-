@@ -29,6 +29,7 @@ import {
   type GeoPoint,
 } from '../utils/geo';
 import { isIndicLanguage, t } from '../utils/i18n';
+import { compareHomeOrderRank, getProductHomeOrderGroup } from '../utils/homeOrdering';
 import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
@@ -315,6 +316,48 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     );
   }, [searchQuery]);
 
+  type UnifiedHomeCard =
+    | { kind: 'shop'; id: string; textHi: string; textEn: string; cat: ShopCategory }
+    | { kind: 'service'; id: string; textHi: string; textEn: string; role: (typeof EMPLOYEE_ROLES)[number] }
+    | { kind: 'vehicle'; id: string; textHi: string; textEn: string; vc: HomeVehicleCardMeta };
+
+  // Unified Home Page ordering strictly following sequence 1 -> 6:
+  // 1) Food/Drinks/Kirana -> 2) Clothes/Footwear -> 3) Medical/Doctor
+  // -> 4) Mobile/Mistri/Labour/Books -> 5) Vehicles/Delivery/Rider -> 6) All remaining
+  const orderedHomeCards = useMemo<UnifiedHomeCard[]>(() => {
+    const combined: UnifiedHomeCard[] = [
+      ...filteredCategories.map((cat) => ({
+        kind: 'shop' as const,
+        id: cat.id,
+        textHi: `${cat.nameHi} ${cat.sampleDescriptionHi}`,
+        textEn: `${cat.nameEn} ${cat.sampleDescriptionEn}`,
+        cat,
+      })),
+      ...homeServiceCards.map((role) => ({
+        kind: 'service' as const,
+        id: role.id,
+        textHi: `${role.labelHi} ${role.shortDescHi}`,
+        textEn: `${role.labelEn} ${role.shortDescEn}`,
+        role,
+      })),
+      ...homeVehicleCards.map((vc) => ({
+        kind: 'vehicle' as const,
+        id: vc.id,
+        textHi: `${vc.labelHi} ${vc.descHi}`,
+        textEn: `${vc.labelEn} ${vc.descEn}`,
+        vc,
+      })),
+    ];
+
+    return combined.sort((a, b) => compareHomeOrderRank(a, b));
+  }, [filteredCategories, homeServiceCards, homeVehicleCards]);
+
+  const categoryByIdMap = useMemo(() => {
+    const map = new Map<string, ShopCategory>();
+    for (const c of uniqueCategories) map.set(c.id, c);
+    return map;
+  }, [uniqueCategories]);
+
   const openedCategoryVisualSubs = useMemo(() => {
     if (!selectedCategoryId) return null;
     return SHOP_SUB_OPTIONS_MAP[selectedCategoryId] || null;
@@ -412,21 +455,25 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   );
 
   const searchGroupedProducts = useMemo(() => {
-    const groups = new Map<string, { displayName: string; listings: Product[] }>();
+    const groups = new Map<string, { displayName: string; listings: Product[]; orderGroup: number }>();
     for (const prod of products) {
       const key = normalizeProductNameKey(prod.name);
+      const orderGroup = getProductHomeOrderGroup(prod, categoryByIdMap);
       const existing = groups.get(key);
       if (existing) {
         existing.listings.push(prod);
+        if (orderGroup < existing.orderGroup) existing.orderGroup = orderGroup;
       } else {
-        groups.set(key, { displayName: prod.name, listings: [prod] });
+        groups.set(key, { displayName: prod.name, listings: [prod], orderGroup });
       }
     }
-    return Array.from(groups.values()).map((g) => ({
-      ...g,
-      listings: [...g.listings].sort((a, b) => a.price - b.price),
-    }));
-  }, [products]);
+    return Array.from(groups.values())
+      .map((g) => ({
+        ...g,
+        listings: [...g.listings].sort((a, b) => a.price - b.price),
+      }))
+      .sort((a, b) => a.orderGroup - b.orderGroup);
+  }, [products, categoryByIdMap]);
 
   const getCartQty = (productId: string) => cart.find((c) => c.product.id === productId)?.qty || 0;
 
@@ -2075,7 +2122,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </section>
       )}
 
-      {/* Section 2: All Unique Shop Categories (दुकान) — Pure, 100% TEXT-FREE Indian Photographs */}
+      {/* Home Screen Categories, Shops, Services & Vehicles in Strict 1-to-6 Order */}
       <section id="dukan-categories-section" className="space-y-5">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t(lang, 'browseCategories')}</h2>
@@ -2083,100 +2130,84 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          {filteredCategories.map((cat) => {
-            const liveShopCount = shops.filter((s) => s.shopProfile?.categoryId === cat.id).length;
-            const registeredShopCount = Math.max(
-              categoryRegisteredShopCounts[cat.id] ?? 0,
-              liveShopCount
-            );
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => onSelectCategory(cat.id)}
-                className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
-              >
-                {/* Real, Unobstructed, 100% TEXT-FREE Product Photograph Frame */}
-                <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
-                  {cat.sampleImage && !failedImgIds[cat.id] ? (
-                    <img
-                      src={cat.sampleImage}
-                      alt={isHi ? cat.nameHi : cat.nameEn}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setFailedImgIds((prev) => ({ ...prev, [cat.id]: true }))
-                      }
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                    />
-                  ) : (
-                    <CategoryArtwork
-                      id={cat.id}
-                      className="w-full h-full group-hover:scale-[1.03] transition-transform duration-200"
-                    />
-                  )}
-                </div>
+          {orderedHomeCards.map((card) => {
+            if (card.kind === 'shop') {
+              const { cat } = card;
+              const liveShopCount = shops.filter((s) => s.shopProfile?.categoryId === cat.id).length;
+              const registeredShopCount = Math.max(
+                categoryRegisteredShopCounts[cat.id] ?? 0,
+                liveShopCount
+              );
+              return (
+                <button
+                  key={`shop_${cat.id}`}
+                  type="button"
+                  onClick={() => onSelectCategory(cat.id)}
+                  className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                >
+                  {/* Real, Unobstructed, 100% TEXT-FREE Product Photograph Frame */}
+                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                    {cat.sampleImage && !failedImgIds[cat.id] ? (
+                      <img
+                        src={cat.sampleImage}
+                        alt={isHi ? cat.nameHi : cat.nameEn}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImgIds((prev) => ({ ...prev, [cat.id]: true }))
+                        }
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                      />
+                    ) : (
+                      <CategoryArtwork
+                        id={cat.id}
+                        className="w-full h-full group-hover:scale-[1.03] transition-transform duration-200"
+                      />
+                    )}
+                  </div>
 
-                {/* Category Text Strictly BELOW the Picture Frame */}
-                <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
-                      {isHi ? cat.nameHi : cat.nameEn}
-                    </h3>
-                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
-                      {isHi
-                        ? `इस श्रेणी में रजिस्टर्ड दुकानें: ${registeredShopCount}`
-                        : `Registered shops: ${registeredShopCount}`}
+                  {/* Category Text Strictly BELOW the Picture Frame */}
+                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                        {isHi ? cat.nameHi : cat.nameEn}
+                      </h3>
+                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                        {isHi
+                          ? `इस श्रेणी में रजिस्टर्ड दुकानें: ${registeredShopCount}`
+                          : `Registered shops: ${registeredShopCount}`}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                        {isHi ? cat.sampleDescriptionHi : cat.sampleDescriptionEn}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                      {isHi ? cat.sampleDescriptionHi : cat.sampleDescriptionEn}
-                    </p>
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                      <span>
+                        {registeredShopCount > 0
+                          ? isHi
+                            ? `${registeredShopCount} दुकानें`
+                            : `${registeredShopCount} shops`
+                          : isHi
+                          ? 'सभी दुकानें देखें'
+                          : 'Open shops'}
+                      </span>
+                      <span className="font-semibold text-emerald-700">
+                        {t(lang, 'explore')} →
+                      </span>
+                    </div>
                   </div>
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                    <span>
-                      {registeredShopCount > 0
-                        ? isHi
-                          ? `${registeredShopCount} दुकानें`
-                          : `${registeredShopCount} shops`
-                        : isHi
-                        ? 'सभी दुकानें देखें'
-                        : 'Open shops'}
-                    </span>
-                    <span className="font-semibold text-emerald-700">
-                      {t(lang, 'explore')} →
-                    </span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                </button>
+              );
+            }
 
-      {/* Section 3: Local Services on Home Screen (7 non-duplicate categories — zero duplicates!) */}
-      {homeServiceCards.length > 0 && (
-        <section className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">
-              {isHi
-                ? 'स्थानीय सेवाएँ (फ़ोटो पर टैप करें)'
-                : 'Local Services (Tap to Explore)'}
-            </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              {isHi
-                ? 'सैलून, चरवाहा, मज़दूर, मैकेनिक, ट्यूशन, वकील, ठेला किराया, शादी टेंट हाउस, खाना बनाने वाला, कैटरिंग मज़दूर, ठेले से डिलीवरी, जेसीबी मशीन, बोरवेल मशीन, डॉक्टर व अन्य'
-                : 'Salon, Herder, Labour, Mechanic, Tuition, Lawyer, Thela Rental, Wedding Tent House, Wedding Cook, Catering Staff, Thela Delivery, JCB Machine, Borewell Machine, Doctor & more'}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-            {homeServiceCards.map((role) => {
+            if (card.kind === 'service') {
+              const { role } = card;
               const liveCount = providers.filter((p) => p.employeeCategory === role.id).length;
               const registeredCount = Math.max(serviceRegisteredCounts[role.id] ?? 0, liveCount);
               const imgKey = `home_svc_${role.id}`;
               const photoUrl = EMPLOYEE_ROLE_PHOTOS[role.id];
               return (
                 <button
-                  key={role.id}
+                  key={`svc_${role.id}`}
                   type="button"
                   onClick={() => onOpenHomeServiceCategory(role.id)}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
@@ -2229,91 +2260,72 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </div>
                 </button>
               );
-            })}
-          </div>
-        </section>
-      )}
+            }
 
-      {/* Section 4: Single Rider & Single Delivery on Home Screen (Always Visible, Zero Duplicates) */}
-      {homeVehicleCards.length > 0 && (
-        <section className="space-y-5">
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">
-              {isHi ? 'वाहन — राइडर और डिलीवरी' : 'Vehicles — Rider & Delivery'}
-            </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              {isHi
-                ? 'फ़ोटो पर टैप करें और अंदर उपलब्ध सभी वाहन विकल्प व जुड़े कर्मचारी देखें'
-                : 'Tap a photo to view all vehicle options and registered workers inside'}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            {homeVehicleCards.map((vc) => {
-              const liveCount = providers.filter(vc.countFilter).length;
-              const registeredCount = Math.max(
-                vehicleGroupRegisteredCounts[vc.groupId] ?? 0,
-                liveCount
-              );
-              return (
-                <button
-                  key={vc.id}
-                  type="button"
-                  onClick={() => onOpenHomeVehicleTarget(vc.groupId, vc.subId)}
-                  className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
-                >
-                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
-                    {!failedImgIds[vc.id] ? (
-                      <img
-                        src={vc.photo}
-                        alt={isHi ? vc.labelHi : vc.labelEn}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedImgIds((prev) => ({ ...prev, [vc.id]: true }))
-                        }
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                      />
-                    ) : (
-                      <CategoryArtwork
-                        id={vc.fallbackId}
-                        className="w-full h-full group-hover:scale-[1.03] transition-transform duration-200"
-                      />
-                    )}
-                  </div>
-                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
-                        {isHi ? vc.labelHi : vc.labelEn}
-                      </h3>
-                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
-                        {isHi
-                          ? `जुड़े वाहन: ${registeredCount}`
-                          : `Registered vehicles: ${registeredCount}`}
-                      </div>
-                      <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                        {isHi ? vc.descHi : vc.descEn}
-                      </p>
+            const { vc } = card;
+            const liveCount = providers.filter(vc.countFilter).length;
+            const registeredCount = Math.max(
+              vehicleGroupRegisteredCounts[vc.groupId] ?? 0,
+              liveCount
+            );
+            return (
+              <button
+                key={`veh_${vc.id}`}
+                type="button"
+                onClick={() => onOpenHomeVehicleTarget(vc.groupId, vc.subId)}
+                className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+              >
+                <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  {!failedImgIds[vc.id] ? (
+                    <img
+                      src={vc.photo}
+                      alt={isHi ? vc.labelHi : vc.labelEn}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedImgIds((prev) => ({ ...prev, [vc.id]: true }))
+                      }
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                    />
+                  ) : (
+                    <CategoryArtwork
+                      id={vc.fallbackId}
+                      className="w-full h-full group-hover:scale-[1.03] transition-transform duration-200"
+                    />
+                  )}
+                </div>
+                <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                      {isHi ? vc.labelHi : vc.labelEn}
+                    </h3>
+                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      {isHi
+                        ? `जुड़े वाहन: ${registeredCount}`
+                        : `Registered vehicles: ${registeredCount}`}
                     </div>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                      <span>
-                        {registeredCount > 0
-                          ? isHi
-                            ? `${registeredCount} जुड़े`
-                            : `${registeredCount} joined`
-                          : t(lang, 'openInside')}
-                      </span>
-                      <span className="font-semibold text-emerald-700">
-                        {t(lang, 'explore')} →
-                      </span>
-                    </div>
+                    <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                      {isHi ? vc.descHi : vc.descEn}
+                    </p>
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      {registeredCount > 0
+                        ? isHi
+                          ? `${registeredCount} जुड़े`
+                          : `${registeredCount} joined`
+                        : t(lang, 'openInside')}
+                    </span>
+                    <span className="font-semibold text-emerald-700">
+                      {t(lang, 'explore')} →
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {renderTokenModal()}
     </div>
