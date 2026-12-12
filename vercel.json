@@ -19,6 +19,13 @@
       ]
     },
     {
+      "source": "/manifest.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache" }
+      ]
+    },
+    {
       "source": "/.well-known/assetlinks.json",
       "headers": [
         { "key": "Content-Type", "value": "application/json; charset=utf-8" },
@@ -28,7 +35,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|src/assets/|shop-photos/|\\.well-known/|sw\\.js|manifest\\.webmanifest|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
+      "source": "/((?!assets/|src/assets/|shop-photos/|\\.well-known/|sw\\.js|manifest\\.webmanifest|manifest\\.json|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]
