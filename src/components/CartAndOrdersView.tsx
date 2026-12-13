@@ -462,29 +462,29 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                           ? PAYMENT_METHOD_LABELS.cod.hi
                           : PAYMENT_METHOD_LABELS.cod.en
                         : isHi
-                        ? 'ऑनलाइन भुगतान (QR कोड / स्कैनर + 12-अंक UTR)'
-                        : 'Online Payment (QR Code / Scanner + 12-Digit UTR)'}
+                        ? 'ऑनलाइन भुगतान (QR कोड + 12-अंक UTR)'
+                        : 'Online Payment (QR Code + 12-Digit UTR)'}
                     </div>
                     {pm === 'upi_direct' && (
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {isHi
-                          ? 'QR कोड स्कैन करें या स्क्रीनशॉट लेकर भुगतान करें और नीचे 12-अंक का UTR नंबर सबमिट करें'
-                          : 'Scan or screenshot QR code to pay, then submit your 12-digit UTR below'}
+                          ? 'नीचे दिख रहे QR कोड का स्क्रीनशॉट लेकर भुगतान करें और 12-अंक का UTR नंबर सबमिट करें'
+                          : 'Take a screenshot of the QR code below to pay, then submit your 12-digit UTR'}
                       </div>
                     )}
                   </button>
                 ))}
               </div>
 
-              {/* Online Payment Panel: QR Code + Camera QR Scanner + 12-Digit UTR Input & Submit */}
+              {/* Online Payment Panel: Large Clear QR Code + Shopkeeper Contact + 12-Digit UTR Input & Submit */}
               {paymentMethod === 'upi_direct' && cart.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                     <QrCode className="w-4 h-4 text-emerald-700" />
                     <span>
                       {isHi
-                        ? 'दुकानदार का QR कोड व स्कैनर'
-                        : 'Shopkeeper QR Code & Scanner'}
+                        ? 'दुकानदार का भुगतान QR कोड व संपर्क विवरण'
+                        : 'Shopkeeper Payment QR Code & Contact Details'}
                     </span>
                   </div>
 
@@ -494,8 +494,49 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                         .filter((c) => c.product.shopkeeperId === shop.id)
                         .reduce((acc, item) => acc + item.product.price * item.qty, 0);
                       const shopPayable = shopSubtotal + (deliveryMethod === 'shopkeeper_self' ? 0 : 20);
+                      const shopPhone = formatCustomerPhone(shop, isHi);
+                      const showShopContact = shop.contactEnabled !== false;
                       return (
-                        <div key={shop.id} className="space-y-2">
+                        <div key={shop.id} className="space-y-2.5">
+                          <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5 text-xs text-slate-700">
+                            <div className="font-bold text-slate-900 text-sm">
+                              {shop.shopProfile?.shopName || shop.name}
+                              {shop.shopProfile?.shopName && (
+                                <span className="font-normal text-slate-500 text-xs"> · {shop.name}</span>
+                              )}
+                            </div>
+                            <div className="flex items-start gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                              <span>
+                                <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Full Address: '}</span>
+                                {formatFullCustomerAddress(shop.address, isHi)}
+                              </span>
+                            </div>
+                            {showShopContact && shopPhone.hasPhone && (
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums font-semibold pt-0.5">
+                                {shopPhone.telHref && (
+                                  <a
+                                    href={shopPhone.telHref}
+                                    className="inline-flex items-center gap-1 text-slate-900 hover:text-emerald-800"
+                                  >
+                                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {shopPhone.display}</span>
+                                  </a>
+                                )}
+                                {shopPhone.hasWhatsapp && shopPhone.whatsappHref && (
+                                  <a
+                                    href={shopPhone.whatsappHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-emerald-800 hover:underline"
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span>WhatsApp: {shopPhone.whatsappDisplay}</span>
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
                           <UpiAppSelector
                             lang={lang}
                             amount={shopPayable}
@@ -503,8 +544,8 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             payeeUpiId={shop.shopProfile?.publicUpiId}
                             payeeQrImage={shop.shopProfile?.publicQrImage}
                             transactionNote={`DafaiBazaar Order ${shop.shopProfile?.shopName || shop.name}`}
-                            missingUpiHintHi="दुकानदार का QR अपलोड नहीं है — ऊपर 'QR स्कैनर खोलें' से दुकान का QR स्कैन कर भुगतान करें और नीचे 12-अंक का UTR दर्ज करें।"
-                            missingUpiHintEn="Shopkeeper QR is not uploaded yet — scan their QR using 'Open QR Scanner' above and enter the 12-digit UTR below."
+                            missingUpiHintHi="दुकानदार का भुगतान QR कोड अभी अपलोड नहीं है — ऊपर दिए मोबाइल/WhatsApp पर संपर्क कर भुगतान करें और नीचे 12-अंक का UTR दर्ज करें।"
+                            missingUpiHintEn="Shopkeeper payment QR code is not uploaded yet — contact the shopkeeper above to pay and enter your 12-digit UTR below."
                           />
                         </div>
                       );
@@ -967,6 +1008,8 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                 order.customerId === user.id ? user.mobile : undefined
               );
               const placedFullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
+                      const orderedShop = shops.find((s) => s.id === order.shopkeeperId);
+              const orderedShopPhone = orderedShop ? formatCustomerPhone(orderedShop, isHi) : null;
               return (
                 <article
                   key={order.id}
@@ -986,6 +1029,41 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                         )}
                       </div>
                       <h3 className="text-lg font-bold text-slate-900">{order.shopName}</h3>
+                      {orderedShop && (
+                        <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/80 p-2.5 space-y-1 text-xs text-slate-700">
+                          <div className="flex items-start gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                            <span>
+                              <span className="font-semibold text-slate-800">{isHi ? 'दुकान का पूरा पता: ' : 'Shop Address: '}</span>
+                              {formatFullCustomerAddress(orderedShop.address, isHi)}
+                            </span>
+                          </div>
+                          {orderedShop.contactEnabled !== false && orderedShopPhone?.hasPhone && (
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums font-semibold">
+                              {orderedShopPhone.telHref && (
+                                <a
+                                  href={orderedShopPhone.telHref}
+                                  className="inline-flex items-center gap-1 text-slate-900 hover:text-emerald-800"
+                                >
+                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span>{isHi ? 'दुकान मोबाइल:' : 'Shop Mobile:'} {orderedShopPhone.display}</span>
+                                </a>
+                              )}
+                              {orderedShopPhone.hasWhatsapp && orderedShopPhone.whatsappHref && (
+                                <a
+                                  href={orderedShopPhone.whatsappHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-emerald-800 hover:underline"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                  <span>WhatsApp: {orderedShopPhone.whatsappDisplay}</span>
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <p className="text-xs text-slate-600">
                         {isHi ? PAYMENT_METHOD_LABELS[order.paymentMethod].hi : PAYMENT_METHOD_LABELS[order.paymentMethod].en}
                         {' · '}

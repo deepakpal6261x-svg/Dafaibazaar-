@@ -167,14 +167,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [serviceBio, setServiceBio] = useState(user?.serviceProfile?.bio || '');
   const [serviceSubTypes, setServiceSubTypes] = useState<string[]>(user?.serviceProfile?.subTypes || []);
 
-  // Self-only Bank / UPI / QR state (for Customer, Employee, Shopkeeper)
-  const [accountHolder, setAccountHolder] = useState(user?.bankUpi?.accountHolder || user?.name || '');
-  const [bankName, setBankName] = useState(user?.bankUpi?.bankName || '');
-  const [accountNumber, setAccountNumber] = useState(user?.bankUpi?.accountNumber || '');
-  const [ifsc, setIfsc] = useState(user?.bankUpi?.ifsc || '');
-  const [branchName, setBranchName] = useState(user?.bankUpi?.branchName || '');
-  const [bankNotes, setBankNotes] = useState(user?.bankUpi?.notes || '');
-  const [upiId, setUpiId] = useState(user?.bankUpi?.upiId || '');
+  // Self-only Payment QR Code state (for Customer, Employee, Shopkeeper)
   const [qrImage, setQrImage] = useState(user?.bankUpi?.qrImage || '');
   const [showAccNo, setShowAccNo] = useState(false);
   const [savingBank, setSavingBank] = useState(false);
@@ -229,13 +222,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setServiceBio(user.serviceProfile?.bio || '');
     setServiceSubTypes(user.serviceProfile?.subTypes || []);
 
-    setAccountHolder(user.bankUpi?.accountHolder || user.name);
-    setBankName(user.bankUpi?.bankName || '');
-    setAccountNumber(user.bankUpi?.accountNumber || '');
-    setIfsc(user.bankUpi?.ifsc || '');
-    setBranchName(user.bankUpi?.branchName || '');
-    setBankNotes(user.bankUpi?.notes || '');
-    setUpiId(user.bankUpi?.upiId || '');
     setQrImage(user.bankUpi?.qrImage || '');
 
     setNextEmpCat(user.employeeCategory || 'shopkeeper');
@@ -604,19 +590,28 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     e.preventDefault();
     setError(null);
     setNotice(null);
+    const existing = user?.bankUpi;
+    if (!qrImage && !existing?.accountNumber && !existing?.upiId) {
+      setError(
+        isHi
+          ? 'कृपया पहले अपना भुगतान QR कोड इमेज अपलोड करें।'
+          : 'Please upload your payment QR code image first.'
+      );
+      return;
+    }
     setSavingBank(true);
     try {
       const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
         method: 'PATCH',
         body: {
           bankUpi: {
-            accountHolder: accountHolder.trim(),
-            bankName: bankName.trim(),
-            accountNumber: accountNumber.replace(/\D/g, '').trim(),
-            ifsc: ifsc.replace(/\s+/g, '').trim().toUpperCase(),
-            branchName: branchName.trim(),
-            notes: bankNotes.trim(),
-            upiId: upiId.replace(/\s+/g, '').trim(),
+            accountHolder: existing?.accountHolder || user?.name || '',
+            bankName: existing?.bankName || '',
+            accountNumber: existing?.accountNumber || '',
+            ifsc: existing?.ifsc || '',
+            branchName: existing?.branchName || '',
+            notes: existing?.notes || '',
+            upiId: existing?.upiId || '',
             qrImage,
           },
         },
@@ -624,8 +619,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       onUserUpdated(res.user);
       setNotice(
         isHi
-          ? 'आपका खुद का बैंक खाता / UPI / QR विवरण सुरक्षित सेव हो गया है।'
-          : 'Your personal Bank / UPI / QR details have been saved securely.'
+          ? 'आपका भुगतान QR कोड सुरक्षित रूप से सेव हो गया है।'
+          : 'Your payment QR code has been saved securely.'
       );
     } catch (err: any) {
       setError(err.message);
@@ -1130,11 +1125,58 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               : `${isHi ? 'कर्मचारी Account रूम' : 'Employee Account Room'} · ${isHi ? roleMeta?.labelHi : roleMeta?.labelEn}${user.customCategoryName ? ` (${user.customCategoryName})` : ''} · ${isHi ? 'स्थायी सेशन सक्रिय' : 'Persistent Session'}`}
           </div>
           <h1 className="text-2xl font-bold text-slate-900 mt-0.5">
-            {isShopkeeper ? user.shopProfile?.shopName : user.name}
+            {isShopkeeper ? user.shopProfile?.shopName || user.name : user.name}
           </h1>
-          <p className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
-            {user.mobile} · {user.address.village}, {user.address.district}
-          </p>
+          {isShopkeeper && user.shopProfile?.shopName && (
+            <p className="text-xs font-medium text-slate-600 mt-0.5">
+              {isHi ? 'दुकानदार / मालिक:' : 'Owner:'} <span className="font-semibold text-slate-800">{user.name}</span>
+            </p>
+          )}
+          <div className="mt-2 space-y-1.5 text-xs text-slate-700">
+            <div className="flex items-start gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+              <span>
+                <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Full Address: '}</span>
+                {formatFullCustomerAddress(user.address, isHi)}
+              </span>
+            </div>
+            {(() => {
+              const myPhone = formatCustomerPhone(user, isHi);
+              return (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {myPhone.hasPhone && myPhone.telHref ? (
+                    <a
+                      href={myPhone.telHref}
+                      className="inline-flex items-center gap-1.5 font-mono tabular-nums font-semibold text-slate-800 hover:text-emerald-800"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>
+                        {isHi ? 'मोबाइल:' : 'Mobile:'} {myPhone.display}
+                      </span>
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-slate-500">
+                      <Phone className="w-3.5 h-3.5 shrink-0" />
+                      <span>{myPhone.display}</span>
+                    </span>
+                  )}
+                  {myPhone.hasWhatsapp && myPhone.whatsappHref && (
+                    <a
+                      href={myPhone.whatsappHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 font-mono tabular-nums font-semibold text-emerald-800 hover:underline"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>
+                        WhatsApp: {myPhone.whatsappDisplay}
+                      </span>
+                    </a>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1601,7 +1643,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <CreditCard className="w-5 h-5 text-emerald-700" />
                 <h2 className="text-lg font-bold text-slate-900">
-                  {isHi ? 'मेरा खुद का बैंक खाता / UPI जोड़ें व बदलें' : 'My Own Bank Account / UPI'}
+                  {isHi ? 'मेरा भुगतान QR कोड अपलोड / अपडेट करें' : 'Upload / Update My Payment QR Code'}
                 </h2>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
@@ -1609,16 +1651,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <span>{isHi ? 'केवल आपके लिए (निजी)' : 'Self-Only Private'}</span>
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-600 leading-relaxed">
               {isHi
-                ? 'यहाँ आप केवल अपना खुद का बैंक खाता या UPI ID जोड़ व बदल सकते हैं। कोई दूसरा व्यक्ति आपका बैंक/UPI नहीं बदल सकता और न ही आप किसी दूसरे का बदल सकते हैं।'
-                : 'Add or update ONLY your own personal Bank Account or UPI ID here. Nobody else can modify your details.'}
+                ? 'यहाँ केवल अपना भुगतान QR कोड इमेज अपलोड व सेव करें (बैंक खाता नंबर, IFSC या UPI ID टाइप करने की आवश्यकता नहीं है)। कोई दूसरा व्यक्ति आपका QR कोड नहीं बदल सकता।'
+                : 'Upload and save only your payment QR code image here (no need to type bank account number, IFSC, or UPI ID). Nobody else can modify your QR code.'}
             </p>
 
             {user.bankUpi?.accountNumber && (
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
-                  <span className="text-slate-500">{isHi ? 'सहेजा गया खाता: ' : 'Saved Account: '}</span>
+                  <span className="text-slate-500">{isHi ? 'पहले से सेव विवरण: ' : 'Previously Saved: '}</span>
                   <span className="font-bold text-slate-900">{user.bankUpi.bankName || '—'}</span>
                   <span className="mx-1.5 text-slate-400">·</span>
                   <span className="font-mono tabular-nums font-bold text-slate-900">
@@ -1626,12 +1668,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       ? user.bankUpi.accountNumber
                       : `${'•'.repeat(Math.max(4, user.bankUpi.accountNumber.length - 4))}${user.bankUpi.accountNumber.slice(-4)}`}
                   </span>
-                  {user.bankUpi.upiId && (
-                    <>
-                      <span className="mx-1.5 text-slate-400">·</span>
-                      <span className="font-mono text-emerald-800 font-semibold">{user.bankUpi.upiId}</span>
-                    </>
-                  )}
                 </div>
                 <button
                   type="button"
@@ -1644,84 +1680,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {isHi ? 'अकाउंट होल्डर का नाम' : 'Account Holder Name'}
-                </label>
-                <input
-                  type="text"
-                  value={accountHolder}
-                  onChange={(e) => setAccountHolder(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {isHi ? 'बैंक का नाम' : 'Bank Name'}
-                </label>
-                <input
-                  type="text"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                  placeholder={isHi ? 'अपने बैंक का नाम लिखें' : 'Enter bank name'}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {isHi ? 'खाता नंबर (Account No.)' : 'Account Number'}
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={20}
-                  value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
-                  placeholder={isHi ? '6 से 20 अंक' : '6–20 digits'}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">IFSC कोड</label>
-                <input
-                  type="text"
-                  maxLength={11}
-                  value={ifsc}
-                  onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                  placeholder={isHi ? '11 अक्षरों का IFSC कोड' : '11-character IFSC code'}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono uppercase"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {isHi ? 'शाखा (Branch)' : 'Branch Name'}
-                </label>
-                <input
-                  type="text"
-                  value={branchName}
-                  onChange={(e) => setBranchName(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">UPI ID</label>
-                <input
-                  type="text"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder={isHi ? 'अपनी UPI ID लिखें' : 'Enter your UPI ID'}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono"
-                />
-              </div>
-            </div>
-
-            {/* Payment Scanner (QR Code) Photo Upload / Update for Customer */}
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            {/* QR Code Image Upload / Update for Customer */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
               <label className="block text-xs font-bold text-slate-800">
                 {isHi
-                  ? 'पेमेंट स्कैनर (QR कोड) फ़ोटो अपलोड / अपडेट करें'
-                  : 'Upload / Update Payment Scanner (QR Code) Photo'}
+                  ? 'भुगतान QR कोड इमेज अपलोड / बदलें'
+                  : 'Upload / Change Payment QR Code Image'}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -1731,24 +1695,34 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     const f = e.target.files?.[0];
                     if (f) handleFileImageToDataUrl(f, setQrImage);
                   }}
-                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold"
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold cursor-pointer"
                 />
                 {qrImage && (
                   <button
                     type="button"
                     onClick={() => setQrImage('')}
-                    className="min-h-[36px] px-2.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold cursor-pointer shrink-0"
+                    className="min-h-[36px] px-2.5 rounded-lg border border-red-200 bg-white text-red-700 text-xs font-semibold cursor-pointer shrink-0"
                   >
                     {isHi ? 'हटाएँ' : 'Remove'}
                   </button>
                 )}
               </div>
-              {qrImage && (
-                <img
-                  src={qrImage}
-                  alt={isHi ? 'पेमेंट स्कैनर QR कोड' : 'Payment Scanner QR Code'}
-                  className="mt-2 w-28 h-28 object-contain rounded-xl border border-slate-200 p-1 bg-white"
-                />
+              {qrImage ? (
+                <div className="pt-2 flex flex-col items-center">
+                  <div className="p-2.5 bg-white rounded-2xl border-2 border-emerald-200 shadow-xs">
+                    <img
+                      src={qrImage}
+                      alt={isHi ? 'भुगतान QR कोड' : 'Payment QR Code'}
+                      className="w-48 h-48 sm:w-56 sm:h-56 object-contain rounded-xl bg-white"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {isHi
+                    ? 'अभी कोई QR कोड अपलोड नहीं है — गैलरी से साफ QR कोड फ़ोटो चुनें और सेव करें।'
+                    : 'No QR code uploaded yet — pick a clear QR code image from your gallery and save.'}
+                </p>
               )}
             </div>
 
@@ -1758,7 +1732,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               className="min-h-[46px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'अपना बैंक / UPI / QR सेव करें' : 'Save My Bank / UPI / QR'}</span>
+              <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'भुगतान QR कोड सेव करें' : 'Save Payment QR Code'}</span>
             </button>
           </form>
 
@@ -1802,7 +1776,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 tab === 'bank' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
               }`}
             >
-              {isHi ? 'बैंक / UPI / QR व खाता बही' : 'Bank / UPI / QR & Ledger'}
+              {isHi ? 'भुगतान QR कोड व खाता बही' : 'Payment QR Code & Ledger'}
             </button>
             <button
               type="button"
@@ -2237,7 +2211,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   <div className="flex items-center gap-2">
                     <CreditCard className="w-5 h-5 text-emerald-700" />
                     <h2 className="text-lg font-bold text-slate-900">
-                      {isHi ? 'मेरा खुद का बैंक खाता, UPI ID व QR' : 'My Own Bank Account, UPI ID & QR'}
+                      {isHi ? 'मेरा भुगतान QR कोड अपलोड / अपडेट करें' : 'My Payment QR Code'}
                     </h2>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
@@ -2245,87 +2219,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     <span>{isHi ? 'केवल स्वयं का नियंत्रण' : 'Self-Only Edit'}</span>
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600 leading-relaxed">
                   {isHi
-                    ? 'यहाँ केवल आप अपना खुद का बैंक/UPI/QR जोड़ व बदल सकते हैं—कोई दूसरा इसे नहीं बदल सकता। हर बदलाव Audit Log में दर्ज होता है।'
-                    : 'Only you can add or change your own Bank/UPI/QR here. Every update is logged in the Audit Log.'}
+                    ? 'यहाँ केवल अपना भुगतान QR कोड इमेज अपलोड व सेव करें (बैंक खाता नंबर, IFSC या UPI ID लिखने की आवश्यकता नहीं)। ग्राहक आपके QR कोड का स्क्रीनशॉट लेकर सीधे भुगतान करेंगे और 12-अंक का UTR दर्ज करेंगे।'
+                    : 'Upload and save only your payment QR code image here (no bank account number, IFSC, or UPI ID typing needed). Customers screenshot your QR code to pay directly and submit the 12-digit UTR.'}
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {isHi ? 'खाताधारक का नाम' : 'Account Holder'}
-                    </label>
-                    <input
-                      type="text"
-                      value={accountHolder}
-                      onChange={(e) => setAccountHolder(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {isHi ? 'बैंक का नाम' : 'Bank Name'}
-                    </label>
-                    <input
-                      type="text"
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {isHi ? 'खाता संख्या (Account No.)' : 'Account Number'}
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={20}
-                      value={accountNumber}
-                      onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ''))}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">IFSC कोड</label>
-                    <input
-                      type="text"
-                      maxLength={11}
-                      value={ifsc}
-                      onChange={(e) => setIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                      placeholder={isHi ? '11 अक्षरों का IFSC कोड' : '11-character IFSC code'}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {isHi ? 'शाखा (Branch)' : 'Branch Name'}
-                    </label>
-                    <input
-                      type="text"
-                      value={branchName}
-                      onChange={(e) => setBranchName(e.target.value)}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">UPI ID</label>
-                    <input
-                      type="text"
-                      value={upiId}
-                      onChange={(e) => setUpiId(e.target.value)}
-                      placeholder={isHi ? 'अपनी UPI ID लिखें' : 'Enter your UPI ID'}
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2">
+                <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-3">
                   <label className="block text-xs font-bold text-emerald-950">
                     {isHi
-                      ? 'पेमेंट स्कैनर (QR कोड) फ़ोटो अपलोड / अपडेट करें (ग्राहकों को भुगतान में दिखेगा)'
-                      : 'Upload / Update Payment Scanner (QR Code) Photo (Shown to Payers)'}
+                      ? 'भुगतान QR कोड फ़ोटो अपलोड / अपडेट करें (ग्राहकों को भुगतान स्क्रीन पर बड़ा और स्पष्ट दिखेगा)'
+                      : 'Upload / Update Payment QR Code Photo (Shown large & clear on payment screens)'}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -2335,7 +2239,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                         const f = e.target.files?.[0];
                         if (f) handleFileImageToDataUrl(f, setQrImage);
                       }}
-                      className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold"
+                      className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-emerald-700 file:text-white file:font-semibold cursor-pointer"
                     />
                     {qrImage && (
                       <button
@@ -2347,12 +2251,25 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       </button>
                     )}
                   </div>
-                  {qrImage && (
-                    <img
-                      src={qrImage}
-                      alt="UPI QR"
-                      className="mt-2 w-32 h-32 object-contain rounded-xl border border-slate-200 p-1 bg-white"
-                    />
+                  {qrImage ? (
+                    <div className="pt-2 flex flex-col items-center">
+                      <div className="p-3 bg-white rounded-2xl border-2 border-emerald-300 shadow-xs">
+                        <img
+                          src={qrImage}
+                          alt={isHi ? 'भुगतान QR कोड' : 'Payment QR Code'}
+                          className="w-52 h-52 sm:w-60 sm:h-60 object-contain rounded-xl bg-white"
+                        />
+                      </div>
+                      <p className="text-[11px] font-semibold text-emerald-800 mt-2">
+                        {isHi ? 'QR कोड सेव करने के लिए नीचे बटन दबाएँ।' : 'Press the button below to save this QR code.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600">
+                      {isHi
+                        ? 'अभी कोई भुगतान QR कोड अपलोड नहीं है — कृपया अपने UPI ऐप (PhonePe/GPay/Paytm/BHIM) का साफ QR कोड अपलोड करें।'
+                        : 'No payment QR code uploaded yet — please upload a clear QR code from your UPI app.'}
+                    </p>
                   )}
                 </div>
 
@@ -2362,7 +2279,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   className="w-full min-h-[46px] rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'अपना बैंक / UPI / QR सेव करें' : 'Save My Bank / UPI / QR'}</span>
+                  <span>{savingBank ? (isHi ? 'सेव हो रहा है...' : 'Saving...') : isHi ? 'भुगतान QR कोड सेव करें' : 'Save Payment QR Code'}</span>
                 </button>
               </form>
 
@@ -2493,6 +2410,71 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           {/* SHOP OR SERVICE PROFILE SETTINGS + PIN-VERIFIED MOBILE & CATEGORY CHANGE TAB */}
           {tab === 'profile' && (
             <div className="space-y-6">
+              {/* Readable Shop / Profile Full Address, Mobile & WhatsApp Card */}
+              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-5 max-w-2xl space-y-2.5">
+                <h2 className="text-base font-bold text-emerald-950">
+                  {isShopkeeper
+                    ? isHi
+                      ? 'दुकानदार का पूरा पता व संपर्क विवरण'
+                      : 'Shopkeeper Full Address & Contact Details'
+                    : isHi
+                    ? 'प्रोफ़ाइल का पूरा पता व संपर्क विवरण'
+                    : 'Profile Full Address & Contact Details'}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="sm:col-span-2 p-3 rounded-xl bg-white border border-emerald-100">
+                    <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>{isHi ? 'पूरा पता (Full Address)' : 'Full Address'}</span>
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 mt-0.5 leading-snug">
+                      {formatFullCustomerAddress(user.address, isHi)}
+                    </div>
+                  </div>
+                  {(() => {
+                    const myPhone = formatCustomerPhone(user, isHi);
+                    return (
+                      <>
+                        <div className="p-3 rounded-xl bg-white border border-emerald-100">
+                          <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                            <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>{isHi ? 'मोबाइल नंबर (Mobile)' : 'Mobile Number'}</span>
+                          </div>
+                          {myPhone.hasPhone && myPhone.telHref ? (
+                            <a
+                              href={myPhone.telHref}
+                              className="text-sm font-bold font-mono tabular-nums text-slate-900 hover:text-emerald-800 mt-0.5 inline-block"
+                            >
+                              {myPhone.display}
+                            </a>
+                          ) : (
+                            <div className="text-sm font-semibold text-slate-600 mt-0.5">{myPhone.display}</div>
+                          )}
+                        </div>
+                        <div className="p-3 rounded-xl bg-white border border-emerald-100">
+                          <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                            <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>{isHi ? 'WhatsApp नंबर' : 'WhatsApp Number'}</span>
+                          </div>
+                          {myPhone.hasWhatsapp && myPhone.whatsappHref ? (
+                            <a
+                              href={myPhone.whatsappHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm font-bold font-mono tabular-nums text-emerald-800 hover:underline mt-0.5 inline-block"
+                            >
+                              {myPhone.whatsappDisplay}
+                            </a>
+                          ) : (
+                            <div className="text-sm font-semibold text-slate-600 mt-0.5">{myPhone.whatsappDisplay}</div>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+
               {/* Strict Aadhaar Card Photo Upload/Update — ONLY for Rider & Delivery Man */}
               {isAadhaarPhotoAllowedCategory(user.employeeCategory) && (
                 <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-5 space-y-3.5 max-w-2xl">

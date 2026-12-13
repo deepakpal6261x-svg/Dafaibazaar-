@@ -188,8 +188,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Strict Aadhaar Card Photo ONLY for Rider & Delivery Man (NEVER Aadhaar Number!)
   const [aadhaarPhoto, setAadhaarPhoto] = useState('');
 
-  // Optional UPI + Payment Scanner (QR Code) Photo during employee registration
-  const [upiId, setUpiId] = useState('');
+  // Optional Payment QR Code Photo during employee registration
   const [qrImage, setQrImage] = useState('');
 
   const [loading, setLoading] = useState(false);
@@ -435,11 +434,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           payload.privateDocs = { aadhaarPhoto };
         }
 
-        if (upiId.trim() || qrImage) {
+        if (qrImage) {
           payload.bankUpi = {
             accountHolder: name.trim(),
-            upiId: upiId.trim(),
-            qrImage: qrImage || undefined,
+            qrImage,
           };
         }
       }
@@ -1120,23 +1118,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </div>
                   )}
 
-                  {/* Optional UPI ID & Payment Scanner (QR Code) Photo */}
+                  {/* Optional Payment QR Code Photo Only */}
                   <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
                     <div className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
                       <QrCode className="w-4 h-4 text-emerald-700" />
                       <span>
                         {isHi
-                          ? 'भुगतान के लिए UPI ID व पेमेंट स्कैनर (QR) फ़ोटो (वैकल्पिक — बाद में भी बदल सकते हैं)'
-                          : 'UPI ID & Payment Scanner (QR) Photo (Optional — Editable anytime)'}
+                          ? 'भुगतान के लिए QR कोड फ़ोटो अपलोड करें (वैकल्पिक — बाद में भी बदल सकते हैं)'
+                          : 'Upload Payment QR Code Photo (Optional — Editable anytime)'}
                       </span>
                     </div>
-                    <input
-                      type="text"
-                      value={upiId}
-                      onChange={(e) => setUpiId(e.target.value)}
-                      placeholder={isHi ? 'अपनी UPI ID (Paytm / PhonePe / GPay)' : 'Your UPI ID'}
-                      className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs font-mono"
-                    />
                     <div className="flex items-center gap-2">
                       <input
                         type="file"
@@ -1164,7 +1155,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <img
                         src={qrImage}
                         alt="Payment QR"
-                        className="w-24 h-24 object-contain rounded-lg border border-slate-200 p-1"
+                        className="w-36 h-36 object-contain rounded-xl border border-slate-200 p-1.5 bg-white"
                       />
                     )}
                   </div>

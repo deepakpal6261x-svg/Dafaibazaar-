@@ -6,7 +6,9 @@ import {
   Heart,
   Map as MapIcon,
   MapPin,
+  MessageCircle,
   Minus,
+  Phone,
   Plus,
   ShoppingBag,
   Ticket,
@@ -30,6 +32,7 @@ import {
 } from '../utils/geo';
 import { isIndicLanguage, t } from '../utils/i18n';
 import { compareHomeOrderRank, getProductHomeOrderGroup } from '../utils/homeOrdering';
+import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
@@ -661,40 +664,67 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               )}
             </div>
 
-            {sellerShop && (
-              <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                  <span className="font-semibold text-slate-800">
-                    {isHi ? `दुकानदार: ${sellerShop.name}` : `Seller: ${sellerShop.name}`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedShopId(sellerShop.id);
-                      setSelectedProduct(null);
-                    }}
-                    className="font-semibold text-emerald-800 hover:underline cursor-pointer"
-                  >
-                    {isHi ? 'पूरी दुकान देखें →' : 'Open Full Shop →'}
-                  </button>
-                </div>
-                <ContactActionButtons
-                  lang={lang}
-                  mobile={sellerShop.mobile}
-                  contactEnabled={sellerShop.contactEnabled}
-                  callingStartTime={sellerShop.callingStartTime}
-                  callingEndTime={sellerShop.callingEndTime}
-                  recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
-                  compact
-                />
-                {distKm !== null && (
-                  <div className="px-3.5 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 text-xs font-bold text-emerald-900 font-mono tabular-nums">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    <span>{formatHomeDistanceLabel(distKm, lang)}</span>
+            {sellerShop && (() => {
+              const sellerPhone = formatCustomerPhone(sellerShop, isHi);
+              const showContact = sellerShop.contactEnabled !== false;
+              return (
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                    <span className="font-semibold text-slate-800">
+                      {isHi ? `दुकानदार: ${sellerShop.name}` : `Seller: ${sellerShop.name}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedShopId(sellerShop.id);
+                        setSelectedProduct(null);
+                      }}
+                      className="font-semibold text-emerald-800 hover:underline cursor-pointer"
+                    >
+                      {isHi ? 'पूरी दुकान देखें →' : 'Open Full Shop →'}
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs text-slate-700">
+                    <div className="flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                      <span>
+                        <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Address: '}</span>
+                        {formatFullCustomerAddress(sellerShop.address, isHi)}
+                      </span>
+                    </div>
+                    {showContact && sellerPhone.hasPhone && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-slate-900">
+                          <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {sellerPhone.display}</span>
+                        </span>
+                        {sellerPhone.hasWhatsapp && (
+                          <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-emerald-800">
+                            <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>WhatsApp: {sellerPhone.whatsappDisplay}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <ContactActionButtons
+                    lang={lang}
+                    mobile={sellerShop.mobile}
+                    contactEnabled={sellerShop.contactEnabled}
+                    callingStartTime={sellerShop.callingStartTime}
+                    callingEndTime={sellerShop.callingEndTime}
+                    recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
+                    compact
+                  />
+                  {distKm !== null && (
+                    <div className="px-3.5 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>{formatHomeDistanceLabel(distKm, lang)}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -861,20 +891,41 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 mt-1">
-                  <span>{isHi ? `मालिक: ${selectedShop.name}` : `Owner: ${selectedShop.name}`}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                    {selectedShop.address.village}, {selectedShop.address.district}
-                    {selectedShop.address.pincode ? ` (${selectedShop.address.pincode})` : ''}
-                  </span>
+                  <span className="font-semibold text-slate-800">{isHi ? `मालिक: ${selectedShop.name}` : `Owner: ${selectedShop.name}`}</span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {selectedShop.shopProfile?.openTime} – {selectedShop.shopProfile?.closeTime}
                   </span>
                 </div>
+                <div className="mt-2 space-y-1.5 text-xs text-slate-700">
+                  <div className="flex items-start gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                    <span>
+                      <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Full Address: '}</span>
+                      {formatFullCustomerAddress(selectedShop.address, isHi)}
+                    </span>
+                  </div>
+                  {selectedShop.contactEnabled !== false && (() => {
+                    const shopPhone = formatCustomerPhone(selectedShop, isHi);
+                    if (!shopPhone.hasPhone) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-slate-900">
+                          <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {shopPhone.display}</span>
+                        </span>
+                        {shopPhone.hasWhatsapp && (
+                          <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-emerald-800">
+                            <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>WhatsApp: {shopPhone.whatsappDisplay}</span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
                 {selectedShop.shopProfile?.deliveryArea && (
-                  <p className="text-xs text-slate-500 mt-1">
+                  <p className="text-xs text-slate-500 mt-1.5">
                     {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
                     {selectedShop.shopProfile.deliveryArea}
                   </p>
@@ -1206,11 +1257,35 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             >
                               {shop.shopProfile?.shopName || shop.name}
                             </button>
-                            <div className="text-xs text-slate-600 mt-0.5">
-                              {shop.name} · {shop.address.village}, {shop.address.district}
+                            <div className="text-xs text-slate-700 mt-1 space-y-1">
+                              <div className="font-medium text-slate-800">
+                                {isHi ? `दुकानदार: ${shop.name}` : `Owner: ${shop.name}`}
+                              </div>
+                              <div className="flex items-start gap-1 text-slate-600">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                                <span className="leading-snug">{formatFullCustomerAddress(shop.address, isHi)}</span>
+                              </div>
+                              {shop.contactEnabled !== false && (() => {
+                                const shopPhone = formatCustomerPhone(shop, isHi);
+                                if (!shopPhone.hasPhone) return null;
+                                return (
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums font-semibold">
+                                    <span className="inline-flex items-center gap-1 text-slate-800">
+                                      <Phone className="w-3 h-3 text-emerald-700 shrink-0" />
+                                      <span>{isHi ? 'मोबाइल:' : 'Mob:'} {shopPhone.display}</span>
+                                    </span>
+                                    {shopPhone.hasWhatsapp && (
+                                      <span className="inline-flex items-center gap-1 text-emerald-800">
+                                        <MessageCircle className="w-3 h-3 text-emerald-700 shrink-0" />
+                                        <span>WA: {shopPhone.whatsappDisplay}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                             {shop.shopProfile?.subTypes && shop.shopProfile.subTypes.length > 0 && (
-                              <div className="text-[11px] font-semibold text-emerald-800 mt-0.5">
+                              <div className="text-[11px] font-semibold text-emerald-800 mt-1">
                                 {shop.shopProfile.subTypes.join(' · ')}
                               </div>
                             )}
@@ -1670,13 +1745,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             </span>
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 mt-1">
-                            <span>{isHi ? `मालिक: ${shop.name}` : `Owner: ${shop.name}`}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                              {shop.address.village}, {shop.address.district}
-                              {shop.address.pincode ? ` (${shop.address.pincode})` : ''}
-                            </span>
+                            <span className="font-semibold text-slate-800">{isHi ? `मालिक: ${shop.name}` : `Owner: ${shop.name}`}</span>
                             <span aria-hidden="true">·</span>
                             <span>
                               {shop.shopProfile?.openTime} – {shop.shopProfile?.closeTime}
@@ -1685,12 +1754,39 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             <span className="font-semibold text-emerald-800">
                               {shop.shopProfile?.codEnabled
                                 ? isHi
-                                  ? 'COD व सीधा UPI उपलब्ध'
-                                  : 'COD & Direct UPI Available'
+                                  ? 'COD व सीधा QR उपलब्ध'
+                                  : 'COD & Direct QR Available'
                                 : isHi
-                                ? 'सीधा UPI उपलब्ध'
-                                : 'Direct UPI Available'}
+                                ? 'सीधा QR उपलब्ध'
+                                : 'Direct QR Available'}
                             </span>
+                          </div>
+                          <div className="mt-1.5 space-y-1 text-xs text-slate-700">
+                            <div className="flex items-start gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                              <span>
+                                <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Address: '}</span>
+                                {formatFullCustomerAddress(shop.address, isHi)}
+                              </span>
+                            </div>
+                            {shop.contactEnabled !== false && (() => {
+                              const shopPhone = formatCustomerPhone(shop, isHi);
+                              if (!shopPhone.hasPhone) return null;
+                              return (
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums font-semibold">
+                                  <span className="inline-flex items-center gap-1 text-slate-900">
+                                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                    <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {shopPhone.display}</span>
+                                  </span>
+                                  {shopPhone.hasWhatsapp && (
+                                    <span className="inline-flex items-center gap-1 text-emerald-800">
+                                      <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                      <span>WhatsApp: {shopPhone.whatsappDisplay}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                           {shop.shopProfile?.deliveryArea && (
                             <p className="text-xs text-slate-500 mt-1">

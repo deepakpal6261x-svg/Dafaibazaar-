@@ -8,6 +8,7 @@ import {
   Clock,
   Map,
   MapPin,
+  MessageCircle,
   Minus,
   Phone,
   Plus,
@@ -43,6 +44,7 @@ import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
 import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
+import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { isIndicLanguage, t } from '../utils/i18n';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
@@ -902,14 +904,40 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </div>
           ) : (
             <form onSubmit={handleConfirmBooking} className="space-y-4">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm">
-                <div className="font-bold text-slate-900">
-                  {bookingProvider.serviceProfile?.serviceTitle || bookingProvider.name}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-slate-900">
+                    {bookingProvider.serviceProfile?.serviceTitle || bookingProvider.name}
+                  </div>
+                  <div className="font-mono font-bold text-emerald-800">
+                    ₹{bookingProvider.serviceProfile?.rateAmount || 100}
+                  </div>
                 </div>
-                <div className="text-xs text-slate-600 mt-0.5">
-                  {bookingProvider.name} · {bookingProvider.address.village} · ₹
-                  {bookingProvider.serviceProfile?.rateAmount || 100}
+                <div className="text-xs font-medium text-slate-700">
+                  {isHi ? `सेवा प्रदाता: ${bookingProvider.name}` : `Provider: ${bookingProvider.name}`}
                 </div>
+                <div className="flex items-start gap-1.5 text-xs text-slate-600">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>{formatFullCustomerAddress(bookingProvider.address, isHi)}</span>
+                </div>
+                {bookingProvider.contactEnabled !== false && (() => {
+                  const provPhone = formatCustomerPhone(bookingProvider, isHi);
+                  if (!provPhone.hasPhone) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums font-semibold pt-0.5">
+                      <span className="inline-flex items-center gap-1 text-slate-900">
+                        <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {provPhone.display}</span>
+                      </span>
+                      {provPhone.hasWhatsapp && (
+                        <span className="inline-flex items-center gap-1 text-emerald-800">
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>WhatsApp: {provPhone.whatsappDisplay}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>
@@ -985,8 +1013,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                       payeeUpiId={bookingProvider.serviceProfile?.publicUpiId}
                       payeeQrImage={bookingProvider.serviceProfile?.publicQrImage}
                       transactionNote={`DafaiBazaar Service ${bookingProvider.name}`}
-                      missingUpiHintHi="सेवा प्रदाता का QR अपलोड नहीं है — ऊपर 'QR स्कैनर खोलें' से प्रदाता का QR स्कैन कर भुगतान करें और नीचे 12-अंक का UTR सबमिट करें।"
-                      missingUpiHintEn="Provider QR is not uploaded yet — use 'Open QR Scanner' above to scan their QR, pay, and submit your 12-digit UTR below."
+                      missingUpiHintHi="सेवा प्रदाता का भुगतान QR कोड अभी अपलोड नहीं है — प्रदाता से संपर्क कर भुगतान करें और नीचे 12-अंक का UTR सबमिट करें।"
+                      missingUpiHintEn="Provider payment QR code is not uploaded yet — contact the provider to pay and submit your 12-digit UTR below."
                     />
                     <div className="pt-2 border-t border-emerald-200/70 space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -1157,18 +1185,39 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-700">
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
-                  {selectedProvider.address.village}, {selectedProvider.address.district}
-                  {selectedProvider.address.state ? `, ${selectedProvider.address.state}` : ''}
-                  {selectedProvider.address.pincode ? ` (${selectedProvider.address.pincode})` : ''}
-                </span>
-                {distanceKm !== null && (
-                  <span className="font-mono tabular-nums font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg text-xs">
-                    {formatHomeDistanceLabel(distanceKm, lang)}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-sm text-slate-700">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span className="inline-flex items-start gap-1.5">
+                    <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <span>
+                      <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Full Address: '}</span>
+                      {formatFullCustomerAddress(selectedProvider.address, isHi)}
+                    </span>
                   </span>
-                )}
+                  {distanceKm !== null && (
+                    <span className="font-mono tabular-nums font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-lg text-xs shrink-0">
+                      {formatHomeDistanceLabel(distanceKm, lang)}
+                    </span>
+                  )}
+                </div>
+                {selectedProvider.contactEnabled !== false && (() => {
+                  const provPhone = formatCustomerPhone(selectedProvider, isHi);
+                  if (!provPhone.hasPhone) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums font-semibold">
+                      <span className="inline-flex items-center gap-1.5 text-slate-900">
+                        <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {provPhone.display}</span>
+                      </span>
+                      {provPhone.hasWhatsapp && (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-800">
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>WhatsApp: {provPhone.whatsappDisplay}</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-4 text-sm">

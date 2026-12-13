@@ -137,7 +137,6 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
   const [boysSalonSubLabels, setBoysSalonSubLabels] = useState<string[]>([BOYS_SALON_SUB_OPTIONS[0].labelHi]);
   const [shopSubLabels, setShopSubLabels] = useState<string[]>([]);
   const [aadhaarPhoto, setAadhaarPhoto] = useState('');
-  const [upiId, setUpiId] = useState(user.bankUpi?.upiId || '');
   const [qrImage, setQrImage] = useState(user.bankUpi?.qrImage || '');
   const [currentPin, setCurrentPin] = useState('');
   const [showPin, setShowPin] = useState(false);
@@ -242,10 +241,15 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
             : undefined,
           privateDocs: allowAadhaarPhoto && aadhaarPhoto ? { aadhaarPhoto } : undefined,
           bankUpi:
-            upiId.trim() || qrImage
+            qrImage || user.bankUpi?.upiId || user.bankUpi?.accountNumber
               ? {
-                  accountHolder: user.name,
-                  upiId: upiId.trim(),
+                  accountHolder: user.bankUpi?.accountHolder || user.name,
+                  bankName: user.bankUpi?.bankName,
+                  accountNumber: user.bankUpi?.accountNumber,
+                  ifsc: user.bankUpi?.ifsc,
+                  branchName: user.bankUpi?.branchName,
+                  notes: user.bankUpi?.notes,
+                  upiId: user.bankUpi?.upiId,
                   qrImage: qrImage || undefined,
                 }
               : undefined,
@@ -673,50 +677,41 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
             </div>
           )}
 
-          {/* Optional UPI ID & Payment Scanner (QR Code) Photo */}
+          {/* Optional Payment QR Code Photo Only */}
           <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5">
             <div className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
               <QrCode className="w-4 h-4 text-emerald-700" />
               <span>
                 {isHi
-                  ? 'भुगतान के लिए UPI ID व पेमेंट स्कैनर (QR) फ़ोटो अपलोड / अपडेट करें'
-                  : 'Upload / Update UPI ID & Payment Scanner (QR) Photo'}
+                  ? 'भुगतान के लिए QR कोड फ़ोटो अपलोड / अपडेट करें'
+                  : 'Upload / Update Payment QR Code Photo'}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex items-center gap-2">
               <input
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                placeholder={isHi ? 'अपनी UPI ID (Paytm / PhonePe / GPay)' : 'Your UPI ID'}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono"
+                type="file"
+                accept="image/*"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setQrImage(await compressImage(f, 700));
+                }}
+                className="block w-full text-xs text-slate-600 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-800 file:font-semibold"
               />
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (f) setQrImage(await compressImage(f, 700));
-                  }}
-                  className="block w-full text-xs text-slate-600 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:text-emerald-800 file:font-semibold"
-                />
-                {qrImage && (
-                  <button
-                    type="button"
-                    onClick={() => setQrImage('')}
-                    className="text-xs text-red-700 font-semibold cursor-pointer shrink-0"
-                  >
-                    {isHi ? 'हटाएँ' : 'Clear'}
-                  </button>
-                )}
-              </div>
+              {qrImage && (
+                <button
+                  type="button"
+                  onClick={() => setQrImage('')}
+                  className="text-xs text-red-700 font-semibold cursor-pointer shrink-0"
+                >
+                  {isHi ? 'हटाएँ' : 'Clear'}
+                </button>
+              )}
             </div>
             {qrImage && (
               <img
                 src={qrImage}
-                alt="Payment QR Scanner"
-                className="w-24 h-24 object-contain rounded-xl border border-slate-200 p-1 bg-white"
+                alt="Payment QR Code"
+                className="w-36 h-36 object-contain rounded-xl border border-slate-200 p-1.5 bg-white"
               />
             )}
           </div>

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Camera, CheckCircle2, Download, QrCode, X } from 'lucide-react';
+import { Download, QrCode } from 'lucide-react';
 import type { Language } from '../types';
 
 export type UpiAppChoice = 'QR / UTR';
@@ -173,24 +173,6 @@ async function triggerDirectQrDownload(src: string, fileName: string): Promise<v
   }
 }
 
-function formatScannedQrSummary(rawValue: string): { payee?: string; upiId?: string; raw: string } {
-  const trimmed = rawValue.trim();
-  if (/^upi:\/\/pay\?/i.test(trimmed)) {
-    try {
-      const queryPart = trimmed.split('?')[1] || '';
-      const params = new URLSearchParams(queryPart);
-      return {
-        payee: params.get('pn') || undefined,
-        upiId: params.get('pa') || undefined,
-        raw: trimmed,
-      };
-    } catch {
-      return { raw: trimmed };
-    }
-  }
-  return { raw: trimmed };
-}
-
 export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
   lang,
   amount,
@@ -203,13 +185,6 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
 }) => {
   const isHi = lang !== 'en';
   const [generatedQrUrl, setGeneratedQrUrl] = useState<string>('');
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerStatus, setScannerStatus] = useState<'idle' | 'starting' | 'active' | 'denied' | 'unsupported'>('idle');
-  const [scannedInfo, setScannedInfo] = useState<{ payee?: string; upiId?: string; raw: string } | null>(null);
-
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const scanTimerRef = useRef<number | null>(null);
 
   const cleanUpi = (payeeUpiId || '').trim();
   const cleanPayee = (payeeName || 'Mr Deepak Pal').trim();
@@ -242,104 +217,6 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
     };
   }, [uploadedQr, upiPayload]);
 
-  const stopCameraScanner = () => {
-    if (scanTimerRef.current !== null) {
-      window.clearInterval(scanTimerRef.current);
-      scanTimerRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      stopCameraScanner();
-    };
-  }, []);
-
-  const handleOpenScanner = async () => {
-    if (scannerOpen) {
-      stopCameraScanner();
-      setScannerOpen(false);
-      setScannerStatus('idle');
-      return;
-    }
-
-    setScannerOpen(true);
-    setScannedInfo(null);
-
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      setScannerStatus('unsupported');
-      return;
-    }
-
-    setScannerStatus('starting');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      setScannerStatus('active');
-
-      // Attach stream once the video node is rendered
-      window.setTimeout(() => {
-        if (videoRef.current && streamRef.current) {
-          videoRef.current.srcObject = streamRef.current;
-          void videoRef.current.play().catch(() => undefined);
-        }
-      }, 60);
-
-      // Use native BarcodeDetector when available for live QR reading
-      const BarcodeDetectorCtor = (window as unknown as {
-        BarcodeDetector?: new (options?: { formats?: string[] }) => {
-          detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
-        };
-      }).BarcodeDetector;
-
-      if (BarcodeDetectorCtor) {
-        try {
-          const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
-          scanTimerRef.current = window.setInterval(async () => {
-            if (!videoRef.current || videoRef.current.readyState < 2) return;
-            try {
-              const codes = await detector.detect(videoRef.current);
-              const firstValue = codes?.[0]?.rawValue?.trim();
-              if (firstValue) {
-                setScannedInfo(formatScannedQrSummary(firstValue));
-                stopCameraScanner();
-                setScannerStatus('idle');
-              }
-            } catch {
-              // Ignore per-frame detection errors
-            }
-          }, 450);
-        } catch {
-          // Camera preview stays live even if BarcodeDetector init fails
-        }
-      }
-    } catch {
-      // Camera permission denied or unavailable — never block QR payment flow
-      stopCameraScanner();
-      setScannerStatus('denied');
-    }
-  };
-
-  const handleCloseScanner = () => {
-    stopCameraScanner();
-    setScannerOpen(false);
-    setScannerStatus('idle');
-  };
-
   const effectiveQrSrc = uploadedQr || generatedQrUrl;
   const qrFileName = `DafaiBazaar-QR-${formattedAmount || 'pay'}.png`;
 
@@ -350,127 +227,28 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Header + Action Buttons (QR Code & QR Scanner only) */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-          <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span>
-            {isHi
-              ? 'QR कोड स्कैन करें या स्क्रीनशॉट लें'
-              : 'Scan QR Code or Take Screenshot'}
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleOpenScanner}
-          className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-            scannerOpen
-              ? 'bg-slate-900 text-white border-slate-900'
-              : 'bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-50'
-          }`}
-        >
-          {scannerOpen ? <X className="w-3.5 h-3.5" /> : <Camera className="w-3.5 h-3.5" />}
-          <span>
-            {scannerOpen
-              ? isHi
-                ? 'स्कैनर बंद करें'
-                : 'Close Scanner'
-              : isHi
-              ? 'QR स्कैनर खोलें'
-              : 'Open QR Scanner'}
-          </span>
-        </button>
+      <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+        <QrCode className="w-4 h-4 text-emerald-700 shrink-0" />
+        <span>
+          {isHi
+            ? 'भुगतान QR कोड — स्क्रीनशॉट लेकर भुगतान करें'
+            : 'Payment QR Code — Take Screenshot & Pay'}
+        </span>
       </div>
 
-      {/* Non-blocking Camera QR Scanner Drawer */}
-      {scannerOpen && (
-        <div className="rounded-xl bg-white border border-slate-200 p-3 space-y-2.5">
-          {(scannerStatus === 'starting' || scannerStatus === 'active') && (
-            <div className="space-y-2">
-              <div className="relative w-full max-w-[300px] mx-auto aspect-square rounded-xl overflow-hidden bg-slate-950 border-2 border-emerald-600">
-                <video
-                  ref={videoRef}
-                  playsInline
-                  muted
-                  autoPlay
-                  className="w-full h-full object-cover"
-                />
-                <div className="pointer-events-none absolute inset-6 border-2 border-emerald-400/90 rounded-xl" />
-              </div>
-              <p className="text-[11px] text-center text-slate-600">
-                {isHi
-                  ? 'कैमरे को भुगतान QR कोड के सामने रखें। भुगतान करने के बाद नीचे 12-अंक का UTR नंबर भरें।'
-                  : 'Point camera at the payment QR code. After paying, enter the 12-digit UTR below.'}
-              </p>
-            </div>
-          )}
-
-          {(scannerStatus === 'denied' || scannerStatus === 'unsupported') && (
-            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
-              <div className="font-semibold">
-                {isHi
-                  ? 'कैमरा एक्सेस उपलब्ध नहीं है या अस्वीकृत किया गया'
-                  : 'Camera access unavailable or denied'}
-              </div>
-              <p className="text-[11px] leading-relaxed text-amber-900">
-                {isHi
-                  ? 'कोई समस्या नहीं — नीचे दिया गया QR कोड पूरी तरह साफ दिख रहा है। इसका स्क्रीनशॉट लें या QR सेव करके भुगतान करें और नीचे 12-अंक का UTR नंबर दर्ज करें।'
-                  : 'No problem — the QR code below remains clearly visible. Take a screenshot or save the QR to pay, then enter your 12-digit UTR below.'}
-              </p>
-              <button
-                type="button"
-                onClick={handleCloseScanner}
-                className="text-[11px] font-bold text-emerald-800 underline cursor-pointer"
-              >
-                {isHi ? 'ठीक है, QR कोड से आगे बढ़ें' : 'OK, continue with QR code'}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Scanned QR Result Notice */}
-      {scannedInfo && (
-        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 flex items-start gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-          <div className="min-w-0">
-            <div className="font-bold">
-              {isHi ? 'QR कोड स्कैन हो गया' : 'QR Code Scanned'}
-            </div>
-            {scannedInfo.payee && (
-              <div className="text-[11px] text-emerald-900">
-                {isHi ? 'नाम: ' : 'Payee: '}
-                <span className="font-semibold">{scannedInfo.payee}</span>
-              </div>
-            )}
-            {scannedInfo.upiId && (
-              <div className="text-[11px] font-mono text-emerald-900 break-all">
-                UPI: {scannedInfo.upiId}
-              </div>
-            )}
-            {!scannedInfo.upiId && (
-              <div className="text-[11px] font-mono text-emerald-900 break-all">
-                {scannedInfo.raw}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Always-Visible Clean QR Code Card (Optimized for Screenshot & Scanning) */}
       {effectiveQrSrc ? (
-        <div className="p-3 sm:p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="font-bold text-slate-900 truncate">{cleanPayee}</div>
+        <div className="p-4 sm:p-5 rounded-2xl bg-white border-2 border-emerald-200 shadow-xs space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+            <div className="text-sm font-bold text-slate-900 truncate">{cleanPayee}</div>
             {formattedAmount > 0 && (
-              <span className="font-mono tabular-nums font-bold text-emerald-800 text-sm">
+              <span className="font-mono tabular-nums font-extrabold text-emerald-800 text-base sm:text-lg">
                 ₹{formattedAmount}
               </span>
             )}
           </div>
 
-          <div className="w-full max-w-[280px] mx-auto rounded-2xl bg-white p-2.5 border-2 border-slate-200 shadow-xs">
+          {/* Large, High-Contrast QR Code Optimized for Easy Screenshot */}
+          <div className="w-full max-w-[360px] mx-auto rounded-2xl bg-white p-3 sm:p-4 border-2 border-slate-200">
             <img
               src={effectiveQrSrc}
               alt={isHi ? 'भुगतान QR कोड' : 'Payment QR Code'}
@@ -479,30 +257,30 @@ export const UpiAppSelector: React.FC<UpiAppSelectorProps> = ({
             />
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1">
-            <p className="text-[11px] text-slate-600 text-center sm:text-left leading-relaxed">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pt-1">
+            <p className="text-xs text-slate-700 text-center sm:text-left leading-relaxed font-medium">
               {isHi
-                ? 'इस QR कोड का स्क्रीनशॉट लें या स्कैन करके भुगतान करें, फिर नीचे 12-अंक का UTR नंबर सबमिट करें।'
-                : 'Take a screenshot or scan this QR code to pay, then submit the 12-digit UTR below.'}
+                ? 'इस बड़े QR कोड का स्क्रीनशॉट लें या सेव करके भुगतान करें, फिर नीचे 12-अंक का UTR नंबर सबमिट करें।'
+                : 'Take a screenshot or save this QR code to pay, then submit the 12-digit UTR number below.'}
             </p>
             <button
               type="button"
               onClick={handleQrSave}
-              className="min-h-[36px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-4 h-4" />
               <span>{isHi ? 'QR सेव करें' : 'Save QR'}</span>
             </button>
           </div>
         </div>
       ) : (
-        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
           <p className="text-xs text-amber-900 leading-relaxed">
             {isHi
               ? missingUpiHintHi ||
-                'अभी प्राप्तकर्ता का QR कोड अपलोड नहीं है। आप ऊपर "QR स्कैनर खोलें" से दुकान/प्रदाता का QR स्कैन कर भुगतान करें और नीचे 12-अंक का UTR नंबर सबमिट करें।'
+                'अभी प्राप्तकर्ता का QR कोड अपलोड नहीं है। कृपया दुकानदार/प्रदाता से सीधे संपर्क करें या नकद भुगतान चुनें।'
               : missingUpiHintEn ||
-                'Payee QR code is not uploaded yet. Use "Open QR Scanner" above to scan their QR, pay, and submit the 12-digit UTR below.'}
+                'Payee QR code is not uploaded yet. Please contact the shopkeeper/provider directly or choose cash payment.'}
           </p>
         </div>
       )}

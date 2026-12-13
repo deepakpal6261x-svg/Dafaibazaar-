@@ -108,13 +108,6 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   // Master Admin's own Bank Account + UPI + QR state
   const [isEditingBank, setIsEditingBank] = useState(false);
   const [showFullAccNo, setShowFullAccNo] = useState(false);
-  const [bankHolder, setBankHolder] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [bankAccNo, setBankAccNo] = useState('');
-  const [bankIfsc, setBankIfsc] = useState('');
-  const [bankBranch, setBankBranch] = useState('');
-  const [bankNotes, setBankNotes] = useState('');
-  const [bankUpiId, setBankUpiId] = useState('');
   const [bankQrImage, setBankQrImage] = useState('');
   const [savingBank, setSavingBank] = useState(false);
   const [bankError, setBankError] = useState<string | null>(null);
@@ -122,7 +115,7 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   // Master Admin Direct Payment Received entry form
   const [recPayerName, setRecPayerName] = useState('');
   const [recAmount, setRecAmount] = useState('');
-  const [recMethod, setRecMethod] = useState('UPI');
+  const [recMethod, setRecMethod] = useState('QR / UTR');
   const [recRefNo, setRecRefNo] = useState('');
   const [recNote, setRecNote] = useState('');
   const [savingReceipt, setSavingReceipt] = useState(false);
@@ -148,13 +141,6 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   const [subAdminPin, setSubAdminPin] = useState('');
 
   const syncBankForm = (bank?: BankUpiDetails | null) => {
-    setBankHolder(bank?.accountHolder || '');
-    setBankName(bank?.bankName || '');
-    setBankAccNo(bank?.accountNumber || '');
-    setBankIfsc(bank?.ifsc || '');
-    setBankBranch(bank?.branchName || '');
-    setBankNotes(bank?.notes || '');
-    setBankUpiId(bank?.upiId || '');
     setBankQrImage(bank?.qrImage || '');
   };
 
@@ -167,7 +153,11 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
       setDefaultFee(String(res.subscriptionConfig.defaultMonthlyFee));
       setCatFees(res.subscriptionConfig.categoryFees || {});
       syncBankForm(res.masterAdminBank);
-      if (!res.masterAdminBank?.accountNumber && !res.masterAdminBank?.upiId) {
+      if (
+        !res.masterAdminBank?.qrImage &&
+        !res.masterAdminBank?.accountNumber &&
+        !res.masterAdminBank?.upiId
+      ) {
         setIsEditingBank(true);
       }
     } catch (err: any) {
@@ -455,6 +445,15 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
   const handleSaveMasterBank = async (e: React.FormEvent) => {
     e.preventDefault();
     setBankError(null);
+    const existing = data?.masterAdminBank;
+    if (!bankQrImage && !existing?.accountNumber && !existing?.upiId) {
+      setBankError(
+        isHi
+          ? 'कृपया पहले अपना भुगतान QR कोड इमेज अपलोड करें।'
+          : 'Please upload your payment QR code image first.'
+      );
+      return;
+    }
     setSavingBank(true);
     try {
       const res = await apiRequest<{ masterAdminBank: BankUpiDetails; auditLogs: AuditLogEntry[] }>(
@@ -462,13 +461,13 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
         {
           method: 'PUT',
           body: {
-            accountHolder: bankHolder.trim(),
-            bankName: bankName.trim(),
-            accountNumber: bankAccNo.replace(/\s+/g, '').trim(),
-            ifsc: bankIfsc.trim().toUpperCase(),
-            branchName: bankBranch.trim(),
-            notes: bankNotes.trim(),
-            upiId: bankUpiId.trim(),
+            accountHolder: existing?.accountHolder || '',
+            bankName: existing?.bankName || '',
+            accountNumber: existing?.accountNumber || '',
+            ifsc: existing?.ifsc || '',
+            branchName: existing?.branchName || '',
+            notes: existing?.notes || '',
+            upiId: existing?.upiId || '',
             qrImage: bankQrImage,
           },
         }
@@ -482,8 +481,8 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
       setIsEditingBank(false);
       setFeedback(
         isHi
-          ? 'Master Admin का बैंक खाता सुरक्षित रूप से सेव हो गया है और Audit Log में रिकॉर्ड दर्ज किया गया है।'
-          : 'Master Admin bank account saved and recorded in the Audit Log.'
+          ? 'Master Admin का भुगतान QR कोड सुरक्षित रूप से सेव हो गया है और Audit Log में रिकॉर्ड दर्ज किया गया है।'
+          : 'Master Admin payment QR code saved and recorded in the Audit Log.'
       );
     } catch (err: any) {
       setBankError(err.message);
@@ -832,17 +831,20 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
           {/* 2. MASTER ADMIN OWN BANK ACCOUNT / UPI / QR + RECEIVED PAYMENTS RECORD */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-7 space-y-5">
-              {/* Saved Bank Account / UPI Summary Card */}
-              {(data.masterAdminBank?.accountNumber || data.masterAdminBank?.upiId) && !isEditingBank ? (
+              {/* Saved Master Admin Payment QR Summary Card */}
+              {(data.masterAdminBank?.qrImage ||
+                data.masterAdminBank?.accountNumber ||
+                data.masterAdminBank?.upiId) &&
+              !isEditingBank ? (
                 <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
                     <div className="flex items-center gap-3">
                       <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
-                        <Landmark className="w-6 h-6" />
+                        <QrCode className="w-6 h-6" />
                       </div>
                       <div>
                         <h2 className="text-lg font-bold text-slate-900">
-                          {isHi ? 'मेरा सहेजा गया बैंक खाता व UPI' : 'Saved Master Admin Bank & UPI'}
+                          {isHi ? 'मेरा सहेजा गया भुगतान QR कोड' : 'Saved Master Admin Payment QR Code'}
                         </h2>
                         <p className="text-xs text-slate-500">
                           {isHi ? 'अंतिम अपडेट: ' : 'Last updated: '}
@@ -862,120 +864,75 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                       className="min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                     >
                       <Edit3 className="w-4 h-4" />
-                      <span>{isHi ? 'बैंक खाता / UPI बदलें' : 'Change Bank / UPI'}</span>
+                      <span>{isHi ? 'QR कोड बदलें' : 'Change QR Code'}</span>
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                    {data.masterAdminBank.accountHolder && (
-                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-xs text-slate-500">
-                          {isHi ? 'अकाउंट होल्डर का नाम' : 'Account Holder Name'}
-                        </div>
-                        <div className="font-bold text-slate-900 mt-0.5">
-                          {data.masterAdminBank.accountHolder}
-                        </div>
-                      </div>
-                    )}
-
-                    {data.masterAdminBank.bankName && (
-                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-xs text-slate-500">
-                          {isHi ? 'बैंक का नाम' : 'Bank Name'}
-                        </div>
-                        <div className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                          <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                          <span>{data.masterAdminBank.bankName}</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {data.masterAdminBank.accountNumber && (
-                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-xs text-slate-500 flex items-center justify-between">
-                          <span>{isHi ? 'खाता नंबर (Account Number)' : 'Account Number'}</span>
-                          <button
-                            type="button"
-                            onClick={() => setShowFullAccNo((v) => !v)}
-                            className="text-emerald-800 hover:text-emerald-950 inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
-                          >
-                            {showFullAccNo ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            <span>{showFullAccNo ? (isHi ? 'छिपाएँ' : 'Hide') : (isHi ? 'दिखाएँ' : 'Show')}</span>
-                          </button>
-                        </div>
-                        <div className="font-mono tabular-nums font-bold text-slate-900 mt-0.5">
-                          {showFullAccNo
-                            ? data.masterAdminBank.accountNumber
-                            : `${'•'.repeat(Math.max(4, (data.masterAdminBank.accountNumber || '').length - 4))}${(data.masterAdminBank.accountNumber || '').slice(-4)}`}
-                        </div>
-                      </div>
-                    )}
-
-                    {data.masterAdminBank.ifsc && (
-                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-xs text-slate-500">
-                          {isHi ? 'IFSC कोड' : 'IFSC Code'}
-                        </div>
-                        <div className="font-mono font-bold text-slate-900 mt-0.5">
-                          {data.masterAdminBank.ifsc}
-                        </div>
-                      </div>
-                    )}
-
-                    {data.masterAdminBank.branchName && (
-                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-xs text-slate-500">
-                          {isHi ? 'शाखा (Branch)' : 'Branch'}
-                        </div>
-                        <div className="font-semibold text-slate-900 mt-0.5">
-                          {data.masterAdminBank.branchName}
-                        </div>
-                      </div>
-                    )}
-
-                    {data.masterAdminBank.upiId && (
-                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                        <div className="text-xs text-emerald-800 font-medium">UPI ID</div>
-                        <div className="font-mono font-bold text-emerald-950 mt-0.5">
-                          {data.masterAdminBank.upiId}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {data.masterAdminBank.notes && (
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                      <span className="font-semibold text-slate-900">
-                        {isHi ? 'शाखा / नोट्स: ' : 'Notes: '}
-                      </span>
-                      {data.masterAdminBank.notes}
-                    </div>
-                  )}
-
-                  {data.masterAdminBank.qrImage && (
-                    <div className="pt-2 border-t border-slate-100 flex items-center gap-4">
+                  {data.masterAdminBank.qrImage ? (
+                    <div className="flex flex-col sm:flex-row items-center gap-5">
                       <img
                         src={data.masterAdminBank.qrImage}
-                        alt="Master Admin UPI QR"
+                        alt="Master Admin Payment QR"
                         referrerPolicy="no-referrer"
-                        className="w-36 h-36 rounded-xl object-contain bg-white border border-slate-200 p-2"
+                        className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl object-contain bg-white border-2 border-slate-200 p-2.5 shrink-0"
                       />
-                      <div className="text-xs text-slate-600 space-y-1">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                      <div className="text-xs text-slate-600 space-y-1.5 text-center sm:text-left">
+                        <div className="font-bold text-slate-900 text-sm flex items-center justify-center sm:justify-start gap-1.5">
                           <QrCode className="w-4 h-4 text-emerald-700" />
-                          <span>{isHi ? 'सहेजा गया UPI QR कोड' : 'Saved UPI QR Code'}</span>
+                          <span>{isHi ? 'सक्रिय भुगतान QR कोड' : 'Active Payment QR Code'}</span>
                         </div>
                         <p>
                           {isHi
-                            ? 'केवल Master Admin ही अपना बैंक/UPI/QR जोड़ या बदल सकते हैं।'
-                            : 'Only Master Admin can view, add, or change this Bank/UPI/QR.'}
+                            ? 'यही QR कोड सदस्यता भुगतान स्क्रीन पर सभी कर्मचारियों को बड़े और स्पष्ट रूप में दिखता है।'
+                            : 'This QR code is shown large and clear on the subscription payment screen.'}
                         </p>
                       </div>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                      {isHi
+                        ? 'अभी कोई QR कोड इमेज अपलोड नहीं है — ऊपर "QR कोड बदलें" दबाकर अपना भुगतान QR अपलोड करें।'
+                        : 'No QR code image uploaded yet — click "Change QR Code" above to upload your payment QR.'}
+                    </div>
+                  )}
+
+                  {/* Read-only preservation of any previously saved legacy details */}
+                  {(data.masterAdminBank.accountNumber || data.masterAdminBank.upiId) && (
+                    <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      {data.masterAdminBank.accountNumber && (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                          <div className="text-slate-500 flex items-center justify-between">
+                            <span>{isHi ? 'पूर्व सहेजा गया खाता' : 'Previously Saved A/C'}</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowFullAccNo((v) => !v)}
+                              className="text-emerald-800 inline-flex items-center gap-1 font-semibold cursor-pointer"
+                            >
+                              {showFullAccNo ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              <span>{showFullAccNo ? (isHi ? 'छिपाएँ' : 'Hide') : (isHi ? 'दिखाएँ' : 'Show')}</span>
+                            </button>
+                          </div>
+                          <div className="font-mono font-bold text-slate-900 mt-0.5">
+                            {showFullAccNo
+                              ? data.masterAdminBank.accountNumber
+                              : `${'•'.repeat(Math.max(4, (data.masterAdminBank.accountNumber || '').length - 4))}${(data.masterAdminBank.accountNumber || '').slice(-4)}`}
+                          </div>
+                        </div>
+                      )}
+                      {data.masterAdminBank.bankName && (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                          <div className="text-slate-500">{isHi ? 'बैंक' : 'Bank'}</div>
+                          <div className="font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <span>{data.masterAdminBank.bankName}</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               ) : (
-                /* Add / Edit Master Admin Bank Account / UPI Form */
+                /* Add / Edit Master Admin Payment QR Code Form (QR Upload Only) */
                 <form
                   onSubmit={handleSaveMasterBank}
                   className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4"
@@ -985,22 +942,24 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                       <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                         <Landmark className="w-5 h-5 text-emerald-700" />
                         <span>
-                          {data.masterAdminBank?.accountNumber || data.masterAdminBank?.upiId
+                          {data.masterAdminBank?.qrImage
                             ? isHi
-                              ? 'Master Admin बैंक खाता / UPI बदलें'
-                              : 'Change Master Admin Bank / UPI'
+                              ? 'Master Admin भुगतान QR कोड बदलें'
+                              : 'Change Master Admin Payment QR Code'
                             : isHi
-                            ? 'Master Admin बैंक खाता / UPI जोड़ें'
-                            : 'Add Master Admin Bank / UPI'}
+                            ? 'Master Admin भुगतान QR कोड अपलोड करें'
+                            : 'Upload Master Admin Payment QR Code'}
                         </span>
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {isHi
-                          ? 'आप अपना बैंक खाता, UPI ID व QR कोड जोड़ या बदल सकते हैं — हर बदलाव Audit Log में दर्ज होगा।'
-                          : 'Add or change your Bank Account, UPI ID & QR code — all updates are saved in the Audit Log.'}
+                          ? 'केवल अपना भुगतान QR कोड इमेज अपलोड और सेव करें — हर बदलाव Audit Log में दर्ज होगा।'
+                          : 'Upload and save only your payment QR code image — all updates are recorded in the Audit Log.'}
                       </p>
                     </div>
-                    {(data.masterAdminBank?.accountNumber || data.masterAdminBank?.upiId) && (
+                    {(data.masterAdminBank?.qrImage ||
+                      data.masterAdminBank?.accountNumber ||
+                      data.masterAdminBank?.upiId) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1015,113 +974,29 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'अकाउंट होल्डर का नाम' : 'Account Holder Name'}
-                      </label>
-                      <input
-                        type="text"
-                        value={bankHolder}
-                        onChange={(e) => setBankHolder(e.target.value)}
-                        placeholder={isHi ? 'अकाउंट होल्डर का असली नाम लिखें' : 'Enter account holder name'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'बैंक का नाम' : 'Bank Name'}
-                      </label>
-                      <input
-                        type="text"
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        placeholder={isHi ? 'अपने बैंक का नाम लिखें' : 'Enter bank name'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'खाता नंबर (Account Number)' : 'Account Number'}
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={20}
-                        value={bankAccNo}
-                        onChange={(e) => setBankAccNo(e.target.value.replace(/\D/g, ''))}
-                        placeholder={isHi ? '6 से 20 अंकों का खाता नंबर' : '6–20 digit account number'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'IFSC कोड (11 अक्षर)' : 'IFSC Code (11 chars)'}
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={11}
-                        value={bankIfsc}
-                        onChange={(e) => setBankIfsc(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                        placeholder={isHi ? '11 अक्षरों का IFSC कोड' : '11-character IFSC code'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono uppercase"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'शाखा का नाम (Branch)' : 'Branch Name'}
-                      </label>
-                      <input
-                        type="text"
-                        value={bankBranch}
-                        onChange={(e) => setBankBranch(e.target.value)}
-                        placeholder={isHi ? 'अपनी बैंक शाखा का नाम लिखें' : 'Enter bank branch name'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {isHi ? 'UPI ID' : 'UPI ID'}
-                      </label>
-                      <input
-                        type="text"
-                        value={bankUpiId}
-                        onChange={(e) => setBankUpiId(e.target.value)}
-                        placeholder={isHi ? 'अपनी UPI ID लिखें' : 'Enter your UPI ID'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {isHi ? 'नोट्स / विवरण (वैकल्पिक)' : 'Notes / Remarks (Optional)'}
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={bankNotes}
-                      onChange={(e) => setBankNotes(e.target.value)}
-                      placeholder={isHi ? 'जैसे: सदस्यता व प्राप्ति रिकॉर्ड हेतु मुख्य खाता' : 'e.g. Primary subscription & receipt account'}
-                      className="w-full p-3 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-
-                  {/* Optional QR Code Image Upload */}
+                  {/* QR Code Image Upload Only */}
                   <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
                         <QrCode className="w-4 h-4 text-emerald-700" />
-                        <span>{isHi ? 'पेमेंट स्कैनर (UPI QR कोड) फ़ोटो अपलोड / अपडेट करें' : 'Upload / Update Payment Scanner (UPI QR) Photo'}</span>
+                        <span>
+                          {isHi
+                            ? 'भुगतान QR कोड फ़ोटो अपलोड / अपडेट करें'
+                            : 'Upload / Update Payment QR Code Image'}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <label className="min-h-[38px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer">
+                        <label className="min-h-[38px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer">
                           <Upload className="w-3.5 h-3.5 text-white" />
-                          <span>{bankQrImage ? (isHi ? 'QR फ़ोटो बदलें' : 'Update QR Photo') : (isHi ? 'QR फ़ोटो अपलोड करें' : 'Upload QR Photo')}</span>
+                          <span>
+                            {bankQrImage
+                              ? isHi
+                                ? 'QR फ़ोटो बदलें'
+                                : 'Change QR Photo'
+                              : isHi
+                              ? 'QR फ़ोटो अपलोड करें'
+                              : 'Upload QR Photo'}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
@@ -1141,12 +1016,14 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                       </div>
                     </div>
                     {bankQrImage && (
-                      <img
-                        src={bankQrImage}
-                        alt="Master Admin QR Preview"
-                        referrerPolicy="no-referrer"
-                        className="w-32 h-32 rounded-xl object-contain bg-white border border-slate-200 p-1.5"
-                      />
+                      <div className="flex justify-center pt-1">
+                        <img
+                          src={bankQrImage}
+                          alt="Master Admin QR Preview"
+                          referrerPolicy="no-referrer"
+                          className="w-56 h-56 rounded-2xl object-contain bg-white border-2 border-slate-200 p-2"
+                        />
+                      </div>
                     )}
                   </div>
 
@@ -1167,13 +1044,13 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
                         ? isHi
                           ? 'सेव हो रहा है...'
                           : 'Saving...'
-                        : data.masterAdminBank?.accountNumber || data.masterAdminBank?.upiId
+                        : data.masterAdminBank?.qrImage
                         ? isHi
-                          ? 'बदलाव सेव करें (Update Bank / UPI)'
-                          : 'Save Bank / UPI Changes'
+                          ? 'QR कोड बदलाव सेव करें'
+                          : 'Save QR Code Changes'
                         : isHi
-                        ? 'बैंक खाता / UPI सेव करें'
-                        : 'Save Bank / UPI'}
+                        ? 'QR कोड सेव करें'
+                        : 'Save QR Code'}
                     </span>
                   </button>
                 </form>
