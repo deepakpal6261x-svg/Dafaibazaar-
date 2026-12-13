@@ -44,7 +44,7 @@ import {
 } from '../utils/customerContact';
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { DeliveryShareActions } from './DeliveryShareActions';
-import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
+import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import type {
   EmployeeCategory,
   Language,
@@ -123,7 +123,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [showSubPayPanel, setShowSubPayPanel] = useState<boolean>(
     () => Boolean(isEmployee && !hasActiveSubscription)
   );
-  const [subUpiApp, setSubUpiApp] = useState<UpiAppChoice>('PhonePe');
   const [subUtr, setSubUtr] = useState('');
   const [subSubmitting, setSubSubmitting] = useState(false);
 
@@ -182,9 +181,10 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   // Manual Ledger Entry
   const [ledDirection, setLedDirection] = useState<'received' | 'sent'>('received');
-  const [ledMethod, setLedMethod] = useState<string>('PhonePe UPI');
+  const [ledMethod, setLedMethod] = useState<string>('QR / UTR');
   const [ledAmount, setLedAmount] = useState('');
   const [ledCounterparty, setLedCounterparty] = useState('');
+  const [ledUtr, setLedUtr] = useState('');
   const [ledNote, setLedNote] = useState('');
   const [savingLedger, setSavingLedger] = useState(false);
 
@@ -774,6 +774,15 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       setError(isHi ? 'कृपया सही राशि (₹1 या अधिक) लिखें' : 'Enter a valid positive amount');
       return;
     }
+    const cleanLedUtr = normalizeUtrValue(ledUtr);
+    if (ledMethod === 'QR / UTR' && !isValidUtr12(cleanLedUtr)) {
+      setError(
+        isHi
+          ? 'ऑनलाइन QR भुगतान के लिए कम से कम 12 अंकों/अक्षरों का मान्य UTR नंबर दर्ज करें।'
+          : 'Please enter a valid 12+ character UTR number for online QR payment.'
+      );
+      return;
+    }
     setSavingLedger(true);
     try {
       await apiRequest('/api/ledger', {
@@ -782,12 +791,14 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           direction: ledDirection,
           amount: cleanedAmt,
           method: ledMethod,
+          transactionId: ledMethod === 'QR / UTR' ? cleanLedUtr : undefined,
           counterparty: ledCounterparty.trim() || (isHi ? 'स्थानीय ग्राहक/पार्टनर' : 'Local party'),
           note: ledNote.trim(),
         },
       });
       setLedAmount('');
       setLedCounterparty('');
+      setLedUtr('');
       setLedNote('');
       setNotice(isHi ? `₹${cleanedAmt} का लेन-देन (${ledMethod}) सुरक्षित दर्ज हो गया।` : `₹${cleanedAmt} transaction (${ledMethod}) recorded.`);
       onRefreshAll();
@@ -800,13 +811,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const handleRecordSubscription = async (fee: number) => {
     setError(null);
-    const cleanUtr = subUtr.trim().replace(/\s+/g, '');
-    const digitCount = (cleanUtr.match(/\d/g) || []).length;
-    if (!/^[A-Za-z0-9]{10,24}$/.test(cleanUtr) || digitCount < 8) {
+    const cleanUtr = normalizeUtrValue(subUtr);
+    if (!isValidUtr12(cleanUtr, true)) {
       setError(
         isHi
-          ? 'कृपया भुगतान के बाद 10 से 24 अंकों/अक्षरों का मान्य UTR / Transaction ID दर्ज करें (कम से कम 8 अंक आवश्यक)।'
-          : 'Please enter a valid 10–24 character UTR / Transaction ID after payment (at least 8 digits required).'
+          ? 'कृपया भुगतान के बाद कम से कम 12 अंकों/अक्षरों का मान्य UTR नंबर दर्ज करें (कम से कम 8 अंक आवश्यक)।'
+          : 'Please enter a valid 12+ character UTR number after payment (at least 8 digits required).'
       );
       return;
     }
@@ -817,10 +827,10 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         body: {
           direction: 'subscription',
           amount: fee,
-          method: `${subUpiApp} UPI`,
+          method: 'QR / UTR',
           transactionId: cleanUtr,
           counterparty: subscriptionPayee?.accountHolder || 'Mr Deepak Pal',
-          note: `मासिक सदस्यता भुगतान (${subUpiApp} UPI · UTR: ${cleanUtr})`,
+          note: `मासिक सदस्यता भुगतान (QR · UTR: ${cleanUtr})`,
         },
       });
       onUserUpdated(res.user);
@@ -1462,8 +1472,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     ? 'भुगतान विकल्प बंद करें'
                     : 'Close Payment Panel'
                   : isHi
-                  ? `₹${effectiveMonthlyFee} सदस्यता भुगतान (Paytm · PhonePe · Google Pay)`
-                  : `Pay ₹${effectiveMonthlyFee} Subscription (Paytm · PhonePe · Google Pay)`}
+                  ? `₹${effectiveMonthlyFee} सदस्यता भुगतान (QR कोड + 12-अंक UTR)`
+                  : `Pay ₹${effectiveMonthlyFee} Subscription (QR Code + 12-Digit UTR)`}
               </button>
             )}
           </div>
@@ -1471,8 +1481,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           {!hasActiveSubscription && subscriptionConfig.mode === 'ON' && !user.subscriptionFreeOverride && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-medium leading-relaxed">
               {isHi
-                ? `नियम: जब तक आप ₹${effectiveMonthlyFee} का भुगतान करके नीचे मान्य UTR / Transaction ID दर्ज और पुष्ट नहीं करते, तब तक आपकी दुकान/सेवा ग्राहकों की लिस्टिंग में नहीं दिखेगी।`
-                : `Rule: Your shop/service remains hidden from customer listings until you pay ₹${effectiveMonthlyFee} and confirm a valid UTR / Transaction ID below.`}
+                ? `नियम: जब तक आप ₹${effectiveMonthlyFee} का भुगतान करके नीचे कम से कम 12 अंकों/अक्षरों का मान्य UTR नंबर सबमिट नहीं करते, तब तक आपकी दुकान/सेवा ग्राहकों की लिस्टिंग में नहीं दिखेगी।`
+                : `Rule: Your shop/service remains hidden from customer listings until you pay ₹${effectiveMonthlyFee} and submit a valid 12+ character UTR number below.`}
             </div>
           )}
 
@@ -1485,23 +1495,32 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 payeeUpiId={subscriptionPayee?.upiId || '6261921302@ptyes'}
                 payeeQrImage={subscriptionPayee?.qrImage}
                 transactionNote={`DafaiBazaar Subscription ${user.mobile}`}
-                selectedApp={subUpiApp}
-                onSelectApp={setSubUpiApp}
               />
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end pt-3 border-t border-slate-100">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    {isHi
-                      ? 'भुगतान के बाद मान्य UTR / Transaction ID भरें (सदस्यता पुष्टि के लिए आवश्यक)'
-                      : 'Enter valid UTR / Transaction ID after payment (Required to confirm)'}
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      {isHi
+                        ? 'भुगतान के बाद 12-अंक का UTR नंबर भरें *'
+                        : 'Enter 12-Digit UTR Number After Payment *'}
+                    </label>
+                    <span
+                      className={`text-[11px] font-mono font-bold ${
+                        isValidUtr12(subUtr, true) ? 'text-emerald-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {normalizeUtrValue(subUtr).length}/12
+                    </span>
+                  </div>
                   <input
                     type="text"
                     value={subUtr}
-                    onChange={(e) => setSubUtr(e.target.value)}
-                    placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono"
+                    onChange={(e) => setSubUtr(normalizeUtrValue(e.target.value))}
+                    minLength={12}
+                    maxLength={24}
+                    placeholder={isHi ? 'कम से कम 12 अंकों/अक्षरों का UTR लिखें' : 'Enter 12+ character UTR number'}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono tracking-wide"
                   />
                 </div>
                 <button
@@ -1512,11 +1531,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 >
                   {subSubmitting
                     ? isHi
-                      ? 'पुष्ट हो रहा है...'
-                      : 'Confirming...'
+                      ? 'सबमिट हो रहा है...'
+                      : 'Submitting...'
                     : isHi
-                    ? `UTR से सदस्यता पुष्ट करें (₹${effectiveMonthlyFee})`
-                    : `Confirm with UTR (₹${effectiveMonthlyFee})`}
+                    ? `UTR सबमिट करें (₹${effectiveMonthlyFee})`
+                    : `Submit UTR (₹${effectiveMonthlyFee})`}
                 </button>
               </div>
             </div>
@@ -2371,12 +2390,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       onChange={(e) => setLedMethod(e.target.value)}
                       className="min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm bg-white"
                     >
-                      <option value="PhonePe UPI">PhonePe UPI</option>
-                      <option value="Google Pay UPI">Google Pay UPI</option>
-                      <option value="Paytm UPI">Paytm UPI</option>
+                      <option value="QR / UTR">{isHi ? 'ऑनलाइन (QR / UTR)' : 'Online (QR / UTR)'}</option>
                       <option value="Cash">{isHi ? 'नकद (Cash)' : 'Cash'}</option>
-                      <option value="Bank Transfer">{isHi ? 'बैंक ट्रांसफर' : 'Bank Transfer'}</option>
-                      <option value="UPI / QR">UPI / QR</option>
                     </select>
                     <input
                       type="number"
@@ -2395,11 +2410,37 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     placeholder={isHi ? 'ग्राहक / दुकानदार / व्यक्ति का नाम' : 'Customer / Party Name'}
                     className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
                   />
+                  {ledMethod === 'QR / UTR' && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <label className="font-semibold text-slate-700">
+                          {isHi ? '12-अंक का UTR नंबर *' : '12-Digit UTR Number *'}
+                        </label>
+                        <span
+                          className={`font-mono font-bold ${
+                            isValidUtr12(ledUtr) ? 'text-emerald-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {normalizeUtrValue(ledUtr).length}/12
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        minLength={12}
+                        maxLength={24}
+                        value={ledUtr}
+                        onChange={(e) => setLedUtr(normalizeUtrValue(e.target.value))}
+                        placeholder={isHi ? 'कम से कम 12 अंकों/अक्षरों का UTR लिखें' : 'Enter 12+ character UTR number'}
+                        className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs font-mono tracking-wide"
+                      />
+                    </div>
+                  )}
                   <input
                     type="text"
                     value={ledNote}
                     onChange={(e) => setLedNote(e.target.value)}
-                    placeholder={isHi ? 'विवरण / UTR या नकद नोट' : 'Note / UTR or Cash Ref'}
+                    placeholder={isHi ? 'विवरण / नोट (वैकल्पिक)' : 'Note / Reference (Optional)'}
                     className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
                   />
                   <button
@@ -2407,7 +2448,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     disabled={savingLedger}
                     className="w-full min-h-[42px] rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {savingLedger ? (isHi ? 'दर्ज हो रहा है...' : 'Saving...') : isHi ? 'रिकॉर्ड में जोड़ें' : 'Add to Ledger'}
+                    {savingLedger
+                      ? isHi
+                        ? 'सबमिट हो रहा है...'
+                        : 'Submitting...'
+                      : ledMethod === 'QR / UTR'
+                      ? isHi
+                        ? 'UTR के साथ रिकॉर्ड सबमिट करें'
+                        : 'Submit Record with UTR'
+                      : isHi
+                      ? 'रिकॉर्ड में जोड़ें'
+                      : 'Add to Ledger'}
                   </button>
                 </form>
 

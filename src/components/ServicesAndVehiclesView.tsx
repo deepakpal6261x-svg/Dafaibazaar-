@@ -42,7 +42,7 @@ import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
 import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
 import { TokenModal } from './TokenModal';
-import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
+import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { isIndicLanguage, t } from '../utils/i18n';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
@@ -357,7 +357,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'upi_on_delivery'>('cod');
-  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppChoice>('PhonePe');
   const [bookingUtr, setBookingUtr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [bookingDone, setBookingDone] = useState<string | null>(null);
@@ -633,10 +632,20 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingProvider) return;
-    setSubmitting(true);
     setBookingError(null);
+
+    const cleanBookingUtr = normalizeUtrValue(bookingUtr);
+    if (paymentMethod === 'upi_on_delivery' && !isValidUtr12(cleanBookingUtr)) {
+      setBookingError(
+        isHi
+          ? 'कृपया भुगतान के बाद कम से कम 12 अंकों/अक्षरों का मान्य UTR नंबर दर्ज करें।'
+          : 'Please enter a valid UTR number (at least 12 characters/digits) after payment.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const cleanBookingUtr = bookingUtr.trim();
       const combinedNotes =
         paymentMethod === 'upi_on_delivery' && cleanBookingUtr
           ? [notes.trim(), `UTR: ${cleanBookingUtr}`].filter(Boolean).join(' | ')
@@ -939,7 +948,10 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod('cod')}
+                    onClick={() => {
+                      setPaymentMethod('cod');
+                      setBookingError(null);
+                    }}
                     className={`min-h-[42px] rounded-xl border text-xs font-semibold cursor-pointer ${
                       paymentMethod === 'cod'
                         ? 'bg-emerald-700 text-white border-emerald-700'
@@ -950,47 +962,74 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod('upi_on_delivery')}
+                    onClick={() => {
+                      setPaymentMethod('upi_on_delivery');
+                      setBookingError(null);
+                    }}
                     className={`min-h-[42px] px-2 rounded-xl border text-xs font-semibold cursor-pointer ${
                       paymentMethod === 'upi_on_delivery'
                         ? 'bg-emerald-700 text-white border-emerald-700'
                         : 'bg-white border-slate-200 text-slate-700'
                     }`}
                   >
-                    UPI (Paytm · PhonePe · GPay)
+                    {isHi ? 'ऑनलाइन (QR + 12-अंक UTR)' : 'Online (QR + 12-Digit UTR)'}
                   </button>
                 </div>
 
-                {paymentMethod === 'upi_on_delivery' &&
-                  (bookingProvider.serviceProfile?.publicUpiId ||
-                    bookingProvider.serviceProfile?.publicQrImage) && (
-                    <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
-                      <UpiAppSelector
-                        lang={lang}
-                        amount={bookingProvider.serviceProfile?.rateAmount || 100}
-                        payeeName={bookingProvider.name}
-                        payeeUpiId={bookingProvider.serviceProfile?.publicUpiId}
-                        payeeQrImage={bookingProvider.serviceProfile?.publicQrImage}
-                        transactionNote={`DafaiBazaar Service ${bookingProvider.name}`}
-                        selectedApp={selectedUpiApp}
-                        onSelectApp={setSelectedUpiApp}
-                      />
-                      <div className="pt-2 border-t border-emerald-200/70">
-                        <label className="block text-xs font-semibold text-slate-800 mb-1">
+                {paymentMethod === 'upi_on_delivery' && (
+                  <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
+                    <UpiAppSelector
+                      lang={lang}
+                      amount={bookingProvider.serviceProfile?.rateAmount || 100}
+                      payeeName={bookingProvider.name}
+                      payeeUpiId={bookingProvider.serviceProfile?.publicUpiId}
+                      payeeQrImage={bookingProvider.serviceProfile?.publicQrImage}
+                      transactionNote={`DafaiBazaar Service ${bookingProvider.name}`}
+                      missingUpiHintHi="सेवा प्रदाता का QR अपलोड नहीं है — ऊपर 'QR स्कैनर खोलें' से प्रदाता का QR स्कैन कर भुगतान करें और नीचे 12-अंक का UTR सबमिट करें।"
+                      missingUpiHintEn="Provider QR is not uploaded yet — use 'Open QR Scanner' above to scan their QR, pay, and submit your 12-digit UTR below."
+                    />
+                    <div className="pt-2 border-t border-emerald-200/70 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-800">
                           {isHi
-                            ? 'भुगतान के बाद UTR / Transaction ID भरकर बुकिंग पुष्ट करें'
-                            : 'Enter UTR / Transaction ID after payment to confirm booking'}
+                            ? '12-अंक का UTR नंबर दर्ज करें *'
+                            : 'Enter 12-Digit UTR Number *'}
                         </label>
+                        <span
+                          className={`text-[11px] font-mono font-bold ${
+                            isValidUtr12(bookingUtr) ? 'text-emerald-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {normalizeUtrValue(bookingUtr).length}/12
+                        </span>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
                           value={bookingUtr}
-                          onChange={(e) => setBookingUtr(e.target.value)}
-                          placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
-                          className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                          onChange={(e) => setBookingUtr(normalizeUtrValue(e.target.value))}
+                          minLength={12}
+                          maxLength={24}
+                          placeholder={isHi ? 'कम से कम 12 अंकों/अक्षरों का UTR लिखें' : 'Enter 12+ character UTR number'}
+                          className="flex-1 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono tracking-wide"
                         />
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className="min-h-[40px] px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          {submitting
+                            ? isHi
+                              ? 'सबमिट हो रहा है...'
+                              : 'Submitting...'
+                            : isHi
+                            ? 'UTR सबमिट करें'
+                            : 'Submit UTR'}
+                        </button>
                       </div>
                     </div>
-                  )}
+                  </div>
+                )}
               </div>
 
               <div>

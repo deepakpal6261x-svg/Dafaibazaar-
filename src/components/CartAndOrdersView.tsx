@@ -28,7 +28,7 @@ import {
   formatFullCustomerAddress,
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
-import { UpiAppSelector, type UpiAppChoice } from './UpiAppSelector';
+import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import type {
   CartItem,
   Complaint,
@@ -75,7 +75,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   onRefreshData,
   onOpenAuth,
   onSpeak,
-  paymentGatewayConfigured,
+  paymentGatewayConfigured: _paymentGatewayConfigured,
   onBackToHome,
   onOrderPlaced,
   loadingOrders = false,
@@ -86,7 +86,6 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   );
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery_partner');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
-  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppChoice>('PhonePe');
   const [upiReference, setUpiReference] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
@@ -201,6 +200,17 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
     }
     setOrderError(null);
     setOrderMessage(null);
+
+    const cleanUtr = normalizeUtrValue(upiReference);
+    if (paymentMethod === 'upi_direct' && !isValidUtr12(cleanUtr)) {
+      setOrderError(
+        isHi
+          ? 'कृपया भुगतान के बाद कम से कम 12 अंकों/अक्षरों का मान्य UTR नंबर दर्ज करें।'
+          : 'Please enter a valid UTR number (at least 12 characters/digits) after payment.'
+      );
+      return;
+    }
+
     setPlacingOrder(true);
     try {
       const res = await apiRequest<{ orders: Order[] }>('/api/orders', {
@@ -209,12 +219,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
           items: cart.map((c) => ({ productId: c.product.id, qty: c.qty })),
           deliveryMethod,
           paymentMethod,
-          upiReference:
-            paymentMethod === 'upi_direct'
-              ? upiReference.trim()
-                ? `${selectedUpiApp}: ${upiReference.trim()}`
-                : `${selectedUpiApp} UPI`
-              : undefined,
+          upiReference: paymentMethod === 'upi_direct' ? cleanUtr : undefined,
           deliveryAddress: user.address,
         },
       });
@@ -430,21 +435,21 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
               </div>
             </div>
 
-            {/* Payment Options (100% Free Direct Mode: COD / UPI on Delivery / Direct Shopkeeper UPI-QR) */}
+            {/* Payment Options: Cash on Delivery or Online QR + 12-Digit UTR Only */}
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                 <CreditCard className="w-4 h-4 text-emerald-700" />
-                <span>{isHi ? 'भुगतान का तरीका (बिना पेड गेटवे, 0% कमीशन)' : 'Payment Method (No Paid Gateway, 0% Commission)'}</span>
+                <span>{isHi ? 'भुगतान का तरीका (0% कमीशन)' : 'Payment Method (0% Commission)'}</span>
               </div>
               <div className="space-y-2">
-                {(paymentGatewayConfigured
-                  ? (['cod', 'upi_on_delivery', 'upi_direct', 'online_demo'] as const)
-                  : (['cod', 'upi_on_delivery', 'upi_direct'] as const)
-                ).map((pm) => (
+                {(['cod', 'upi_direct'] as const).map((pm) => (
                   <button
                     key={pm}
                     type="button"
-                    onClick={() => setPaymentMethod(pm)}
+                    onClick={() => {
+                      setPaymentMethod(pm);
+                      setOrderError(null);
+                    }}
                     className={`w-full p-3 rounded-xl border text-left cursor-pointer ${
                       paymentMethod === pm
                         ? 'border-emerald-700 bg-emerald-50/70'
@@ -452,33 +457,34 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                     }`}
                   >
                     <div className="text-sm font-semibold text-slate-900">
-                      {isHi ? PAYMENT_METHOD_LABELS[pm].hi : PAYMENT_METHOD_LABELS[pm].en}
+                      {pm === 'cod'
+                        ? isHi
+                          ? PAYMENT_METHOD_LABELS.cod.hi
+                          : PAYMENT_METHOD_LABELS.cod.en
+                        : isHi
+                        ? 'ऑनलाइन भुगतान (QR कोड / स्कैनर + 12-अंक UTR)'
+                        : 'Online Payment (QR Code / Scanner + 12-Digit UTR)'}
                     </div>
                     {pm === 'upi_direct' && (
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         {isHi
-                          ? 'सीधे दुकानदार के UPI ID / QR पर भुगतान करें — कोई मध्यस्थ वॉलेट या गेटवे शुल्क नहीं'
-                          : 'Pay directly to shopkeeper UPI ID / QR — zero wallet or gateway fee'}
-                      </div>
-                    )}
-                    {pm === 'online_demo' && (
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        {isHi ? 'अधिकृत पेमेंट गेटवे जुड़ा है' : 'Authorized payment gateway connected'}
+                          ? 'QR कोड स्कैन करें या स्क्रीनशॉट लेकर भुगतान करें और नीचे 12-अंक का UTR नंबर सबमिट करें'
+                          : 'Scan or screenshot QR code to pay, then submit your 12-digit UTR below'}
                       </div>
                     )}
                   </button>
                 ))}
               </div>
 
-              {/* Direct Shopkeeper UPI / Payment Scanner (QR) Panel for UPI Direct & UPI on Delivery */}
-              {(paymentMethod === 'upi_direct' || paymentMethod === 'upi_on_delivery') && cart.length > 0 && (
+              {/* Online Payment Panel: QR Code + Camera QR Scanner + 12-Digit UTR Input & Submit */}
+              {paymentMethod === 'upi_direct' && cart.length > 0 && (
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                     <QrCode className="w-4 h-4 text-emerald-700" />
                     <span>
                       {isHi
-                        ? 'दुकानदार का पेमेंट स्कैनर (QR) व UPI — Paytm · PhonePe · Google Pay'
-                        : 'Shopkeeper Payment Scanner (QR) & UPI — Paytm · PhonePe · Google Pay'}
+                        ? 'दुकानदार का QR कोड व स्कैनर'
+                        : 'Shopkeeper QR Code & Scanner'}
                     </span>
                   </div>
 
@@ -490,9 +496,6 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       const shopPayable = shopSubtotal + (deliveryMethod === 'shopkeeper_self' ? 0 : 20);
                       return (
                         <div key={shop.id} className="space-y-2">
-                          <div className="text-xs font-bold text-slate-900">
-                            {shop.shopProfile?.shopName || shop.name} · ₹{shopPayable}
-                          </div>
                           <UpiAppSelector
                             lang={lang}
                             amount={shopPayable}
@@ -500,10 +503,8 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             payeeUpiId={shop.shopProfile?.publicUpiId}
                             payeeQrImage={shop.shopProfile?.publicQrImage}
                             transactionNote={`DafaiBazaar Order ${shop.shopProfile?.shopName || shop.name}`}
-                            selectedApp={selectedUpiApp}
-                            onSelectApp={setSelectedUpiApp}
-                            missingUpiHintHi="दुकानदार ने अभी UPI ID नहीं जोड़ी है — डिलीवरी के समय Paytm, PhonePe, Google Pay या नकद भुगतान करें।"
-                            missingUpiHintEn="Shopkeeper has not added a UPI ID yet — pay via Paytm, PhonePe, Google Pay, or Cash on delivery."
+                            missingUpiHintHi="दुकानदार का QR अपलोड नहीं है — ऊपर 'QR स्कैनर खोलें' से दुकान का QR स्कैन कर भुगतान करें और नीचे 12-अंक का UTR दर्ज करें।"
+                            missingUpiHintEn="Shopkeeper QR is not uploaded yet — scan their QR using 'Open QR Scanner' above and enter the 12-digit UTR below."
                           />
                         </div>
                       );
@@ -514,24 +515,49 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       amount={total}
                       payeeName="DafaiBazaar Shop"
                       transactionNote="DafaiBazaar Order"
-                      selectedApp={selectedUpiApp}
-                      onSelectApp={setSelectedUpiApp}
                     />
                   )}
 
-                  <div className="pt-2 border-t border-emerald-200/70">
-                    <label className="block text-xs font-semibold text-slate-800 mb-1">
-                      {isHi
-                        ? 'भुगतान के बाद UTR / Transaction ID भरकर ऑर्डर पुष्ट करें'
-                        : 'Enter UTR / Transaction ID after payment to confirm order'}
-                    </label>
-                    <input
-                      type="text"
-                      value={upiReference}
-                      onChange={(e) => setUpiReference(e.target.value)}
-                      placeholder={isHi ? '12 अंकों का UTR / Transaction ID लिखें' : 'Enter 12-digit UTR / Transaction ID'}
-                      className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono"
-                    />
+                  <div className="pt-2.5 border-t border-emerald-200/70 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        {isHi
+                          ? '12-अंक का UTR नंबर दर्ज करें *'
+                          : 'Enter 12-Digit UTR Number *'}
+                      </label>
+                      <span
+                        className={`text-[11px] font-mono font-bold ${
+                          isValidUtr12(upiReference) ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {normalizeUtrValue(upiReference).length}/12
+                      </span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={upiReference}
+                        onChange={(e) => setUpiReference(normalizeUtrValue(e.target.value))}
+                        minLength={12}
+                        maxLength={24}
+                        placeholder={isHi ? 'कम से कम 12 अंकों/अक्षरों का UTR लिखें' : 'Enter 12+ character UTR number'}
+                        className="flex-1 min-h-[42px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-mono tracking-wide"
+                      />
+                      <button
+                        type="button"
+                        disabled={cart.length === 0 || placingOrder}
+                        onClick={handlePlaceOrder}
+                        className="min-h-[42px] px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        {placingOrder
+                          ? isHi
+                            ? 'सबमिट हो रहा है...'
+                            : 'Submitting...'
+                          : isHi
+                          ? 'UTR सबमिट करें'
+                          : 'Submit UTR'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
