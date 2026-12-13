@@ -31,11 +31,25 @@
         { "key": "Content-Type", "value": "application/json; charset=utf-8" },
         { "key": "Cache-Control", "value": "public, max-age=3600" }
       ]
+    },
+    {
+      "source": "/downloads/(.*)\\.apk",
+      "headers": [
+        { "key": "Content-Type", "value": "application/vnd.android.package-archive" },
+        { "key": "Content-Disposition", "value": "attachment" }
+      ]
+    },
+    {
+      "source": "/downloads/(.*)\\.aab",
+      "headers": [
+        { "key": "Content-Type", "value": "application/octet-stream" },
+        { "key": "Content-Disposition", "value": "attachment" }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|src/assets/|shop-photos/|\\.well-known/|sw\\.js|manifest\\.webmanifest|manifest\\.json|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
+      "source": "/((?!assets/|src/assets/|shop-photos/|downloads/|\\.well-known/|sw\\.js|manifest\\.webmanifest|manifest\\.json|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

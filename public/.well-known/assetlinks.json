@@ -5,7 +5,8 @@
       "namespace": "android_app",
       "package_name": "com.dafaibazaar.app",
       "sha256_cert_fingerprints": [
-        "EC:F6:B2:86:F7:14:90:71:86:4A:04:09:77:09:F7:37:8C:06:1B:8D:E2:68:AD:82:F1:0A:88:DA:57:DF:B0:34"
+        "EC:F6:B2:86:F7:14:90:71:86:4A:04:09:77:09:F7:37:8C:06:1B:8D:E2:68:AD:82:F1:0A:88:DA:57:DF:B0:34",
+        "B3:EF:1F:02:CF:77:29:C5:AE:B6:29:23:53:10:CE:0B:A7:D9:BE:E2:C1:8E:7E:49:02:0A:F4:AF:C8:93:18:42"
       ]
     }
   }

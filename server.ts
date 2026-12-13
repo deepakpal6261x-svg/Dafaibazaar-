@@ -3417,6 +3417,19 @@ app.get('/api/admin/backup', requireAdmin, (req: AuthedRequest, res) => {
   });
 });
 
+// --- Direct Android Build Downloads (.apk & .aab) ---
+const DOWNLOADS_DIR = path.resolve(process.cwd(), 'public', 'downloads');
+app.use('/downloads', (req, res, next) => {
+  if (req.path.endsWith('.apk')) {
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(req.path)}"`);
+  } else if (req.path.endsWith('.aab')) {
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(req.path)}"`);
+  }
+  next();
+}, express.static(DOWNLOADS_DIR));
+
 // --- Frontend Serving (Vite Dev Middleware or Static Production Dist) ---
 async function startServer() {
   const distDir = path.resolve(process.cwd(), 'dist');
