@@ -1,0 +1,555 @@
+package com.dafaibazaar.app;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.Toast;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import java.io.File;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final String APP_URL = "https://dafaibazaarhai.vercel.app/";
+    private static final String APP_HOST = "dafaibazaarhai.vercel.app";
+
+    private WebView webView;
+    private SwipeRefreshLayout swipeRefresh;
+    private View splashOverlay;
+    private View offlineOverlay;
+    private boolean hasLoadedOnce = false;
+
+    private ValueCallback<Uri[]> filePathCallback;
+    private Uri cameraImageUri;
+
+    private GeolocationPermissions.Callback pendingGeoCallback;
+    private String pendingGeoOrigin;
+    private PermissionRequest pendingWebPermissionRequest;
+
+    private ActivityResultLauncher<Intent> fileChooserLauncher;
+    private ActivityResultLauncher<String[]> locationPermissionLauncher;
+    private ActivityResultLauncher<String> cameraPermissionLauncher;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        View rootContainer = findViewById(R.id.rootContainer);
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer, (v, insets) -> {
+            Insets sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottomInset = Math.max(sysBars.bottom, ime.bottom);
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset);
+            return WindowInsetsCompat.CONSUMED;
+        });
+
+        webView = findViewById(R.id.webView);
+        swipeRefresh = findViewById(R.id.swipeRefresh);
+        splashOverlay = findViewById(R.id.splashOverlay);
+        offlineOverlay = findViewById(R.id.offlineOverlay);
+        Button retryButton = findViewById(R.id.retryButton);
+
+        registerActivityLaunchers();
+        configureWebView();
+
+        swipeRefresh.setColorSchemeResources(R.color.emerald_primary, R.color.emerald_dark);
+        swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.getScrollY() > 0);
+        swipeRefresh.setOnRefreshListener(() -> {
+            if (isNetworkAvailable()) {
+                offlineOverlay.setVisibility(View.GONE);
+                webView.reload();
+            } else {
+                swipeRefresh.setRefreshing(false);
+                offlineOverlay.setVisibility(View.VISIBLE);
+            }
+        });
+
+        retryButton.setOnClickListener(v -> {
+            if (isNetworkAvailable()) {
+                offlineOverlay.setVisibility(View.GONE);
+                if (!hasLoadedOnce) {
+                    splashOverlay.setVisibility(View.VISIBLE);
+                    webView.loadUrl(APP_URL);
+                } else {
+                    webView.reload();
+                }
+            } else {
+                Toast.makeText(this, R.string.offline_message, Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    finish();
+                }
+            }
+        });
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState);
+            hasLoadedOnce = true;
+            splashOverlay.setVisibility(View.GONE);
+        } else {
+            loadInitialUrl();
+        }
+    }
+
+    private void registerActivityLaunchers() {
+        fileChooserLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (filePathCallback == null) return;
+                    Uri[] results = null;
+                    if (result.getResultCode() == Activity.RESULT_OK) {
+                        Intent data = result.getData();
+                        if (data != null && (data.getData() != null || data.getClipData() != null)) {
+                            if (data.getClipData() != null) {
+                                int count = data.getClipData().getItemCount();
+                                results = new Uri[count];
+                                for (int i = 0; i < count; i++) {
+                                    results[i] = data.getClipData().getItemAt(i).getUri();
+                                }
+                            } else if (data.getData() != null) {
+                                results = new Uri[]{data.getData()};
+                            }
+                        } else if (cameraImageUri != null) {
+                            results = new Uri[]{cameraImageUri};
+                        }
+                    }
+                    filePathCallback.onReceiveValue(results);
+                    filePathCallback = null;
+                    cameraImageUri = null;
+                }
+        );
+
+        locationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestMultiplePermissions(),
+                result -> {
+                    boolean granted = Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_FINE_LOCATION))
+                            || Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_COARSE_LOCATION));
+                    if (pendingGeoCallback != null && pendingGeoOrigin != null) {
+                        pendingGeoCallback.invoke(pendingGeoOrigin, granted, false);
+                    }
+                    pendingGeoCallback = null;
+                    pendingGeoOrigin = null;
+                }
+        );
+
+        cameraPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    if (pendingWebPermissionRequest != null) {
+                        if (granted) {
+                            pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());
+                        } else {
+                            pendingWebPermissionRequest.deny();
+                        }
+                        pendingWebPermissionRequest = null;
+                    }
+                }
+        );
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureWebView() {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(true);
+        settings.setGeolocationEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setSupportMultipleWindows(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setUserAgentString(settings.getUserAgentString() + " DafaiBazaarApp/1.0");
+
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null) return false;
+                return handleUriNavigation(uri);
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                offlineOverlay.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                hasLoadedOnce = true;
+                swipeRefresh.setRefreshing(false);
+                hideSplash();
+                CookieManager.getInstance().flush();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame()) {
+                    swipeRefresh.setRefreshing(false);
+                    hideSplash();
+                    offlineOverlay.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                super.onProgressChanged(view, newProgress);
+                if (newProgress >= 85) {
+                    hideSplash();
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                boolean hasFine = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_FINE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED;
+                boolean hasCoarse = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (hasFine || hasCoarse) {
+                    callback.invoke(origin, true, false);
+                } else {
+                    pendingGeoOrigin = origin;
+                    pendingGeoCallback = callback;
+                    locationPermissionLauncher.launch(new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                    });
+                }
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    String[] resources = request.getResources();
+                    boolean needsCamera = false;
+                    for (String res : resources) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                            needsCamera = true;
+                            break;
+                        }
+                    }
+                    if (!needsCamera) {
+                        request.grant(resources);
+                        return;
+                    }
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                            == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(resources);
+                    } else {
+                        pendingWebPermissionRequest = request;
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
+                    }
+                });
+            }
+
+            @Override
+            public boolean onShowFileChooser(
+                    WebView webView,
+                    ValueCallback<Uri[]> filePathCallback,
+                    FileChooserParams fileChooserParams
+            ) {
+                if (MainActivity.this.filePathCallback != null) {
+                    MainActivity.this.filePathCallback.onReceiveValue(null);
+                }
+                MainActivity.this.filePathCallback = filePathCallback;
+
+                Intent contentIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                contentIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                contentIntent.setType("image/*");
+
+                List<Intent> extraIntents = new ArrayList<>();
+                Intent captureIntent = createCameraCaptureIntent();
+                if (captureIntent != null) {
+                    extraIntents.add(captureIntent);
+                }
+
+                Intent chooserIntent = new Intent(Intent.ACTION_CHOOSER);
+                chooserIntent.putExtra(Intent.EXTRA_INTENT, contentIntent);
+                chooserIntent.putExtra(Intent.EXTRA_TITLE, "फ़ोटो चुनें / Choose Photo");
+                if (!extraIntents.isEmpty()) {
+                    chooserIntent.putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toArray(new Intent[0]));
+                }
+
+                try {
+                    fileChooserLauncher.launch(chooserIntent);
+                    return true;
+                } catch (ActivityNotFoundException e) {
+                    MainActivity.this.filePathCallback = null;
+                    cameraImageUri = null;
+                    return false;
+                }
+            }
+        });
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url == null) return;
+            if (url.startsWith("data:")) {
+                saveDataUriToDownloads(url, mimetype);
+                return;
+            }
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                try {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    req.setMimeType(mimetype);
+                    String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                    req.setTitle(filename);
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        dm.enqueue(req);
+                        Toast.makeText(this, "डाउनलोड शुरू हो गया: " + filename, Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    openExternalUri(Uri.parse(url));
+                }
+            }
+        });
+    }
+
+    private void saveDataUriToDownloads(@NonNull String dataUrl, String fallbackMime) {
+        try {
+            int commaIdx = dataUrl.indexOf(',');
+            if (commaIdx < 0) return;
+            String header = dataUrl.substring(5, commaIdx);
+            String base64Part = dataUrl.substring(commaIdx + 1);
+            String mime = fallbackMime != null && !fallbackMime.isEmpty() ? fallbackMime : "image/png";
+            int semiIdx = header.indexOf(';');
+            if (semiIdx > 0) {
+                mime = header.substring(0, semiIdx);
+            }
+            String ext = mime.contains("jpeg") || mime.contains("jpg") ? ".jpg" : mime.contains("webp") ? ".webp" : ".png";
+            String filename = "DafaiBazaar_QR_" + System.currentTimeMillis() + ext;
+            byte[] bytes = android.util.Base64.decode(base64Part, android.util.Base64.DEFAULT);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+                values.put(MediaStore.Downloads.MIME_TYPE, mime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out != null) {
+                            out.write(bytes);
+                            out.flush();
+                        }
+                    }
+                    Toast.makeText(this, "QR सेव हो गया: Downloads/" + filename, Toast.LENGTH_LONG).show();
+                }
+            } else {
+                File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                if (!dir.exists()) dir.mkdirs();
+                File outFile = new File(dir, filename);
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                Toast.makeText(this, "QR सेव हो गया: Downloads/" + filename, Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception ignored) {
+            Toast.makeText(this, "कृपया स्क्रीनशॉट लेकर QR सेव करें", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private Intent createCameraCaptureIntent() {
+        try {
+            File dir = new File(getCacheDir(), "camera");
+            if (!dir.exists() && !dir.mkdirs()) {
+                return null;
+            }
+            String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File imageFile = File.createTempFile("IMG_" + timeStamp + "_", ".jpg", dir);
+            cameraImageUri = FileProvider.getUriForFile(
+                    this,
+                    getPackageName() + ".fileprovider",
+                    imageFile
+            );
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, cameraImageUri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            return intent;
+        } catch (IOException | IllegalArgumentException e) {
+            cameraImageUri = null;
+            return null;
+        }
+    }
+
+    private boolean handleUriNavigation(@NonNull Uri uri) {
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+
+        // Keep DafaiBazaar app & Firebase auth/hosting URLs inside standalone WebView
+        if ("https".equals(scheme) || "http".equals(scheme)) {
+            if (APP_HOST.equals(host)
+                    || host.endsWith(".dafaibazaarhai.vercel.app")
+                    || host.endsWith(".firebaseapp.com")
+                    || host.endsWith(".web.app")) {
+                return false;
+            }
+            // Open WhatsApp, maps, external links outside WebView
+            if ("wa.me".equals(host)
+                    || "api.whatsapp.com".equals(host)
+                    || "maps.google.com".equals(host)
+                    || "www.google.com".equals(host)) {
+                openExternalUri(uri);
+                return true;
+            }
+            return false;
+        }
+
+        // Handle tel:, mailto:, sms:, whatsapp:, upi:, intent: cleanly
+        if ("intent".equals(scheme)) {
+            try {
+                Intent intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME);
+                startActivity(intent);
+            } catch (Exception ignored) {
+                Toast.makeText(this, "ऐप उपलब्ध नहीं है", Toast.LENGTH_SHORT).show();
+            }
+            return true;
+        }
+
+        openExternalUri(uri);
+        return true;
+    }
+
+    private void openExternalUri(@NonNull Uri uri) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            startActivity(intent);
+        } catch (ActivityNotFoundException ignored) {
+            Toast.makeText(this, "इस लिंक को खोलने के लिए ऐप उपलब्ध नहीं है", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void loadInitialUrl() {
+        if (isNetworkAvailable()) {
+            offlineOverlay.setVisibility(View.GONE);
+            webView.loadUrl(APP_URL);
+        } else {
+            hideSplash();
+            offlineOverlay.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void hideSplash() {
+        if (splashOverlay.getVisibility() == View.VISIBLE) {
+            splashOverlay.animate()
+                    .alpha(0f)
+                    .setDuration(220)
+                    .withEndAction(() -> {
+                        splashOverlay.setVisibility(View.GONE);
+                        splashOverlay.setAlpha(1f);
+                    })
+                    .start();
+        }
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return true;
+        Network active = cm.getActiveNetwork();
+        if (active == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+        return caps != null && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        );
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        webView.saveState(outState);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        webView.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();
+        webView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.destroy();
+        }
+        super.onDestroy();
+    }
+}
