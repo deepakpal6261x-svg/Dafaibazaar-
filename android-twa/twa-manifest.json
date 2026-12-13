@@ -1,0 +1,42 @@
+{
+  "packageId": "com.dafaibazaar.app",
+  "host": "dafaibazaarhai.vercel.app",
+  "name": "DafaiBazaar",
+  "launcherName": "DafaiBazaar",
+  "display": "standalone",
+  "themeColor": "#047857",
+  "themeColorDark": "#064E3B",
+  "navigationColor": "#047857",
+  "navigationColorDark": "#064E3B",
+  "navigationDividerColor": "#047857",
+  "navigationDividerColorDark": "#064E3B",
+  "backgroundColor": "#F8FAFC",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://dafaibazaarhai.vercel.app/pwa-512x512.png",
+  "maskableIconUrl": "https://dafaibazaarhai.vercel.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./release.keystore",
+    "alias": "dafaibazaar"
+  },
+  "appVersion": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://dafaibazaarhai.vercel.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://dafaibazaarhai.vercel.app/",
+  "minSdkVersion": 24,
+  "orientation": "portrait",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": []
+}
