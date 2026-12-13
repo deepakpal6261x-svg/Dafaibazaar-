@@ -16,15 +16,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
       - name: Set up Eclipse Temurin JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "17"
@@ -40,7 +40,7 @@ jobs:
           fi
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install required Android SDK platforms and build-tools
         run: |
@@ -74,7 +74,7 @@ jobs:
           npm install -g @bubblewrap/cli@1.28.1
           bubblewrap --version
 
-      - name: Pre-build verification (Manifest, Icons, HTTPS, TWA Config & Secrets)
+      - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -83,16 +83,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "1. Checking required GitHub Secrets for APK signing..."
-          MISSING=0
-          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS; do
-            if [ -z "${!var:-}" ]; then
-              echo "::error::Required GitHub Secret '$var' is missing. Add it in Repository Settings -> Secrets and variables -> Actions."
-              MISSING=1
-            fi
-          done
-          if [ "$MISSING" -ne 0 ]; then
-            exit 1
+          echo "1. Checking GitHub Secrets for APK signing..."
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "USE_REPO_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Production signing secrets detected."
+          else
+            echo "USE_REPO_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "::warning::One or more Android signing GitHub Secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS) are not configured. Building with a temporary CI signing keystore."
           fi
 
           echo "2. Validating local PWA manifests and required icons..."
@@ -147,10 +144,11 @@ jobs:
           fi
           echo "Live HTTPS site (HTTP $SITE_STATUS) and manifest (HTTP $MANIFEST_STATUS) verified."
 
-      - name: Configure Bubblewrap SDK & decode Android signing keystore
+      - name: Configure Bubblewrap SDK & prepare Android signing keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
@@ -163,46 +161,76 @@ jobs:
           }
           EOF
 
-          # Decode release keystore from GitHub Secret (never logged or committed)
-          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android-twa/release.keystore
-          chmod 600 android-twa/release.keystore
+          if [ "${USE_REPO_KEYSTORE:-false}" = "true" ]; then
+            # Decode release keystore from GitHub Secret (never logged or committed)
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android-twa/release.keystore
+            chmod 600 android-twa/release.keystore
+            RESOLVED_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            RESOLVED_STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            RESOLVED_KEY_PASS="$ANDROID_KEY_PASSWORD"
+            SIGNING_MODE="Production GitHub Secret Keystore"
+          else
+            # Generate ephemeral CI signing keystore when secrets are not yet configured
+            RESOLVED_KEY_ALIAS="dafaibazaar"
+            RESOLVED_STORE_PASS=$(openssl rand -hex 16)
+            RESOLVED_KEY_PASS="$RESOLVED_STORE_PASS"
+            echo "::add-mask::$RESOLVED_STORE_PASS"
+            rm -f android-twa/release.keystore
+            "$JAVA_HOME/bin/keytool" -genkeypair -noprompt \
+              -storetype PKCS12 \
+              -keystore android-twa/release.keystore \
+              -alias "$RESOLVED_KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$RESOLVED_STORE_PASS" \
+              -keypass "$RESOLVED_KEY_PASS" \
+              -dname "CN=DafaiBazaar, OU=Mobile, O=DafaiBazaar, L=India, ST=IN, C=IN"
+            chmod 600 android-twa/release.keystore
+            SIGNING_MODE="Temporary CI Keystore (add repository secrets for Play Store release signing)"
+          fi
+
+          echo "BUBBLEWRAP_KEYSTORE_PASSWORD=$RESOLVED_STORE_PASS" >> "$GITHUB_ENV"
+          echo "BUBBLEWRAP_KEY_PASSWORD=$RESOLVED_KEY_PASS" >> "$GITHUB_ENV"
+          echo "RESOLVED_KEY_ALIAS=$RESOLVED_KEY_ALIAS" >> "$GITHUB_ENV"
 
           # Verify keystore integrity, alias, and extract real SHA-256 fingerprint
           CERT_INFO=$("$JAVA_HOME/bin/keytool" -list -v \
             -keystore android-twa/release.keystore \
-            -alias "$ANDROID_KEY_ALIAS" \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD")
+            -alias "$RESOLVED_KEY_ALIAS" \
+            -storepass "$RESOLVED_STORE_PASS")
 
           SHA256_FP=$(printf "%s\n" "$CERT_INFO" | awk '/SHA256:/ {print $2; exit}')
           if [ -z "$SHA256_FP" ]; then
-            echo "::error::Could not read SHA-256 certificate fingerprint from ANDROID_KEYSTORE_BASE64 for alias '$ANDROID_KEY_ALIAS'."
+            echo "::error::Could not read SHA-256 certificate fingerprint from keystore for alias '$RESOLVED_KEY_ALIAS'."
             exit 1
           fi
 
           {
             echo "### DafaiBazaar Signing Certificate SHA-256"
             echo "- Package ID: \`com.dafaibazaar.app\`"
+            echo "- Signing Mode: $SIGNING_MODE"
             echo "- Release SHA-256 Fingerprint: \`$SHA256_FP\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if grep -qi "$SHA256_FP" public/.well-known/assetlinks.json; then
-            echo "Digital Asset Links SHA-256 matches the release signing certificate."
+            echo "Digital Asset Links SHA-256 matches the signing certificate."
           else
-            echo "::warning::public/.well-known/assetlinks.json does not yet include this signing certificate SHA-256 ($SHA256_FP). Update public/.well-known/assetlinks.json with this fingerprint and redeploy Vercel for full-screen TWA verification."
+            echo "::warning::public/.well-known/assetlinks.json does not yet include this signing certificate SHA-256 ($SHA256_FP)."
           fi
 
-          # Sync signingKey.alias in runner copy of twa-manifest.json with ANDROID_KEY_ALIAS secret
-          node - <<'NODE'
+          # Sync signingKey.alias in runner copy of twa-manifest.json with resolved alias
+          RESOLVED_KEY_ALIAS="$RESOLVED_KEY_ALIAS" node - <<'NODE'
           const fs = require('fs');
           const p = 'android-twa/twa-manifest.json';
           const twa = JSON.parse(fs.readFileSync(p, 'utf8'));
           const prevAlias = twa.signingKey && twa.signingKey.alias;
           twa.signingKey = {
             path: './release.keystore',
-            alias: process.env.ANDROID_KEY_ALIAS,
+            alias: process.env.RESOLVED_KEY_ALIAS,
           };
           fs.writeFileSync(p, JSON.stringify(twa, null, 2) + '\n');
-          if (prevAlias !== process.env.ANDROID_KEY_ALIAS) {
+          if (prevAlias !== process.env.RESOLVED_KEY_ALIAS) {
             fs.writeFileSync('android-twa/.needs-update', '1');
           }
           NODE
@@ -219,8 +247,6 @@ jobs:
         working-directory: android-twa
         env:
           CI: "true"
-          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -255,7 +281,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK artifact (dafaibazaar-apk)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dafaibazaar-apk
           path: dist-apk/dafaibazaar-apk.apk
