@@ -127,6 +127,10 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (offlineOverlay.getVisibility() == View.VISIBLE) {
+                    finish();
+                    return;
+                }
                 webView.evaluateJavascript(
                         "(function(){ try { return typeof window.__dafaibazaarHandleBack === 'function' && window.__dafaibazaarHandleBack() ? '1' : '0'; } catch(e) { return '0'; } })()",
                         result -> {
@@ -226,7 +230,9 @@ public class MainActivity extends AppCompatActivity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " DafaiBazaarApp/1.0");
+        settings.setUserAgentString(
+                settings.getUserAgentString() + " DafaiBazaarApp/1.0 DafaiBazaarNativeBack/2"
+        );
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);

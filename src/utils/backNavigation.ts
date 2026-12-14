@@ -31,24 +31,21 @@ let ignoreNextPopstate = false;
 let cleanupTimer: number | null = null;
 
 /**
- * Returns true strictly when running inside the native Android WebView APK
- * where MainActivity.java intercepts the hardware Back button directly and
- * calls window.__dafaibazaarHandleBack().
- * In that environment we avoid pushing synthetic history entries so that
- * webView.canGoBack() remains accurate when the user returns to the root screen.
+ * Returns true strictly when running inside the updated native Android APK WebView
+ * (User-Agent token DafaiBazaarNativeBack/2) where MainActivity.java intercepts the
+ * hardware Back button directly and calls window.__dafaibazaarHandleBack().
+ * In all other environments (mobile Chrome/Safari/Firefox, PWA, TWA, in-app WebViews,
+ * or older APK builds), we use window.history.pushState + popstate so pressing Back
+ * always steps through open modals and sub-screens before exiting.
  */
 function isManagedAndroidWebView(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     const ua = window.navigator.userAgent || '';
-    if (/\bDafaiBazaarApp\b/i.test(ua)) return true;
-    if (/\bAndroid\b/i.test(ua) && (/;\s*wv\)/i.test(ua) || /\bwv\b/i.test(ua))) {
-      return true;
-    }
+    return /\bDafaiBazaarNativeBack\/2\b/i.test(ua);
   } catch {
     return false;
   }
-  return false;
 }
 
 function isOnBackGuardState(): boolean {

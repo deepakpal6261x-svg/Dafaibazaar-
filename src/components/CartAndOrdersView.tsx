@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ORDER_TIMELINE_STEPS, PAYMENT_METHOD_LABELS } from '../data/constants';
 import { apiRequest } from '../utils/api';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   buildBookingDeliveryShareText,
   buildOrderDeliveryShareText,
@@ -83,9 +84,11 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
 }) => {
   const isHi = lang !== 'en';
   const isNativeApp = useIsNativeOrStandaloneApp();
+  const defaultSubTab = cart.length > 0 && user?.role !== 'employee' ? 'cart' : 'orders';
   const [subTab, setSubTab] = useState<'cart' | 'orders' | 'bookings' | 'tokens' | 'complaints'>(
-    cart.length > 0 && user?.role !== 'employee' ? 'cart' : 'orders'
+    defaultSubTab
   );
+  useBackHandler(subTab !== defaultSubTab, () => setSubTab(defaultSubTab), BACK_PRIORITY.SUBCATEGORY);
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery_partner');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [upiReference, setUpiReference] = useState('');

@@ -153,6 +153,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     () => setShowIncomingOrdersModal(false),
     BACK_PRIORITY.MODAL
   );
+  useBackHandler(tab !== 'main', () => setTab('main'), BACK_PRIORITY.SUBCATEGORY);
 
   // Product Form fields
   const [prodName, setProdName] = useState('');

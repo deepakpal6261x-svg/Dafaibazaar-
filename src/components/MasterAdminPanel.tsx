@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { EMPLOYEE_ROLES } from '../data/constants';
 import { apiRequest, setInMemoryToken } from '../utils/api';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import type {
   AuditLogEntry,
   BankUpiDetails,
@@ -107,6 +108,13 @@ export const MasterAdminPanel: React.FC<MasterAdminPanelProps> = ({
 
   // Master Admin's own Bank Account + UPI + QR state
   const [isEditingBank, setIsEditingBank] = useState(false);
+
+  useBackHandler(isEditingBank, () => setIsEditingBank(false), BACK_PRIORITY.DETAIL);
+  useBackHandler(
+    adminTab !== 'overview',
+    () => setAdminTab('overview'),
+    BACK_PRIORITY.SUBCATEGORY
+  );
   const [showFullAccNo, setShowFullAccNo] = useState(false);
   const [bankQrImage, setBankQrImage] = useState('');
   const [savingBank, setSavingBank] = useState(false);

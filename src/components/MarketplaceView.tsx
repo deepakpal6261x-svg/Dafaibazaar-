@@ -260,6 +260,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     () => onSelectCategory(null),
     BACK_PRIORITY.CATEGORY
   );
+  useBackHandler(
+    Boolean(searchQuery.trim() && onClearSearch),
+    () => onClearSearch?.(),
+    BACK_PRIORITY.CATEGORY - 5
+  );
 
   useEffect(() => {
     if (deepLinkProduct) {
