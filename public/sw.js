@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dafaibazaar-v3';
+const CACHE_NAME = 'dafaibazaar-v4';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png'];
 
 self.addEventListener('install', (event) => {
