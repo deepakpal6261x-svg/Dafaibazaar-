@@ -13,6 +13,7 @@ import {
 import { APK_DOWNLOAD_LINK } from '../data/constants';
 import type { Language, UserAccount } from '../types';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 
 export type ActiveTab = 'market' | 'services' | 'vehicles' | 'orders' | 'dashboard' | 'admin';
@@ -40,6 +41,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const currentLangMeta = getLanguageMeta(lang);
   const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLangModal, setShowLangModal] = useState(false);
+
+  useBackHandler(showLangModal, () => setShowLangModal(false), BACK_PRIORITY.MODAL + 3);
 
   const isEmployee = user?.role === 'employee';
   const isAdmin = user?.role === 'master_admin' || user?.role === 'sub_admin';

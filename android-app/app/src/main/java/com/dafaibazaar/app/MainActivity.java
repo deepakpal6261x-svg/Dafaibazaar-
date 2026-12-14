@@ -127,11 +127,19 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    finish();
-                }
+                webView.evaluateJavascript(
+                        "(function(){ try { return typeof window.__dafaibazaarHandleBack === 'function' && window.__dafaibazaarHandleBack() ? '1' : '0'; } catch(e) { return '0'; } })()",
+                        result -> {
+                            if ("\"1\"".equals(result) || "1".equals(result)) {
+                                return;
+                            }
+                            if (webView.canGoBack()) {
+                                webView.goBack();
+                            } else {
+                                finish();
+                            }
+                        }
+                );
             }
         });
 

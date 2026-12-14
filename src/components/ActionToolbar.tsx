@@ -17,6 +17,7 @@ import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { DEFAULT_INDIA_CENTER, DISTRICT_COORDS, type GeoPoint } from '../utils/geo';
 import { FreeOsmMap } from './FreeOsmMap';
 import { isIndicLanguage, t } from '../utils/i18n';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { Language } from '../types';
 
@@ -77,6 +78,8 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   const [customVillage, setCustomVillage] = useState('');
   const [pincodeDraft, setPincodeDraft] = useState(selectedPincode);
   const [gpsStatus, setGpsStatus] = useState('');
+
+  useBackHandler(showLocationModal, () => setShowLocationModal(false), BACK_PRIORITY.MODAL);
 
   const handleUseBrowserGPS = () => {
     if (!navigator.geolocation) {

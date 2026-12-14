@@ -35,6 +35,7 @@ import {
   SHOP_SUB_OPTIONS_MAP,
 } from '../data/constants';
 import { apiRequest } from '../utils/api';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { isAadhaarPhotoAllowedCategory } from '../utils/contactWindow';
 import {
   buildBookingDeliveryShareText,
@@ -134,6 +135,24 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
+  useBackHandler(
+    showCameraModal,
+    () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((tr) => tr.stop());
+        streamRef.current = null;
+      }
+      setCameraActive(false);
+      setShowCameraModal(false);
+    },
+    BACK_PRIORITY.MODAL + 1
+  );
+  useBackHandler(
+    showIncomingOrdersModal,
+    () => setShowIncomingOrdersModal(false),
+    BACK_PRIORITY.MODAL
+  );
 
   // Product Form fields
   const [prodName, setProdName] = useState('');

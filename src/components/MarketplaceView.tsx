@@ -32,6 +32,7 @@ import {
 } from '../utils/geo';
 import { isIndicLanguage, t } from '../utils/i18n';
 import { compareHomeOrderRank, getProductHomeOrderGroup } from '../utils/homeOrdering';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { CategoryArtwork } from './CategoryArtwork';
@@ -244,6 +245,21 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     setSelectedShopId(null);
     setSelectedProduct(null);
   }, [selectedCategoryId]);
+
+  useBackHandler(Boolean(tokenModalTarget), () => setTokenModalTarget(null), BACK_PRIORITY.MODAL);
+  useBackHandler(Boolean(selectedProduct), () => setSelectedProduct(null), BACK_PRIORITY.DETAIL + 2);
+  useBackHandler(Boolean(selectedShopId), () => setSelectedShopId(null), BACK_PRIORITY.DETAIL);
+  useBackHandler(showCategoryMap, () => setShowCategoryMap(false), BACK_PRIORITY.DETAIL - 5);
+  useBackHandler(
+    Boolean(selectedShopSubId),
+    () => setSelectedShopSubId(null),
+    BACK_PRIORITY.SUBCATEGORY
+  );
+  useBackHandler(
+    Boolean(selectedCategoryId),
+    () => onSelectCategory(null),
+    BACK_PRIORITY.CATEGORY
+  );
 
   useEffect(() => {
     if (deepLinkProduct) {

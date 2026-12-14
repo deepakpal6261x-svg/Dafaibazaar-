@@ -46,6 +46,7 @@ import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { isIndicLanguage, t } from '../utils/i18n';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
@@ -396,6 +397,43 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setSelectedProvider(null);
     setShowMap(false);
   }, [mode, initialServiceCat, initialVehicleGroup, initialVehicleSubId]);
+
+  useBackHandler(Boolean(bookingProvider), () => setBookingProvider(null), BACK_PRIORITY.MODAL + 5);
+  useBackHandler(Boolean(tokenModalTarget), () => setTokenModalTarget(null), BACK_PRIORITY.MODAL);
+  useBackHandler(Boolean(selectedProvider), () => setSelectedProvider(null), BACK_PRIORITY.DETAIL);
+  useBackHandler(showMap, () => setShowMap(false), BACK_PRIORITY.DETAIL - 5);
+  useBackHandler(
+    Boolean(openedVehicleSubId),
+    () => setOpenedVehicleSubId(null),
+    BACK_PRIORITY.SUBCATEGORY
+  );
+  useBackHandler(
+    Boolean(openedServiceSubId),
+    () => setOpenedServiceSubId(null),
+    BACK_PRIORITY.SUBCATEGORY
+  );
+  useBackHandler(
+    Boolean(openedVehicleGroup),
+    () => {
+      if (cameFromHome && onBackToHome) {
+        onBackToHome();
+      } else {
+        setOpenedVehicleGroup(null);
+      }
+    },
+    BACK_PRIORITY.CATEGORY
+  );
+  useBackHandler(
+    Boolean(openedServiceCat),
+    () => {
+      if (cameFromHome && onBackToHome) {
+        onBackToHome();
+      } else {
+        setOpenedServiceCat(null);
+      }
+    },
+    BACK_PRIORITY.CATEGORY
+  );
 
   const sortByDistance = (list: UserAccount[]) =>
     [...list].sort((a, b) => {
@@ -878,15 +916,24 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <>
       {tokenOverlay}
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 p-6 space-y-4 shadow-2xl">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-slate-900">
+        <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-2xl">
+          <div className="sticky top-0 z-10 -mx-5 sm:-mx-6 -mt-5 sm:-mt-6 px-5 sm:px-6 py-3 bg-white border-b border-slate-100 flex items-center justify-between gap-2 rounded-t-2xl">
+            <button
+              type="button"
+              onClick={() => setBookingProvider(null)}
+              className="min-h-[38px] px-3 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-xs sm:text-sm font-bold text-emerald-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{isHi ? 'वापस जाएं' : 'Go Back'}</span>
+            </button>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
               {isHi ? 'सेवा / वाहन बुकिंग' : 'Book Service / Vehicle'}
             </h3>
             <button
               type="button"
               onClick={() => setBookingProvider(null)}
-              className="min-h-[40px] min-w-[40px] rounded-lg hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              aria-label={isHi ? 'बंद करें' : 'Close'}
+              className="min-h-[38px] min-w-[38px] rounded-lg hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
             >
               <X className="w-5 h-5" />
             </button>

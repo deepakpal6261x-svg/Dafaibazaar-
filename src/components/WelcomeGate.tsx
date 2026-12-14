@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { APK_DOWNLOAD_LINK } from '../data/constants';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
+import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { Language } from '../types';
 
@@ -43,6 +44,8 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
   const currentLangMeta = getLanguageMeta(lang);
   const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLangModal, setShowLangModal] = useState(false);
+
+  useBackHandler(showLangModal, () => setShowLangModal(false), BACK_PRIORITY.MODAL + 3);
 
   return (
     <div

@@ -16,6 +16,7 @@ import { useVoice } from './hooks/useVoice';
 import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';
 import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
+import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
 import {
   buildOrderNotification,
@@ -128,6 +129,27 @@ export default function App() {
       setFirestoreError(err);
     });
   }, []);
+
+  useBackHandler(showFavoritesModal, () => setShowFavoritesModal(false), BACK_PRIORITY.MODAL + 2);
+  useBackHandler(
+    showNotificationsModal,
+    () => setShowNotificationsModal(false),
+    BACK_PRIORITY.MODAL + 2
+  );
+  useBackHandler(authOpen, () => setAuthOpen(false), BACK_PRIORITY.MODAL + 1);
+  useBackHandler(
+    activeTab !== 'market',
+    () => {
+      setDeepLinkServiceCat(null);
+      setDeepLinkVehicleGroup(null);
+      setDeepLinkVehicleSubId(null);
+      setNavigatedFromHome(false);
+      setSelectedCategoryId(null);
+      setActiveTab('market');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    BACK_PRIORITY.TAB
+  );
 
   const [providerProducts, setProviderProducts] = useState<Product[]>([]);
   const [categoryRegisteredShopCounts, setCategoryRegisteredShopCounts] = useState<
