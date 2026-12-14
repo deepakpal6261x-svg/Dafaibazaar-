@@ -10,6 +10,7 @@ import type {
   AuditLogEntry,
   BankUpiDetails,
   CategoryRequest,
+  ChatMessage,
   Complaint,
   DeliveryMethod,
   EmployeeCategory,
@@ -2499,6 +2500,68 @@ async function executeLocalApiRequest<T = any>(
     booking.updatedAt = now;
     saveLocalDb(db);
     return { booking: sanitizeBookingForViewer(booking, user, db.users) } as T;
+  }
+
+  // --- In-App Order & Booking Chat (Customer <-> Shopkeeper / Service Provider) ---
+  const chatMatch = pathname.match(/^\/api\/chat\/(order|booking)\/([^/]+)$/);
+  if (chatMatch && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const kind = chatMatch[1] as 'order' | 'booking';
+    const targetId = chatMatch[2];
+    const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 600) : '';
+    if (!text) {
+      throw new Error('कृपया संदेश लिखें / Please enter a message');
+    }
+
+    const now = new Date().toISOString();
+    const msg: ChatMessage = {
+      id: generateId('msg'),
+      senderId: user.id,
+      senderName:
+        user.role === 'employee'
+          ? user.shopProfile?.shopName || user.serviceProfile?.serviceTitle || user.name
+          : user.name,
+      senderRole: user.role,
+      text,
+      createdAt: now,
+    };
+
+    if (kind === 'order') {
+      const order = db.orders.find((o) => o.id === targetId);
+      if (!order) throw new Error('ऑर्डर नहीं मिला / Order not found');
+      const isAllowed =
+        order.customerId === user.id ||
+        order.shopkeeperId === user.id ||
+        order.deliveryPartnerId === user.id ||
+        user.role === 'master_admin' ||
+        user.role === 'sub_admin';
+      if (!isAllowed) {
+        throw new Error('इस ऑर्डर चैट की अनुमति नहीं है / Not authorized for this order chat');
+      }
+      const nextMsgs = [...(Array.isArray(order.chatMessages) ? order.chatMessages : []), msg].slice(-200);
+      order.chatMessages = nextMsgs;
+      order.updatedAt = now;
+      saveLocalDb(db);
+      await flushPendingCloudSync();
+      return { message: msg, chatMessages: nextMsgs } as T;
+    } else {
+      const booking = db.bookings.find((b) => b.id === targetId);
+      if (!booking) throw new Error('बुकिंग नहीं मिली / Booking not found');
+      const isAllowed =
+        booking.customerId === user.id ||
+        booking.providerId === user.id ||
+        user.role === 'master_admin' ||
+        user.role === 'sub_admin';
+      if (!isAllowed) {
+        throw new Error('इस बुकिंग चैट की अनुमति नहीं है / Not authorized for this booking chat');
+      }
+      const nextMsgs = [...(Array.isArray(booking.chatMessages) ? booking.chatMessages : []), msg].slice(-200);
+      booking.chatMessages = nextMsgs;
+      booking.updatedAt = now;
+      saveLocalDb(db);
+      await flushPendingCloudSync();
+      return { message: msg, chatMessages: nextMsgs } as T;
+    }
   }
 
   // --- Salon & CSC Tokens ---

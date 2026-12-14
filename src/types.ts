@@ -255,6 +255,15 @@ export interface OrderTimelineEntry {
   note?: string;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'customer' | 'employee' | 'sub_admin' | 'master_admin';
+  text: string;
+  createdAt: string;
+}
+
 export interface Order {
   id: string;
   receiptNo: string;
@@ -281,6 +290,7 @@ export interface Order {
   settledAt?: string;
   status: OrderStatus;
   timeline: OrderTimelineEntry[];
+  chatMessages?: ChatMessage[];
   createdAt: string;
   updatedAt: string;
 }
@@ -303,6 +313,7 @@ export interface ServiceBooking {
   paymentStatus: PaymentStatus;
   transactionId?: string;
   status: 'requested' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
+  chatMessages?: ChatMessage[];
   createdAt: string;
   updatedAt: string;
 }

@@ -6,6 +6,7 @@ import {
   CreditCard,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Minus,
   Package,
   Phone,
@@ -29,6 +30,8 @@ import {
   formatFullCustomerAddress,
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
+import { OrderBookingChatModal } from './OrderBookingChatModal';
+import { type ChatThreadTarget } from '../services/chatService';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type {
@@ -95,6 +98,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
 
   // Unique shopkeepers represented in the current cart (for direct shopkeeper UPI/QR display)
   const cartShops = useMemo(() => {
@@ -809,6 +813,30 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                       <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                     </span>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChatTarget({
+                                        kind: 'order',
+                                        id: order.id,
+                                        referenceNo: order.receiptNo,
+                                        title: order.shopName,
+                                        counterpartyName: order.customerName,
+                                        customerId: order.customerId,
+                                        partnerId: order.shopkeeperId,
+                                        initialMessages: order.chatMessages,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>
+                                      {isHi ? 'चैट करें' : 'Chat'}
+                                      {order.chatMessages && order.chatMessages.length > 0
+                                        ? ` (${order.chatMessages.length})`
+                                        : ''}
+                                    </span>
+                                  </button>
                                 </div>
                               </div>
                               <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -943,6 +971,30 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                                           <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                         </span>
                                       )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setChatTarget({
+                                            kind: 'booking',
+                                            id: bk.id,
+                                            referenceNo: bk.bookingNo,
+                                            title: bk.serviceSummary,
+                                            counterpartyName: bk.customerName,
+                                            customerId: bk.customerId,
+                                            partnerId: bk.providerId,
+                                            initialMessages: bk.chatMessages,
+                                          })
+                                        }
+                                        className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                      >
+                                        <MessageSquare className="w-3.5 h-3.5" />
+                                        <span>
+                                          {isHi ? 'चैट करें' : 'Chat'}
+                                          {bk.chatMessages && bk.chatMessages.length > 0
+                                            ? ` (${bk.chatMessages.length})`
+                                            : ''}
+                                        </span>
+                                      </button>
                                     </div>
                                   </div>
                                   <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -1078,6 +1130,32 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             : 'Shopkeeper Self-Delivery'
                           : `${isHi ? 'डिलीवरी पार्टनर' : 'Delivery Partner'}: ${order.deliveryPartnerName || (isHi ? 'नियुक्त हो रहा है' : 'Assigning')}`}
                       </p>
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatTarget({
+                              kind: 'order',
+                              id: order.id,
+                              referenceNo: order.receiptNo,
+                              title: order.shopName,
+                              counterpartyName: order.shopName,
+                              customerId: order.customerId,
+                              partnerId: order.shopkeeperId,
+                              initialMessages: order.chatMessages,
+                            })
+                          }
+                          className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>
+                            {isHi ? 'दुकानदार से चैट करें' : 'Chat with Shopkeeper'}
+                            {order.chatMessages && order.chatMessages.length > 0
+                              ? ` (${order.chatMessages.length})`
+                              : ''}
+                          </span>
+                        </button>
+                      </div>
                       <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 space-y-1.5 text-xs mt-1">
                         <div className="flex flex-col gap-1.5">
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-800">
@@ -1279,8 +1357,32 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       : 'Pay on Service'}
                   </p>
                 </div>
-                <div className="text-right font-mono tabular-nums">
+                <div className="flex flex-col items-end gap-2 font-mono tabular-nums">
                   <div className="text-lg font-bold text-slate-900">₹{bk.quotedFee}</div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setChatTarget({
+                        kind: 'booking',
+                        id: bk.id,
+                        referenceNo: bk.bookingNo,
+                        title: bk.serviceSummary,
+                        counterpartyName: bk.providerName,
+                        customerId: bk.customerId,
+                        partnerId: bk.providerId,
+                        initialMessages: bk.chatMessages,
+                      })
+                    }
+                    className="min-h-[36px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-sans font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>
+                      {isHi ? 'चैट करें' : 'Chat'}
+                      {bk.chatMessages && bk.chatMessages.length > 0
+                        ? ` (${bk.chatMessages.length})`
+                        : ''}
+                    </span>
+                  </button>
                 </div>
               </div>
             ))
@@ -1484,6 +1586,13 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
           </div>
         </div>
       )}
+      <OrderBookingChatModal
+        lang={lang}
+        user={user}
+        target={chatTarget}
+        onClose={() => setChatTarget(null)}
+        onMessagesUpdated={onRefreshData}
+      />
     </div>
   );
 };

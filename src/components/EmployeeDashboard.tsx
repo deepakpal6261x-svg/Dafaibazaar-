@@ -15,6 +15,7 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Package,
   Phone,
   PhoneOff,
@@ -45,6 +46,8 @@ import {
 } from '../utils/customerContact';
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { DeliveryShareActions } from './DeliveryShareActions';
+import { OrderBookingChatModal } from './OrderBookingChatModal';
+import { type ChatThreadTarget } from '../services/chatService';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import type {
   EmployeeCategory,
@@ -118,6 +121,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const [tab, setTab] = useState<'main' | 'orders' | 'bank' | 'profile'>('main');
   const [showIncomingOrdersModal, setShowIncomingOrdersModal] = useState(false);
+  const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
   const ordersSectionRef = useRef<HTMLDivElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -2220,6 +2224,30 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                                       <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                     </span>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChatTarget({
+                                        kind: 'order',
+                                        id: order.id,
+                                        referenceNo: order.receiptNo,
+                                        title: order.shopName,
+                                        counterpartyName: order.customerName,
+                                        customerId: order.customerId,
+                                        partnerId: order.shopkeeperId,
+                                        initialMessages: order.chatMessages,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>
+                                      {isHi ? 'चैट करें' : 'Chat'}
+                                      {order.chatMessages && order.chatMessages.length > 0
+                                        ? ` (${order.chatMessages.length})`
+                                        : ''}
+                                    </span>
+                                  </button>
                                 </div>
                               </div>
                               <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -2375,6 +2403,30 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                                     <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                   </span>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setChatTarget({
+                                      kind: 'booking',
+                                      id: bk.id,
+                                      referenceNo: bk.bookingNo,
+                                      title: bk.serviceSummary,
+                                      counterpartyName: bk.customerName,
+                                      customerId: bk.customerId,
+                                      partnerId: bk.providerId,
+                                      initialMessages: bk.chatMessages,
+                                    })
+                                  }
+                                  className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isHi ? 'चैट करें' : 'Chat'}
+                                    {bk.chatMessages && bk.chatMessages.length > 0
+                                      ? ` (${bk.chatMessages.length})`
+                                      : ''}
+                                  </span>
+                                </button>
                               </div>
                             </div>
                             <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -3450,6 +3502,30 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                                   <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                 </span>
                               )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setChatTarget({
+                                    kind: 'order',
+                                    id: order.id,
+                                    referenceNo: order.receiptNo,
+                                    title: order.shopName,
+                                    counterpartyName: order.customerName,
+                                    customerId: order.customerId,
+                                    partnerId: order.shopkeeperId,
+                                    initialMessages: order.chatMessages,
+                                  })
+                                }
+                                className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                <span>
+                                  {isHi ? 'चैट करें' : 'Chat'}
+                                  {order.chatMessages && order.chatMessages.length > 0
+                                    ? ` (${order.chatMessages.length})`
+                                    : ''}
+                                </span>
+                              </button>
                             </div>
                           </div>
                           <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -3579,6 +3655,30 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                                       <span>{isHi ? 'WhatsApp उपलब्ध नहीं' : 'WhatsApp Unavailable'}</span>
                                     </span>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChatTarget({
+                                        kind: 'booking',
+                                        id: bk.id,
+                                        referenceNo: bk.bookingNo,
+                                        title: bk.serviceSummary,
+                                        counterpartyName: bk.customerName,
+                                        customerId: bk.customerId,
+                                        partnerId: bk.providerId,
+                                        initialMessages: bk.chatMessages,
+                                      })
+                                    }
+                                    className="min-h-[34px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>
+                                      {isHi ? 'चैट करें' : 'Chat'}
+                                      {bk.chatMessages && bk.chatMessages.length > 0
+                                        ? ` (${bk.chatMessages.length})`
+                                        : ''}
+                                    </span>
+                                  </button>
                                 </div>
                               </div>
                               <div className="flex items-start gap-1.5 text-slate-700 leading-relaxed">
@@ -3628,6 +3728,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         </div>
       )}
+      <OrderBookingChatModal
+        lang={lang}
+        user={user}
+        target={chatTarget}
+        onClose={() => setChatTarget(null)}
+        onMessagesUpdated={onRefreshAll}
+      />
     </div>
   );
 };
