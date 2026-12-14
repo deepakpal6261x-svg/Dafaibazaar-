@@ -113,8 +113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {!isNativeApp && (
               <a
                 href={APK_DOWNLOAD_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
+                download="dafaibazaar-release.apk"
                 className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-4 h-4 shrink-0" />

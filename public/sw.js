@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dafaibazaar-v2';
+const CACHE_NAME = 'dafaibazaar-v3';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/pwa-192x192.png'];
 
 self.addEventListener('install', (event) => {
@@ -22,6 +22,15 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never intercept large binary downloads (.apk / .aab) — let the browser download manager handle them directly
+  if (
+    url.pathname.startsWith('/downloads/') ||
+    url.pathname.endsWith('.apk') ||
+    url.pathname.endsWith('.aab')
+  ) {
+    return;
+  }
 
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(

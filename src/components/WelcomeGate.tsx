@@ -60,8 +60,7 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
             {!isNativeApp && (
               <a
                 href={APK_DOWNLOAD_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
+                download="dafaibazaar-release.apk"
                 className="min-h-[40px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-4 h-4 shrink-0" />
