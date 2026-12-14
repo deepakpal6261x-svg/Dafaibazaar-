@@ -4,6 +4,7 @@ import { ActionToolbar } from './components/ActionToolbar';
 import { AuthModal } from './components/AuthModal';
 import { BookingTopBannerPopup, type BookingPopupData } from './components/BookingTopBannerPopup';
 import { CartAndOrdersView } from './components/CartAndOrdersView';
+import { ChatNotificationManager } from './components/ChatNotificationManager';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { FavoritesModal } from './components/FavoritesModal';
 import { MarketplaceView } from './components/MarketplaceView';
@@ -1150,6 +1151,14 @@ export default function App() {
           setActiveTab('orders');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+      />
+
+      <ChatNotificationManager
+        lang={lang}
+        user={user}
+        orders={orders}
+        bookings={bookings}
+        onRefreshAll={refreshAll}
       />
 
       {authOpen && (

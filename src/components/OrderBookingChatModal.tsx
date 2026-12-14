@@ -5,8 +5,11 @@ import { isIndicLanguage } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { apiRequest } from '../utils/api';
 import {
+  makeChatThreadKey,
+  markChatThreadRead,
   mergeAndSortMessages,
   sendThreadMessage,
+  setActiveOpenChatKey,
   subscribeToThreadMessages,
   type ChatThreadTarget,
 } from '../services/chatService';
@@ -178,16 +181,27 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
         });
     }
 
+    if (user) {
+      setActiveOpenChatKey(makeChatThreadKey(target.kind, target.id));
+      const initialLatest = target.initialMessages?.[target.initialMessages.length - 1]?.createdAt;
+      markChatThreadRead(user.id, target.kind, target.id, initialLatest);
+    }
+
     const unsubscribe = subscribeToThreadMessages(target.kind, target.id, (liveMsgs) => {
       if (!cancelled) {
         setMessages((prev) => mergeAndSortMessages([prev, liveMsgs]));
+        if (user) {
+          const latestAt = liveMsgs[liveMsgs.length - 1]?.createdAt;
+          markChatThreadRead(user.id, target.kind, target.id, latestAt);
+        }
       }
     });
     return () => {
       cancelled = true;
       unsubscribe();
+      setActiveOpenChatKey(null);
     };
-  }, [target?.kind, target?.id]);
+  }, [target?.kind, target?.id, user?.id]);
 
   useEffect(() => {
     if (!target) return;
