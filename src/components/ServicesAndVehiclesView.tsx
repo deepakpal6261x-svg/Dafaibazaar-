@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Briefcase,
   Calendar,
   Check,
   Clock,
@@ -15,6 +16,7 @@ import {
   Plus,
   ShoppingBag,
   Ticket,
+  Truck,
   Volume2,
   X,
 } from 'lucide-react';
@@ -360,6 +362,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [openedServiceSubId, setOpenedServiceSubId] = useState<string | null>(null);
   const [selectedSubOption, setSelectedSubOption] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<UserAccount | null>(null);
+  const [showModeLiveView, setShowModeLiveView] = useState(false);
   const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
   const [showMap, setShowMap] = useState(false);
 
@@ -403,6 +406,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setOpenedVehicleSubId(mode === 'vehicles' ? initialVehicleSubId : null);
     setSelectedSubOption(null);
     setSelectedProvider(null);
+    setShowModeLiveView(false);
     setShowMap(false);
   }, [mode, initialServiceCat, initialVehicleGroup, initialVehicleSubId]);
 
@@ -442,6 +446,11 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     },
     BACK_PRIORITY.CATEGORY
   );
+  useBackHandler(
+    showModeLiveView,
+    () => setShowModeLiveView(false),
+    BACK_PRIORITY.CATEGORY
+  );
 
   const sortByDistance = (list: UserAccount[]) =>
     [...list].sort((a, b) => {
@@ -454,10 +463,123 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
   const modeProviders = useMemo(() => {
     const filtered = providers.filter(
-      (p) => p.employeeCategory && allowedCats.includes(p.employeeCategory)
+      (p) =>
+        p.status !== 'blocked' &&
+        p.status !== 'suspended' &&
+        p.employeeCategory &&
+        allowedCats.includes(p.employeeCategory)
     );
     return sortByDistance(filtered);
   }, [providers, allowedCats, userPoint]);
+
+  // Ordered live-only directory for Services or Vehicles (strictly joined/live items, zero empty categories)
+  const modeLiveDirectory = useMemo(() => {
+    type LiveItem = {
+      provider: UserAccount;
+      serialNumber: number;
+      fallbackPhoto?: string;
+    };
+    type LiveSection = {
+      key: string;
+      sectionOrder: number;
+      titleHi: string;
+      titleEn: string;
+      items: LiveItem[];
+    };
+
+    const seenIds = new Set<string>();
+    const sections: LiveSection[] = [];
+    const previewAccounts: { provider: UserAccount; fallbackPhoto?: string }[] = [];
+    let serialCounter = 0;
+
+    const pushSection = (
+      key: string,
+      titleHi: string,
+      titleEn: string,
+      matched: UserAccount[],
+      fallbackPhoto?: string
+    ) => {
+      const uniqueMatched = matched.filter((p) => {
+        if (seenIds.has(p.id)) return false;
+        seenIds.add(p.id);
+        return true;
+      });
+      if (uniqueMatched.length === 0) return;
+
+      const items: LiveItem[] = uniqueMatched.map((provider) => {
+        serialCounter += 1;
+        const resolvedPhoto = fallbackPhoto || resolveProviderWorkPhoto(provider);
+        if (previewAccounts.length < 4) {
+          previewAccounts.push({ provider, fallbackPhoto: resolvedPhoto });
+        }
+        return { provider, serialNumber: serialCounter, fallbackPhoto: resolvedPhoto };
+      });
+
+      sections.push({
+        key,
+        sectionOrder: sections.length + 1,
+        titleHi,
+        titleEn,
+        items,
+      });
+    };
+
+    if (mode === 'services') {
+      for (const catId of SERVICE_CATS) {
+        const meta = EMPLOYEE_ROLES.find((r) => r.id === catId);
+        if (!meta) continue;
+        const matched = modeProviders.filter((p) => p.employeeCategory === catId);
+        pushSection(
+          `svc_live_${catId}`,
+          meta.labelHi,
+          meta.labelEn,
+          matched,
+          EMPLOYEE_ROLE_PHOTOS[catId]
+        );
+      }
+    } else {
+      for (const group of VEHICLE_MAIN_GROUPS) {
+        for (const sub of group.vehicles) {
+          const matched = modeProviders.filter((p) => providerMatchesVehicleSub(p, sub));
+          pushSection(
+            `veh_live_${sub.id}`,
+            `${group.labelHi} — ${sub.labelHi}`,
+            `${group.labelEn} — ${sub.labelEn}`,
+            matched,
+            sub.photo
+          );
+        }
+        const remainingInGroup = modeProviders.filter(
+          (p) => !seenIds.has(p.id) && providerBelongsToVehicleGroup(p, group.id)
+        );
+        if (remainingInGroup.length > 0) {
+          pushSection(
+            `veh_live_group_${group.id}`,
+            group.labelHi,
+            group.labelEn,
+            remainingInGroup,
+            group.photo
+          );
+        }
+      }
+    }
+
+    const remaining = modeProviders.filter((p) => !seenIds.has(p.id));
+    if (remaining.length > 0) {
+      pushSection(
+        `mode_live_other_${mode}`,
+        mode === 'services' ? 'अन्य जुड़ी सेवाएं' : 'अन्य जुड़े वाहन',
+        mode === 'services' ? 'Other Live Services' : 'Other Live Vehicles',
+        remaining
+      );
+    }
+
+    return {
+      sections,
+      totalLiveCount: serialCounter,
+      previewAccounts,
+    };
+  }, [mode, modeProviders]);
 
   const matchesTextFilter = (p: UserAccount, needle: string) => {
     const lower = needle.toLowerCase();
@@ -649,14 +771,16 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   };
 
   const openProviderDetail = (prov: UserAccount) => {
-    if (prov.employeeCategory && VEHICLE_CATS.includes(prov.employeeCategory)) {
-      if (!openedVehicleGroup) {
-        setOpenedVehicleGroup(
-          providerBelongsToVehicleGroup(prov, 'delivery_partner') ? 'delivery_partner' : 'rider'
-        );
+    if (!showModeLiveView) {
+      if (prov.employeeCategory && VEHICLE_CATS.includes(prov.employeeCategory)) {
+        if (!openedVehicleGroup) {
+          setOpenedVehicleGroup(
+            providerBelongsToVehicleGroup(prov, 'delivery_partner') ? 'delivery_partner' : 'rider'
+          );
+        }
+      } else if (prov.employeeCategory && SERVICE_CATS.includes(prov.employeeCategory)) {
+        setOpenedServiceCat(prov.employeeCategory);
       }
-    } else if (prov.employeeCategory && SERVICE_CATS.includes(prov.employeeCategory)) {
-      setOpenedServiceCat(prov.employeeCategory);
     }
     setSelectedProvider(prov);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -783,13 +907,14 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     }
   };
 
-  const renderProviderCard = (prov: UserAccount) => {
+  const renderProviderCard = (prov: UserAccount, serialNumber?: number) => {
     const workPhoto = resolveProviderWorkPhoto(prov);
     return (
       <CircularShopIconCard
         key={prov.id}
         shop={prov}
         lang={lang}
+        serialNumber={serialNumber}
         fallbackPhoto={workPhoto}
         onSelect={openProviderDetail}
       />
@@ -1072,23 +1197,30 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     const roleLabel = roleMeta
       ? getCategoryCardLabel(catId, roleMeta.labelHi, roleMeta.labelEn)
       : '';
-    const backTargetLabel =
-      mode === 'vehicles' && openedVehicleSubMeta
-        ? getVehicleSubLabel(openedVehicleSubMeta)
-        : mode === 'vehicles' && openedVehicleGroup
-        ? getVehicleGroupLabel(openedVehicleGroup)
-        : mode === 'services' && openedServiceSubMeta
-        ? isBho
-          ? openedServiceSubMeta.labelBho
-          : isHi
-          ? openedServiceSubMeta.labelHi
-          : openedServiceSubMeta.labelEn
-        : roleLabel || (isHi ? 'श्रेणी' : 'Category');
+    const backTargetLabel = showModeLiveView
+      ? mode === 'services'
+        ? isHi
+          ? 'लाइव सेवाएं'
+          : 'Live Services'
+        : isHi
+        ? 'लाइव वाहन'
+        : 'Live Vehicles'
+      : mode === 'vehicles' && openedVehicleSubMeta
+      ? getVehicleSubLabel(openedVehicleSubMeta)
+      : mode === 'vehicles' && openedVehicleGroup
+      ? getVehicleGroupLabel(openedVehicleGroup)
+      : mode === 'services' && openedServiceSubMeta
+      ? isBho
+        ? openedServiceSubMeta.labelBho
+        : isHi
+        ? openedServiceSubMeta.labelHi
+        : openedServiceSubMeta.labelEn
+      : roleLabel || (isHi ? 'श्रेणी' : 'Category');
     const unitLabel = RATE_UNIT_LABELS[sp?.rateUnit || 'per_visit'];
     const isAvailable = sp?.availability !== 'busy';
     const provPt = resolveAddressPoint(selectedProvider.address);
     const distanceKm = provPt ? haversineDistanceKm(userPoint, provPt) : null;
-    const workPhoto = resolveProviderWorkPhoto(selectedProvider);
+    const workPhoto = selectedProvider.photo || resolveProviderWorkPhoto(selectedProvider);
 
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -1171,12 +1303,12 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums font-semibold">
                       <span className="inline-flex items-center gap-1.5 text-slate-900">
                         <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                        <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {provPhone.display}</span>
+                        <span>{isHi ? 'मोबाइल नंबर:' : 'Mobile:'} {provPhone.display}</span>
                       </span>
                       {provPhone.hasWhatsapp && (
                         <span className="inline-flex items-center gap-1.5 text-emerald-800">
                           <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>WhatsApp: {provPhone.whatsappDisplay}</span>
+                          <span>{isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'} {provPhone.whatsappDisplay}</span>
                         </span>
                       )}
                     </div>
@@ -1591,7 +1723,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           </div>
         ) : (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-            {openedVehicleSubProviders.map((prov) => renderProviderCard(prov))}
+            {openedVehicleSubProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
           </div>
         )}
 
@@ -1783,7 +1915,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 : `Registered in ${groupLabel} (${totalInGroup})`}
             </h2>
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-              {openedVehicleGroupAllProviders.map((prov) => renderProviderCard(prov))}
+              {openedVehicleGroupAllProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
             </div>
           </section>
         )}
@@ -1924,7 +2056,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           </div>
         ) : (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-            {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+            {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
           </div>
         )}
 
@@ -2119,7 +2251,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     : `Registered in ${catLabel} (${allInCatCount})`}
                 </h2>
                 <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-                  {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+                  {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
                 </div>
               </section>
             )}
@@ -2198,7 +2330,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
               </div>
             ) : (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-                {openedServiceProviders.map((prov) => renderProviderCard(prov))}
+                {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
               </div>
             )}
           </>
@@ -2210,10 +2342,223 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   }
 
   /* ============================================================================
-     LEVEL 1: MAIN CATEGORY GRID
-     - Vehicles Mode: Two Distinct Main Categories — "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)"
-     - Services Mode: All 6 Local Service Categories (100% Indian real photos)
+     LEVEL LIVE: ORDERED LIVE-ONLY SERVICES OR VEHICLES DIRECTORY
+     (Identical to Home Screen's "आपके गाँव के सभी जुड़े सेवा लाइव हैं" view)
   ============================================================================ */
+  if (showModeLiveView) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowModeLiveView(false)}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>
+                {mode === 'services' ? t(lang, 'backServicesLabel') : t(lang, 'backVehiclesLabel')}
+              </span>
+            </button>
+
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+              {mode === 'services'
+                ? isHi
+                  ? 'आपके गाँव की सभी जुड़ी सेवाएं लाइव हैं'
+                  : 'All Joined Village Services Are Live'
+                : isHi
+                ? 'आपके गाँव के सभी जुड़े वाहन लाइव हैं'
+                : 'All Joined Village Vehicles Are Live'}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-700 text-white font-bold font-mono tabular-nums">
+                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                <span>
+                  {isHi
+                    ? `कुल लाइव: ${modeLiveDirectory.totalLiveCount}`
+                    : `Total Live: ${modeLiveDirectory.totalLiveCount}`}
+                </span>
+              </span>
+              {modeLiveDirectory.sections.length > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-semibold font-mono tabular-nums">
+                  {isHi
+                    ? `लाइव श्रेणियाँ: ${modeLiveDirectory.sections.length}`
+                    : `Live Categories: ${modeLiveDirectory.sections.length}`}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {modeLiveDirectory.sections.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center space-y-2">
+            <p className="text-base font-bold text-slate-800">
+              {mode === 'services'
+                ? isHi
+                  ? 'अभी कोई सेवा लाइव नहीं जुड़ी है।'
+                  : 'No services are live yet.'
+                : isHi
+                ? 'अभी कोई वाहन लाइव नहीं जुड़ा है।'
+                : 'No vehicles are live yet.'}
+            </p>
+            <p className="text-xs text-slate-500">
+              {mode === 'services'
+                ? isHi
+                  ? 'जैसे ही कोई सेवा प्रदाता जुड़ेंगे, वे यहाँ क्रम से लाइव दिखेंगे।'
+                  : 'As soon as service providers join, they will appear live here in order.'
+                : isHi
+                ? 'जैसे ही कोई वाहन चालक या डिलीवरी पार्टनर जुड़ेंगे, वे यहाँ क्रम से लाइव दिखेंगे।'
+                : 'As soon as vehicle drivers or delivery partners join, they will appear live here in order.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-7">
+            {modeLiveDirectory.sections.map((section) => (
+              <section key={section.key} className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg bg-emerald-700 text-white text-xs font-bold font-mono tabular-nums shrink-0">
+                      {isHi ? `क्रम #${section.sectionOrder}` : `#${section.sectionOrder}`}
+                    </span>
+                    <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                      {isHi ? section.titleHi : section.titleEn}
+                    </h2>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 font-mono tabular-nums shrink-0">
+                    {isHi ? `${section.items.length} लाइव` : `${section.items.length} live`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+                  {section.items.map(({ provider, serialNumber, fallbackPhoto }) => (
+                    <CircularShopIconCard
+                      key={provider.id}
+                      shop={provider}
+                      lang={lang}
+                      serialNumber={serialNumber}
+                      fallbackPhoto={fallbackPhoto}
+                      onSelect={openProviderDetail}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+
+        {renderBookingModal()}
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     LEVEL 1: MAIN CATEGORY GRID
+     - Vehicles Mode: Live Vehicles Card + "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)"
+     - Services Mode: Live Services Card + Local Service Categories (100% Indian real photos)
+  ============================================================================ */
+  const renderModeLiveCategoryCard = () => (
+    <button
+      type="button"
+      onClick={() => {
+        setShowModeLiveView(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }}
+      className="group rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
+    >
+      <div className="aspect-4/3 w-full overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-100/70 border-b border-emerald-100 p-3 flex flex-col items-center justify-center gap-2.5">
+        {modeLiveDirectory.previewAccounts.length > 0 ? (
+          <div className="flex items-center justify-center -space-x-2">
+            {modeLiveDirectory.previewAccounts.map(({ provider, fallbackPhoto }) => {
+              const thumb = provider.photo || fallbackPhoto;
+              const label = provider.serviceProfile?.serviceTitle || provider.name;
+              return (
+                <div
+                  key={provider.id}
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-white bg-emerald-100 ring-2 ring-emerald-600/40 flex items-center justify-center shrink-0"
+                >
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={label}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-base font-bold text-emerald-800">
+                      {label.slice(0, 1) || 'स'}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="w-14 h-14 rounded-full bg-emerald-100 border-2 border-emerald-600/60 flex items-center justify-center">
+            {mode === 'vehicles' ? (
+              <Truck className="w-7 h-7 text-emerald-700" />
+            ) : (
+              <Briefcase className="w-7 h-7 text-emerald-700" />
+            )}
+          </div>
+        )}
+
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-700 text-white text-xs sm:text-sm font-bold font-mono tabular-nums shadow-xs">
+          <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+          <span>
+            {isHi
+              ? `कुल ${modeLiveDirectory.totalLiveCount} लाइव`
+              : `${modeLiveDirectory.totalLiveCount} Live`}
+          </span>
+        </div>
+      </div>
+
+      <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+        <div>
+          <h3 className="text-sm sm:text-base font-bold text-emerald-950 group-hover:text-emerald-800 transition-colors leading-snug">
+            {mode === 'services'
+              ? isHi
+                ? 'आपके गाँव की सभी जुड़ी सेवाएं लाइव हैं'
+                : 'All Joined Village Services Are Live'
+              : isHi
+              ? 'आपके गाँव के सभी जुड़े वाहन लाइव हैं'
+              : 'All Joined Village Vehicles Are Live'}
+          </h3>
+          <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+            {mode === 'services'
+              ? isHi
+                ? `कुल लाइव सेवाएं: ${modeLiveDirectory.totalLiveCount}`
+                : `Total live services: ${modeLiveDirectory.totalLiveCount}`
+              : isHi
+              ? `कुल लाइव वाहन: ${modeLiveDirectory.totalLiveCount}`
+              : `Total live vehicles: ${modeLiveDirectory.totalLiveCount}`}
+          </div>
+          <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+            {mode === 'services'
+              ? isHi
+                ? 'क्रम से केवल जुड़ी व लाइव सेवाएं देखें'
+                : 'View only joined & live services in order'
+              : isHi
+              ? 'क्रम से केवल जुड़े व लाइव वाहन देखें'
+              : 'View only joined & live vehicles in order'}
+          </p>
+        </div>
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+          <span className="font-mono tabular-nums">
+            {isHi
+              ? `${modeLiveDirectory.sections.length} श्रेणियाँ लाइव`
+              : `${modeLiveDirectory.sections.length} categories live`}
+          </span>
+          <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+            <span>{t(lang, 'openInside')}</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </span>
+        </div>
+      </div>
+    </button>
+  );
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Header with Prominent Top Back Button */}
@@ -2268,8 +2613,9 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         )}
 
         {mode === 'vehicles' ? (
-          /* Two Distinct Main Categories: "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)" */
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+          /* Live Vehicles Card + "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)" */
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+            {!searchQuery.trim() && renderModeLiveCategoryCard()}
             {VEHICLE_MAIN_GROUPS.map((group) => {
               const label = getVehicleGroupLabel(group.id);
               const desc = isBho ? group.shortDescBho : isHi ? group.shortDescHi : group.shortDescEn;
@@ -2342,6 +2688,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           <div className="space-y-6">
             {filteredServiceCatIds.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                {!searchQuery.trim() && renderModeLiveCategoryCard()}
                 {filteredServiceCatIds.map((catId) => {
                   const meta = EMPLOYEE_ROLES.find((r) => r.id === catId);
                   if (!meta) return null;
@@ -2418,28 +2765,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             heightClass="h-60"
           />
         </div>
-      )}
-
-      {/* Registered Providers Quick List — ONLY renders if real providers exist */}
-      {modeProviders.length > 0 && (
-        <section className="space-y-4 pt-2">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900">
-            {mode === 'vehicles'
-              ? isBho
-                ? `नज़दीकी जुड़ल डिलीवरी आ राइडर (${modeProviders.length})`
-                : isHi
-                ? `नज़दीकी जुड़े डिलीवरी व राइडर (${modeProviders.length})`
-                : `Nearby Registered Delivery & Riders (${modeProviders.length})`
-              : isBho
-              ? `नज़दीकी जुड़ल सेवा प्रदाता (${modeProviders.length})`
-              : isHi
-              ? `नज़दीकी जुड़े स्थानीय सेवा प्रदाता (${modeProviders.length})`
-              : `Nearby Registered Local Service Providers (${modeProviders.length})`}
-          </h2>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-            {modeProviders.map((prov) => renderProviderCard(prov))}
-          </div>
-        </section>
       )}
 
       {renderBookingModal()}

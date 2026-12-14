@@ -786,7 +786,9 @@ export default function App() {
           onOpenFavorites={() => setShowFavoritesModal(true)}
           unreadNotificationsCount={unreadNotificationsCount}
           onOpenNotifications={
-            activeTab === 'market' ? undefined : () => setShowNotificationsModal(true)
+            activeTab === 'market' || activeTab === 'services' || activeTab === 'vehicles'
+              ? undefined
+              : () => setShowNotificationsModal(true)
           }
         />
       )}
