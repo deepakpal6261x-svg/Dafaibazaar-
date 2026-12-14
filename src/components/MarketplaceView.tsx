@@ -1344,7 +1344,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="space-y-2">
                     <ContactActionButtons
                       lang={lang}
                       mobile={sellerShop.mobile}
@@ -1354,15 +1354,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
                       compact
                     />
+                    {/* Always-Available Standalone In-App Chat — stays active even if Call or WhatsApp is disabled or hidden */}
                     {user?.id !== sellerShop.id && (
-                      <button
-                        type="button"
-                        onClick={() => openDirectShopChat(sellerShop)}
-                        className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      >
-                        <MessageSquare className="w-4 h-4 shrink-0" />
-                        <span>{isHi ? 'इन-ऐप चैट' : 'In-App Chat'}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openDirectShopChat(sellerShop)}
+                          aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <MessageSquare className="w-4 h-4 shrink-0" />
+                          <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                   {distKm !== null && (

@@ -362,6 +362,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [openedServiceSubId, setOpenedServiceSubId] = useState<string | null>(null);
   const [selectedSubOption, setSelectedSubOption] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<UserAccount | null>(null);
+  const [selectedProviderProduct, setSelectedProviderProduct] = useState<Product | null>(null);
   const [showModeLiveView, setShowModeLiveView] = useState(false);
   const [failedPhotos, setFailedPhotos] = useState<Record<string, boolean>>({});
   const [showMap, setShowMap] = useState(false);
@@ -406,13 +407,26 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setOpenedVehicleSubId(mode === 'vehicles' ? initialVehicleSubId : null);
     setSelectedSubOption(null);
     setSelectedProvider(null);
+    setSelectedProviderProduct(null);
     setShowModeLiveView(false);
     setShowMap(false);
   }, [mode, initialServiceCat, initialVehicleGroup, initialVehicleSubId]);
 
   useBackHandler(Boolean(bookingProvider), () => setBookingProvider(null), BACK_PRIORITY.MODAL + 5);
   useBackHandler(Boolean(tokenModalTarget), () => setTokenModalTarget(null), BACK_PRIORITY.MODAL);
-  useBackHandler(Boolean(selectedProvider), () => setSelectedProvider(null), BACK_PRIORITY.DETAIL);
+  useBackHandler(
+    Boolean(selectedProviderProduct),
+    () => setSelectedProviderProduct(null),
+    BACK_PRIORITY.DETAIL + 2
+  );
+  useBackHandler(
+    Boolean(selectedProvider),
+    () => {
+      setSelectedProviderProduct(null);
+      setSelectedProvider(null);
+    },
+    BACK_PRIORITY.DETAIL
+  );
   useBackHandler(showMap, () => setShowMap(false), BACK_PRIORITY.DETAIL - 5);
   useBackHandler(
     Boolean(openedVehicleSubId),
@@ -782,11 +796,12 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         setOpenedServiceCat(prov.employeeCategory);
       }
     }
+    setSelectedProviderProduct(null);
     setSelectedProvider(prov);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openDirectProviderChat = (prov: UserAccount) => {
+  const openDirectProviderChat = (prov: UserAccount, itemContextTitle?: string) => {
     if (!user) {
       onOpenAuth();
       return;
@@ -795,8 +810,12 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setProviderChatTarget({
       kind: 'shop',
       id: makeDirectShopChatId(user.id, prov.id),
-      referenceNo: isHi ? 'सीधी चैट' : 'Direct Chat',
-      title: label,
+      referenceNo: itemContextTitle
+        ? `${isHi ? 'आइटम चैट' : 'Item Chat'} · ${itemContextTitle}`
+        : isHi
+        ? 'सीधी चैट'
+        : 'Direct Chat',
+      title: itemContextTitle ? `${label} · ${itemContextTitle}` : label,
       counterpartyName: label,
       customerId: user.id,
       partnerId: prov.id,
@@ -1269,16 +1288,36 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </div>
 
             <div className="md:col-span-7 p-6 space-y-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-emerald-800">{roleLabel}</span>
-                </div>
-                <h1 className="text-2xl font-bold text-slate-900 mt-1">
-                  {selectedProvider.name}
-                </h1>
-                {sp?.serviceTitle && sp.serviceTitle !== selectedProvider.name && (
-                  <p className="text-sm text-slate-600 mt-1">{sp.serviceTitle}</p>
+              <div className="flex items-start gap-3">
+                {mode === 'vehicles' && (
+                  <div className="relative shrink-0 mt-0.5">
+                    <div className="w-11 h-11 rounded-full overflow-hidden border-2 border-emerald-600/80 bg-emerald-50 shadow-xs flex items-center justify-center">
+                      {renderPhoto(
+                        `detail_badge_${selectedProvider.id}`,
+                        workPhoto,
+                        catId,
+                        selectedProvider.name,
+                        'w-full h-full object-cover'
+                      )}
+                    </div>
+                    <span
+                      className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
+                        isAvailable ? 'bg-emerald-600' : 'bg-amber-500'
+                      }`}
+                    />
+                  </div>
                 )}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-emerald-800">{roleLabel}</span>
+                  </div>
+                  <h1 className="text-2xl font-bold text-slate-900 mt-0.5">
+                    {selectedProvider.name}
+                  </h1>
+                  {sp?.serviceTitle && sp.serviceTitle !== selectedProvider.name && (
+                    <p className="text-sm text-slate-600 mt-1">{sp.serviceTitle}</p>
+                  )}
+                </div>
               </div>
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-sm text-slate-700">
@@ -1336,7 +1375,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+              {/* Call / WhatsApp Contact Actions (independent of In-App Chat) */}
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
                 <ContactActionButtons
                   lang={lang}
                   mobile={selectedProvider.mobile}
@@ -1345,16 +1385,20 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   callingEndTime={selectedProvider.callingEndTime}
                   recipientName={selectedProvider.name}
                 />
+
+                {/* Always-Available Standalone In-App Chat — stays active even if Call or WhatsApp is disabled or hidden */}
                 {user?.id !== selectedProvider.id && (
-                  <button
-                    type="button"
-                    onClick={() => openDirectProviderChat(selectedProvider)}
-                    aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
-                    className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
-                  >
-                    <MessageSquare className="w-4 h-4 shrink-0" />
-                    <span>{isHi ? 'चैट करें' : 'In-App Chat'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openDirectProviderChat(selectedProvider)}
+                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
+                      className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1489,33 +1533,41 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   return (
                     <article
                       key={prod.id}
-                      className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col justify-between"
+                      className="rounded-2xl bg-white border border-slate-200 hover:border-emerald-500/80 transition-colors overflow-hidden flex flex-col justify-between"
                     >
                       <div>
-                        <div className="aspect-4/3 bg-slate-100 overflow-hidden">
-                          <img
-                            src={prod.photoData}
-                            alt={prod.name}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <div className="p-4 space-y-1">
-                          <div className="text-xs text-slate-500">
-                            {prod.unitWeight} ·{' '}
-                            {prod.available && prod.stock > 0
-                              ? isHi
-                                ? `स्टॉक: ${prod.stock}`
-                                : `In stock: ${prod.stock}`
-                              : isHi
-                              ? 'अनुपलब्ध'
-                              : 'Unavailable'}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedProviderProduct(prod)}
+                          className="w-full text-left block cursor-pointer group"
+                        >
+                          <div className="aspect-4/3 bg-slate-100 overflow-hidden">
+                            <img
+                              src={prod.photoData}
+                              alt={prod.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-150"
+                            />
                           </div>
-                          <h3 className="text-base font-bold text-slate-900">{prod.name}</h3>
-                          {prod.description && (
-                            <p className="text-xs text-slate-600 line-clamp-2">{prod.description}</p>
-                          )}
-                        </div>
+                          <div className="p-4 space-y-1">
+                            <div className="text-xs text-slate-500">
+                              {prod.unitWeight} ·{' '}
+                              {prod.available && prod.stock > 0
+                                ? isHi
+                                  ? `स्टॉक: ${prod.stock}`
+                                  : `In stock: ${prod.stock}`
+                                : isHi
+                                ? 'अनुपलब्ध'
+                                : 'Unavailable'}
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors">
+                              {prod.name}
+                            </h3>
+                            {prod.description && (
+                              <p className="text-xs text-slate-600 line-clamp-2">{prod.description}</p>
+                            )}
+                          </div>
+                        </button>
                       </div>
                       <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
                         <div className="font-mono tabular-nums">
@@ -1585,6 +1637,189 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </section>
           );
         })()}
+
+        {/* Item Detail Modal (Services & Vehicles) with Always-Active In-App Chat */}
+        {selectedProviderProduct && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+            <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-2xl">
+              <div className="sticky top-0 z-10 px-4 sm:px-5 py-3 bg-white border-b border-slate-100 flex items-center justify-between gap-2 rounded-t-2xl">
+                <button
+                  type="button"
+                  onClick={() => setSelectedProviderProduct(null)}
+                  className="min-h-[38px] px-3 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-xs sm:text-sm font-bold text-emerald-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>{isHi ? 'वापस जाएं' : 'Go Back'}</span>
+                </button>
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                  {isHi ? 'आइटम विवरण' : 'Item Details'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProviderProduct(null)}
+                  aria-label={isHi ? 'बंद करें' : 'Close'}
+                  className="min-h-[38px] min-w-[38px] rounded-lg hover:bg-slate-100 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="aspect-4/3 w-full bg-slate-100 overflow-hidden border-b border-slate-100">
+                <img
+                  src={selectedProviderProduct.photoData}
+                  alt={selectedProviderProduct.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="space-y-1">
+                  <div className="text-xs font-semibold text-emerald-800">
+                    {selectedProvider.serviceProfile?.serviceTitle || selectedProvider.name} ·{' '}
+                    {selectedProviderProduct.unitWeight}
+                  </div>
+                  <h4 className="text-xl font-bold text-slate-900">
+                    {selectedProviderProduct.name}
+                  </h4>
+                  <div className="text-xs text-slate-500">
+                    {selectedProviderProduct.available && selectedProviderProduct.stock > 0
+                      ? isHi
+                        ? `स्टॉक उपलब्ध: ${selectedProviderProduct.stock}`
+                        : `In stock: ${selectedProviderProduct.stock}`
+                      : isHi
+                      ? 'अभी अनुपलब्ध'
+                      : 'Unavailable'}
+                  </div>
+                </div>
+
+                {selectedProviderProduct.description && (
+                  <p className="text-sm text-slate-700 leading-relaxed">
+                    {selectedProviderProduct.description}
+                  </p>
+                )}
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>{formatFullCustomerAddress(selectedProvider.address, isHi)}</span>
+                  </span>
+                  {distanceKm !== null && (
+                    <span className="font-mono tabular-nums font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                      {formatHomeDistanceLabel(distanceKm, lang)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Standalone Always-Active In-App Chat Button (independent of Call / WhatsApp) */}
+                {user?.id !== selectedProvider.id && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prodName = selectedProviderProduct.name;
+                        setSelectedProviderProduct(null);
+                        openDirectProviderChat(selectedProvider, prodName);
+                      }}
+                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
+                      className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-700 text-emerald-900 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
+                  <div className="font-mono tabular-nums">
+                    <span className="text-2xl font-bold text-slate-900">
+                      ₹{selectedProviderProduct.price}
+                    </span>
+                    {selectedProviderProduct.mrp > selectedProviderProduct.price && (
+                      <span className="ml-2 text-sm text-slate-400 line-through">
+                        ₹{selectedProviderProduct.mrp}
+                      </span>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const prod = selectedProviderProduct;
+                    const qty = cart.find((c) => c.product.id === prod.id)?.qty || 0;
+                    if (user?.id === prod.shopkeeperId) {
+                      return (
+                        <span className="text-xs font-semibold text-slate-500">
+                          {isHi ? 'आपका सामान' : 'Your item'}
+                        </span>
+                      );
+                    }
+                    if (!prod.available || prod.stock <= 0) {
+                      return (
+                        <span className="text-xs font-semibold text-red-700">
+                          {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
+                        </span>
+                      );
+                    }
+                    if (isBookingServiceItem(prod, selectedProvider)) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProviderProduct(null);
+                            openBookModal(
+                              selectedProvider,
+                              `${prod.name}${prod.unitWeight ? ` (${prod.unitWeight})` : ''}`,
+                              prod.price
+                            );
+                          }}
+                          className="min-h-[44px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <Calendar className="w-4 h-4" />
+                          <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
+                        </button>
+                      );
+                    }
+                    if (qty > 0 && onUpdateCartQty) {
+                      return (
+                        <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCartQty(prod.id, -1)}
+                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <span className="px-2.5 text-sm font-bold font-mono tabular-nums text-emerald-900">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCartQty(prod.id, 1)}
+                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+                      );
+                    }
+                    if (onAddToCart) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onAddToCart(prod)}
+                          className="min-h-[44px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        >
+                          <ShoppingBag className="w-4 h-4" />
+                          <span>{isHi ? 'खरीदें' : 'Buy'}</span>
+                        </button>
+                      );
+                    }
+                    return null;
+                  })()}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {renderBookingModal()}
       </div>
@@ -1852,11 +2087,27 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   )}
                 </div>
 
-                {/* Clear Hindi Vehicle Name Strictly Below Photo */}
+                {/* Clear Hindi Vehicle Name & Small Circular Icon Badge Strictly Below Photo */}
                 <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
                   <div>
-                    <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
-                      {label}
+                    <div className="flex items-center gap-2">
+                      <span className="relative shrink-0">
+                        <span className="w-8 h-8 rounded-full overflow-hidden border-2 border-emerald-600/80 bg-emerald-50 shadow-xs flex items-center justify-center">
+                          {renderPhoto(
+                            `veh_badge_${veh.id}`,
+                            veh.photo,
+                            veh.registerCategory,
+                            label,
+                            'w-full h-full object-cover'
+                          )}
+                        </span>
+                        {vehCount > 0 && (
+                          <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border-[1.5px] border-white" />
+                        )}
+                      </span>
+                      <div className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug min-w-0">
+                        {label}
+                      </div>
                     </div>
                     <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                       {isHi ? `जुड़े वाहन: ${vehCount}` : `Registered vehicles: ${vehCount}`}
@@ -2475,7 +2726,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
               return (
                 <div
                   key={provider.id}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-white bg-emerald-100 ring-2 ring-emerald-600/40 flex items-center justify-center shrink-0"
+                  className="w-10 h-10 sm:w-12 sm:h-12 rounded-full overflow-hidden border-2 border-white bg-emerald-100 ring-2 ring-emerald-600/40 flex items-center justify-center shrink-0"
                 >
                   {thumb ? (
                     <img
@@ -2486,7 +2737,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <span className="text-base font-bold text-emerald-800">
+                    <span className="text-sm sm:text-base font-bold text-emerald-800">
                       {label.slice(0, 1) || 'स'}
                     </span>
                   )}
@@ -2495,11 +2746,11 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             })}
           </div>
         ) : (
-          <div className="w-14 h-14 rounded-full bg-emerald-100 border-2 border-emerald-600/60 flex items-center justify-center">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-emerald-100 border-2 border-emerald-600/60 flex items-center justify-center">
             {mode === 'vehicles' ? (
-              <Truck className="w-7 h-7 text-emerald-700" />
+              <Truck className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-700" />
             ) : (
-              <Briefcase className="w-7 h-7 text-emerald-700" />
+              <Briefcase className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-700" />
             )}
           </div>
         )}
@@ -2574,13 +2825,20 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
               <span>{t(lang, 'backHomeLabel')}</span>
             </button>
           )}
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
-              {mode === 'services' ? t(lang, 'servicesHeading') : t(lang, 'vehiclesHeading')}
-            </h1>
-            <p className="text-sm text-slate-600 mt-1">
-              {mode === 'services' ? t(lang, 'servicesSub') : t(lang, 'vehiclesSub')}
-            </p>
+          <div className="flex items-start gap-3">
+            {mode === 'vehicles' && (
+              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-emerald-50 border-2 border-emerald-600/80 shadow-xs flex items-center justify-center shrink-0 mt-0.5">
+                <Truck className="w-5 h-5 text-emerald-700" />
+              </div>
+            )}
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
+                {mode === 'services' ? t(lang, 'servicesHeading') : t(lang, 'vehiclesHeading')}
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                {mode === 'services' ? t(lang, 'servicesSub') : t(lang, 'vehiclesSub')}
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -2613,8 +2871,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         )}
 
         {mode === 'vehicles' ? (
-          /* Live Vehicles Card + "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)" */
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+          /* Live Vehicles Card + "राइडर (Rider)" & "डिलीवरी पार्टनर (Delivery Partner)" — Home-Screen Style Grid & Circular Icon Small Badges */
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-5">
             {!searchQuery.trim() && renderModeLiveCategoryCard()}
             {VEHICLE_MAIN_GROUPS.map((group) => {
               const label = getVehicleGroupLabel(group.id);
@@ -2644,23 +2902,39 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     )}
                   </div>
 
-                  {/* Clear Hindi Name & Included Vehicles Strictly Below Photo */}
-                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
+                  {/* Clear Hindi Name + Home-Screen Style Small Circular Icon Badge Strictly Below Photo */}
+                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2.5">
                     <div className="space-y-1.5">
-                      <h3 className="text-lg sm:text-xl font-bold text-slate-900 group-hover:text-emerald-800 leading-snug">
-                        {label}
-                      </h3>
+                      <div className="flex items-center gap-2">
+                        <span className="relative shrink-0">
+                          <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border-2 border-emerald-600/80 bg-emerald-50 shadow-xs flex items-center justify-center">
+                            {renderPhoto(
+                              `main_badge_${group.id}`,
+                              group.photo,
+                              group.defaultRegisterCategory,
+                              label,
+                              'w-full h-full object-cover'
+                            )}
+                          </span>
+                          {groupCount > 0 && (
+                            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-600 border-[1.5px] border-white" />
+                          )}
+                        </span>
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 leading-snug min-w-0">
+                          {label}
+                        </h3>
+                      </div>
                       <div className="inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                         {isHi
-                          ? `इस श्रेणी में जुड़े वाहन: ${groupCount}`
+                          ? `जुड़े वाहन: ${groupCount}`
                           : `Registered vehicles: ${groupCount}`}
                       </div>
-                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
                         {desc}
                       </p>
                     </div>
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                      <span className="text-xs font-semibold text-emerald-800">
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <span className="text-[11px] sm:text-xs font-semibold text-emerald-800 truncate">
                         {groupCount > 0
                           ? isBho
                             ? `${groupCount} जुड़ल बाड़ें`
@@ -2668,14 +2942,14 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                             ? `${groupCount} जुड़े हैं`
                             : `${groupCount} joined`
                           : isBho
-                          ? `${group.vehicles.length} गाड़ी विकल्प`
+                          ? `${group.vehicles.length} विकल्प`
                           : isHi
-                          ? `${group.vehicles.length} गाड़ियाँ उपलब्ध`
-                          : `${group.vehicles.length} vehicle options`}
+                          ? `${group.vehicles.length} गाड़ियाँ`
+                          : `${group.vehicles.length} options`}
                       </span>
-                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-800 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-emerald-800 shrink-0">
                         <span>{t(lang, 'openInside')}</span>
-                        <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                       </span>
                     </div>
                   </div>
