@@ -9,6 +9,7 @@ import {
   Map,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Minus,
   Phone,
   Plus,
@@ -41,7 +42,9 @@ import {
 } from '../utils/geo';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
 import { CategoryArtwork } from './CategoryArtwork';
+import { CircularShopIconCard } from './CircularShopIconCard';
 import { ContactActionButtons } from './ContactActionButtons';
+import { OrderBookingChatModal } from './OrderBookingChatModal';
 import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
@@ -49,6 +52,8 @@ import { isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { type BookingPopupData } from './BookingTopBannerPopup';
+import { makeDirectShopChatId, type ChatThreadTarget } from '../services/chatService';
+import { isBookingServiceItem } from '../utils/itemActionMode';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
 interface ServicesAndVehiclesViewProps {
@@ -360,6 +365,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
   const [bookingProvider, setBookingProvider] = useState<UserAccount | null>(null);
   const [serviceSummary, setServiceSummary] = useState('');
+  const [bookingQuotedFee, setBookingQuotedFee] = useState<number | null>(null);
   const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'upi_on_delivery'>('cod');
@@ -367,6 +373,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [bookingDone, setBookingDone] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
+  const [providerChatTarget, setProviderChatTarget] = useState<ChatThreadTarget | null>(null);
   const [tokenModalTarget, setTokenModalTarget] = useState<{
     provider: UserAccount;
     kind: 'salon' | 'csc';
@@ -655,7 +662,28 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openBookModal = (provider: UserAccount, defaultSubOption?: string | null) => {
+  const openDirectProviderChat = (prov: UserAccount) => {
+    if (!user) {
+      onOpenAuth();
+      return;
+    }
+    const label = prov.shopProfile?.shopName || prov.serviceProfile?.serviceTitle || prov.name;
+    setProviderChatTarget({
+      kind: 'shop',
+      id: makeDirectShopChatId(user.id, prov.id),
+      referenceNo: isHi ? 'सीधी चैट' : 'Direct Chat',
+      title: label,
+      counterpartyName: label,
+      customerId: user.id,
+      partnerId: prov.id,
+    });
+  };
+
+  const openBookModal = (
+    provider: UserAccount,
+    defaultSubOption?: string | null,
+    overrideFee?: number | null
+  ) => {
     if (!user) {
       onOpenAuth();
       return;
@@ -665,6 +693,11 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       defaultSubOption
         ? `${provider.serviceProfile?.serviceTitle || provider.name} — ${defaultSubOption}`
         : provider.serviceProfile?.serviceTitle || provider.name
+    );
+    setBookingQuotedFee(
+      typeof overrideFee === 'number'
+        ? overrideFee
+        : provider.serviceProfile?.rateAmount ?? 100
     );
     setNotes('');
     setBookingUtr('');
@@ -703,6 +736,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           scheduledDate,
           notes: combinedNotes,
           paymentMethod,
+          quotedFee: bookingQuotedFee ?? undefined,
         },
       });
       const provPhone = formatCustomerPhone(bookingProvider, isHi);
@@ -715,7 +749,11 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           bookingProvider.name,
         serviceSummary,
         scheduledDate,
-        quotedFee: res.booking.quotedFee ?? bookingProvider.serviceProfile?.rateAmount ?? 100,
+        quotedFee:
+          res.booking.quotedFee ??
+          bookingQuotedFee ??
+          bookingProvider.serviceProfile?.rateAmount ??
+          100,
         paymentMethod,
         notes: combinedNotes,
         providerMobile:
@@ -746,200 +784,45 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   };
 
   const renderProviderCard = (prov: UserAccount) => {
-    const sp = prov.serviceProfile;
-    const catId = prov.employeeCategory || allowedCats[0];
-    const roleMeta = EMPLOYEE_ROLES.find((r) => r.id === catId);
-    const unitLabel = RATE_UNIT_LABELS[sp?.rateUnit || 'per_visit'];
-    const isAvailable = sp?.availability !== 'busy';
-    const provPt = resolveAddressPoint(prov.address);
-    const distanceKm = provPt ? haversineDistanceKm(userPoint, provPt) : null;
-    const roleLabel = roleMeta
-      ? getCategoryCardLabel(catId, roleMeta.labelHi, roleMeta.labelEn)
-      : '';
     const workPhoto = resolveProviderWorkPhoto(prov);
-    const tokenKind = getProviderTokenKind(prov);
-
     return (
-      <article
+      <CircularShopIconCard
         key={prov.id}
-        className="rounded-2xl bg-white border border-slate-200 hover:border-emerald-700 transition-colors overflow-hidden flex flex-col justify-between shadow-xs"
-      >
-        <div>
-          {/* Large Clean Real Indian Photograph Showing What Work the Employee Does — Zero Text Overlay */}
-          <button
-            type="button"
-            onClick={() => openProviderDetail(prov)}
-            className="block w-full aspect-4/3 overflow-hidden bg-slate-100 border-b border-slate-100 cursor-pointer"
-            aria-label={sp?.serviceTitle || prov.name}
-          >
-            {renderPhoto(
-              `prov_${prov.id}`,
-              workPhoto,
-              catId,
-              `${roleLabel} — ${prov.name}`,
-              'w-full h-full object-cover hover:scale-[1.02] transition-transform duration-200'
-            )}
-          </button>
-
-          {/* Clean Concise Info Strictly Below the Photo */}
-          <div className="p-4 space-y-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-emerald-800 truncate">{roleLabel}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => openProviderDetail(prov)}
-                  className="text-left text-base font-bold text-slate-900 hover:text-emerald-800 leading-snug line-clamp-1 cursor-pointer mt-0.5"
-                >
-                  {prov.name}
-                </button>
-                {sp?.serviceTitle && sp.serviceTitle !== prov.name && (
-                  <div className="text-xs text-slate-600 truncate mt-0.5">{sp.serviceTitle}</div>
-                )}
-              </div>
-
-              {!isNativeApp && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSpeak(
-                      isBho
-                        ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
-                        : isHi
-                        ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
-                        : `${prov.name}, ${roleLabel} in ${prov.address.village}, ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
-                    )
-                  }
-                  aria-label={t(lang, 'listen')}
-                  className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                {prov.address.village}, {prov.address.district}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className={isAvailable ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>
-                {isAvailable
-                  ? isBho
-                    ? 'उपलब्ध बाड़ें'
-                    : isHi
-                    ? 'उपलब्ध'
-                    : 'Available'
-                  : isBho
-                  ? 'व्यस्त बाड़ें'
-                  : isHi
-                  ? 'व्यस्त'
-                  : 'Busy'}
-              </span>
-            </div>
-
-            {sp?.subTypes && sp.subTypes.length > 0 && (
-              <div className="text-xs text-slate-600 line-clamp-1">
-                {sp.subTypes.slice(0, 3).join(' · ')}
-              </div>
-            )}
-
-            {tokenKind && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-                <span className="text-xs font-semibold text-amber-900 inline-flex items-center gap-1">
-                  <Ticket className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                  {prov.tokenQueue && prov.tokenQueue.totalToday > 0
-                    ? isHi
-                      ? `चालू टोकन: #${prov.tokenQueue.currentTokenNumber || 1} (कुल ${prov.tokenQueue.totalToday})`
-                      : `Current Token: #${prov.tokenQueue.currentTokenNumber || 1}`
-                    : isHi
-                    ? 'टोकन सुविधा उपलब्ध'
-                    : 'Token Available'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!user) {
-                      onOpenAuth();
-                      return;
-                    }
-                    setTokenModalTarget({ provider: prov, kind: tokenKind });
-                  }}
-                  className="min-h-[34px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <Ticket className="w-3.5 h-3.5" />
-                  <span>{isHi ? 'टोकन लें' : 'Get Token'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="px-4 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-between gap-2">
-          <div>
-            <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900">
-              ₹{sp?.rateAmount || 100}
-            </div>
-            <div className="text-[11px] text-slate-500">{isHi ? unitLabel.hi : unitLabel.en}</div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openProviderDetail(prov)}
-              className="min-h-[40px] px-3 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
-            >
-              {t(lang, 'detailsBtn')}
-            </button>
-            <button
-              type="button"
-              onClick={() => openBookModal(prov, selectedSubOption)}
-              className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
-            >
-              {t(lang, 'bookNow')}
-            </button>
-          </div>
-        </div>
-        <div className="px-4 py-2 border-t border-slate-100">
-          <ContactActionButtons
-            lang={lang}
-            mobile={prov.mobile}
-            contactEnabled={prov.contactEnabled}
-            callingStartTime={prov.callingStartTime}
-            callingEndTime={prov.callingEndTime}
-            recipientName={prov.name}
-            compact
-          />
-        </div>
-        {/* Clear Home-to-Vehicle / Provider Distance (km) Strip Below Every Card */}
-        {distanceKm !== null && (
-          <div className="px-4 py-2 border-t border-emerald-100 bg-emerald-50/70 flex items-center justify-between gap-2 text-xs font-bold text-emerald-900">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-              <span className="font-mono tabular-nums">{formatHomeDistanceLabel(distanceKm, lang)}</span>
-            </span>
-          </div>
-        )}
-      </article>
+        shop={prov}
+        lang={lang}
+        fallbackPhoto={workPhoto}
+        onSelect={openProviderDetail}
+      />
     );
   };
 
   const renderBookingModal = () => {
-    const tokenOverlay = tokenModalTarget ? (
-      <TokenModal
-        lang={lang}
-        target={tokenModalTarget.provider}
-        kind={tokenModalTarget.kind}
-        onClose={() => setTokenModalTarget(null)}
-        onTokenIssued={() => {
-          onBookingCreated();
-        }}
-      />
-    ) : null;
+    const tokenOverlay = (
+      <>
+        {tokenModalTarget ? (
+          <TokenModal
+            lang={lang}
+            target={tokenModalTarget.provider}
+            kind={tokenModalTarget.kind}
+            onClose={() => setTokenModalTarget(null)}
+            onTokenIssued={() => {
+              onBookingCreated();
+            }}
+          />
+        ) : null}
+        <OrderBookingChatModal
+          lang={lang}
+          user={user}
+          target={providerChatTarget}
+          onClose={() => setProviderChatTarget(null)}
+          onMessagesUpdated={() => onBookingCreated()}
+        />
+      </>
+    );
 
     if (!bookingProvider) return tokenOverlay;
+    const effectiveBookingFee =
+      bookingQuotedFee ?? bookingProvider.serviceProfile?.rateAmount ?? 100;
     return (
       <>
       {tokenOverlay}
@@ -989,7 +872,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     {bookingProvider.serviceProfile?.serviceTitle || bookingProvider.name}
                   </div>
                   <div className="font-mono font-bold text-emerald-800">
-                    ₹{bookingProvider.serviceProfile?.rateAmount || 100}
+                    ₹{effectiveBookingFee}
                   </div>
                 </div>
                 <div className="text-xs font-medium text-slate-700">
@@ -1087,7 +970,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-3">
                     <UpiAppSelector
                       lang={lang}
-                      amount={bookingProvider.serviceProfile?.rateAmount || 100}
+                      amount={effectiveBookingFee}
                       payeeName={bookingProvider.name}
                       payeeUpiId={bookingProvider.serviceProfile?.publicUpiId}
                       payeeQrImage={bookingProvider.serviceProfile?.publicQrImage}
@@ -1321,7 +1204,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 </span>
               </div>
 
-              <div className="pt-2 border-t border-slate-100">
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
                 <ContactActionButtons
                   lang={lang}
                   mobile={selectedProvider.mobile}
@@ -1330,6 +1213,17 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   callingEndTime={selectedProvider.callingEndTime}
                   recipientName={selectedProvider.name}
                 />
+                {user?.id !== selectedProvider.id && (
+                  <button
+                    type="button"
+                    onClick={() => openDirectProviderChat(selectedProvider)}
+                    aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
+                    className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-4 h-4 shrink-0" />
+                    <span>{isHi ? 'चैट करें' : 'In-App Chat'}</span>
+                  </button>
+                )}
               </div>
 
               {sp?.bio && (
@@ -1506,6 +1400,21 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                           <span className="text-xs font-semibold text-red-700">
                             {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
                           </span>
+                        ) : isBookingServiceItem(prod, selectedProvider) ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBookModal(
+                                selectedProvider,
+                                `${prod.name}${prod.unitWeight ? ` (${prod.unitWeight})` : ''}`,
+                                prod.price
+                              )
+                            }
+                            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <Calendar className="w-4 h-4" />
+                            <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
+                          </button>
                         ) : qty > 0 && onUpdateCartQty ? (
                           <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
                             <button
@@ -1530,10 +1439,10 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                           <button
                             type="button"
                             onClick={() => onAddToCart(prod)}
-                            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                           >
                             <ShoppingBag className="w-4 h-4" />
-                            <span>{isHi ? 'जोड़ें' : 'Add'}</span>
+                            <span>{isHi ? 'खरीदें' : 'Buy'}</span>
                           </button>
                         ) : null}
                       </div>
@@ -1681,7 +1590,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
             {openedVehicleSubProviders.map((prov) => renderProviderCard(prov))}
           </div>
         )}
@@ -1873,7 +1782,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 ? `${groupLabel} में जुड़े कर्मचारी (${totalInGroup})`
                 : `Registered in ${groupLabel} (${totalInGroup})`}
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
               {openedVehicleGroupAllProviders.map((prov) => renderProviderCard(prov))}
             </div>
           </section>
@@ -2014,7 +1923,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
             {openedServiceProviders.map((prov) => renderProviderCard(prov))}
           </div>
         )}
@@ -2209,7 +2118,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     ? `${catLabel} में जुड़े लोग (${allInCatCount})`
                     : `Registered in ${catLabel} (${allInCatCount})`}
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
                   {openedServiceProviders.map((prov) => renderProviderCard(prov))}
                 </div>
               </section>
@@ -2288,7 +2197,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
                 {openedServiceProviders.map((prov) => renderProviderCard(prov))}
               </div>
             )}
@@ -2527,7 +2436,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
               ? `नज़दीकी जुड़े स्थानीय सेवा प्रदाता (${modeProviders.length})`
               : `Nearby Registered Local Service Providers (${modeProviders.length})`}
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
             {modeProviders.map((prov) => renderProviderCard(prov))}
           </div>
         </section>

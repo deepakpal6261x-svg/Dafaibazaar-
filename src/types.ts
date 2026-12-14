@@ -314,6 +314,8 @@ export interface ServiceBooking {
   transactionId?: string;
   status: 'requested' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
   chatMessages?: ChatMessage[];
+  isDirectChat?: boolean;
+  shopName?: string;
   createdAt: string;
   updatedAt: string;
 }

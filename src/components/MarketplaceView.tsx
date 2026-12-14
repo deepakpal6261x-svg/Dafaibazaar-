@@ -9,6 +9,7 @@ import {
   Map as MapIcon,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Minus,
   Phone,
   Plus,
@@ -41,11 +42,15 @@ import { apiRequest } from '../utils/api';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { type BookingPopupData } from './BookingTopBannerPopup';
 import { CategoryArtwork } from './CategoryArtwork';
+import { CircularShopIconCard } from './CircularShopIconCard';
 import { ContactActionButtons } from './ContactActionButtons';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
+import { OrderBookingChatModal } from './OrderBookingChatModal';
 import { ShopShareButton } from './ShopShareButton';
 import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
+import { makeDirectShopChatId, type ChatThreadTarget } from '../services/chatService';
+import { isBookingServiceItem, isBookingServiceShop } from '../utils/itemActionMode';
 import type {
   CartItem,
   EmployeeCategory,
@@ -215,17 +220,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [categoryViewMode, setCategoryViewMode] = useState<'shop' | 'item'>('shop');
   const [selectedShopSubId, setSelectedShopSubId] = useState<string | null>(null);
   const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
-  const [shopDetailsExpanded, setShopDetailsExpanded] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [failedImgIds, setFailedImgIds] = useState<Record<string, boolean>>({});
   const [tokenModalTarget, setTokenModalTarget] = useState<{
     shop: UserAccount;
     kind: 'salon' | 'csc';
   } | null>(null);
+  const [shopChatTarget, setShopChatTarget] = useState<ChatThreadTarget | null>(null);
 
-  // Shop Booking Modal State (opened from Stage 2 "बुक बटन")
+  // Shop / Service Item Booking Modal State
   const [shopBookingTarget, setShopBookingTarget] = useState<UserAccount | null>(null);
   const [shopBookingSummary, setShopBookingSummary] = useState('');
+  const [shopBookingQuotedFee, setShopBookingQuotedFee] = useState<number | null>(null);
   const [shopBookingDate, setShopBookingDate] = useState(new Date().toISOString().slice(0, 10));
   const [shopBookingNotes, setShopBookingNotes] = useState('');
   const [shopBookingPayment, setShopBookingPayment] = useState<'cod' | 'upi_on_delivery'>('cod');
@@ -248,29 +254,51 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     return null;
   };
 
-  const renderTokenModal = () =>
-    tokenModalTarget ? (
-      <TokenModal
+  const renderTokenModal = () => (
+    <>
+      {tokenModalTarget ? (
+        <TokenModal
+          lang={lang}
+          target={tokenModalTarget.shop}
+          kind={tokenModalTarget.kind}
+          onClose={() => setTokenModalTarget(null)}
+          onTokenIssued={() => {
+            onRefreshData?.();
+          }}
+        />
+      ) : null}
+      <OrderBookingChatModal
         lang={lang}
-        target={tokenModalTarget.shop}
-        kind={tokenModalTarget.kind}
-        onClose={() => setTokenModalTarget(null)}
-        onTokenIssued={() => {
-          onRefreshData?.();
-        }}
+        user={user}
+        target={shopChatTarget}
+        onClose={() => setShopChatTarget(null)}
+        onMessagesUpdated={() => onRefreshData?.()}
       />
-    ) : null;
+    </>
+  );
+
+  const openDirectShopChat = (shop: UserAccount) => {
+    if (!user) {
+      onOpenAuth?.();
+      return;
+    }
+    const shopLabel = shop.shopProfile?.shopName || shop.name;
+    setShopChatTarget({
+      kind: 'shop',
+      id: makeDirectShopChatId(user.id, shop.id),
+      referenceNo: isHi ? 'सीधी चैट' : 'Direct Chat',
+      title: shopLabel,
+      counterpartyName: shopLabel,
+      customerId: user.id,
+      partnerId: shop.id,
+    });
+  };
 
   useEffect(() => {
     setSelectedShopSubId(null);
     setSelectedShopId(null);
-    setShopDetailsExpanded(false);
     setSelectedProduct(null);
   }, [selectedCategoryId]);
-
-  useEffect(() => {
-    setShopDetailsExpanded(false);
-  }, [selectedShopId]);
 
   useBackHandler(
     Boolean(shopBookingTarget),
@@ -279,11 +307,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   );
   useBackHandler(Boolean(tokenModalTarget), () => setTokenModalTarget(null), BACK_PRIORITY.MODAL);
   useBackHandler(Boolean(selectedProduct), () => setSelectedProduct(null), BACK_PRIORITY.DETAIL + 2);
-  useBackHandler(
-    Boolean(selectedShopId && shopDetailsExpanded),
-    () => setShopDetailsExpanded(false),
-    BACK_PRIORITY.DETAIL + 1
-  );
   useBackHandler(Boolean(selectedShopId), () => setSelectedShopId(null), BACK_PRIORITY.DETAIL);
   useBackHandler(showCategoryMap, () => setShowCategoryMap(false), BACK_PRIORITY.DETAIL - 5);
   useBackHandler(
@@ -302,13 +325,20 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     BACK_PRIORITY.CATEGORY - 5
   );
 
-  const openShopBookingModal = (shop: UserAccount) => {
+  const openShopBookingModal = (shop: UserAccount, item?: Product) => {
     if (!user) {
       onOpenAuth?.();
       return;
     }
     setShopBookingTarget(shop);
-    setShopBookingSummary(shop.shopProfile?.shopName || shop.name);
+    setShopBookingSummary(
+      item
+        ? `${item.name}${item.unitWeight ? ` (${item.unitWeight})` : ''}`
+        : shop.shopProfile?.shopName || shop.name
+    );
+    setShopBookingQuotedFee(
+      item ? item.price : shop.serviceProfile?.rateAmount ?? 0
+    );
     setShopBookingDate(new Date().toISOString().slice(0, 10));
     setShopBookingNotes('');
     setShopBookingPayment('cod');
@@ -347,6 +377,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             scheduledDate: shopBookingDate,
             notes: combinedNotes,
             paymentMethod: shopBookingPayment,
+            quotedFee: shopBookingQuotedFee ?? undefined,
           },
         }
       );
@@ -357,7 +388,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         shopOrServiceName: shopBookingTarget.shopProfile?.shopName || shopBookingTarget.name,
         serviceSummary: shopBookingSummary,
         scheduledDate: shopBookingDate,
-        quotedFee: res.booking.quotedFee ?? shopBookingTarget.serviceProfile?.rateAmount ?? 0,
+        quotedFee:
+          res.booking.quotedFee ??
+          shopBookingQuotedFee ??
+          shopBookingTarget.serviceProfile?.rateAmount ??
+          0,
         paymentMethod: shopBookingPayment,
         notes: combinedNotes,
         providerMobile:
@@ -385,7 +420,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     if (!shopBookingTarget) return null;
     const shopPhone = formatCustomerPhone(shopBookingTarget, isHi);
     const shopTitle = shopBookingTarget.shopProfile?.shopName || shopBookingTarget.name;
-    const feeAmt = shopBookingTarget.serviceProfile?.rateAmount || 0;
+    const feeAmt = shopBookingQuotedFee ?? shopBookingTarget.serviceProfile?.rateAmount ?? 0;
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
         <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4 shadow-2xl">
@@ -834,6 +869,108 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     [shops, selectedShopId]
   );
 
+  const homeNearestShops = useMemo(() => {
+    return [...shops].sort((a, b) => {
+      const ptA = resolveAddressPoint(a.address);
+      const ptB = resolveAddressPoint(b.address);
+      const dA = ptA ? haversineDistanceKm(userPoint, ptA) : 9999;
+      const dB = ptB ? haversineDistanceKm(userPoint, ptB) : 9999;
+      return dA - dB;
+    });
+  }, [shops, userPoint]);
+
+  const handleOpenShopFromIcon = (shop: UserAccount) => {
+    setSelectedShopId(shop.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  /**
+   * Renders strictly ONE contextual action button below any added item/service:
+   * - Booking/Service context -> "बुक करें" (Book Now)
+   * - Direct Goods/Order context -> "खरीदें" (Buy)
+   */
+  const renderSingleItemAction = (
+    prod: Product,
+    owner?: UserAccount | null,
+    compact = false
+  ) => {
+    const qty = getCartQty(prod.id);
+    if (user?.id === prod.shopkeeperId) {
+      return (
+        <span className="text-xs font-semibold text-slate-500">
+          {isHi ? 'आपकी दुकान' : 'Your shop'}
+        </span>
+      );
+    }
+    if (owner?.shopProfile?.isOpen === false) {
+      return (
+        <span className="text-xs font-semibold text-red-700">
+          {isHi ? 'दुकान बंद (Off)' : 'Shop Closed'}
+        </span>
+      );
+    }
+    if (!prod.available || prod.stock <= 0) {
+      return (
+        <span className="text-xs font-semibold text-red-700">
+          {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
+        </span>
+      );
+    }
+
+    const bookingMode = isBookingServiceItem(prod, owner);
+    if (bookingMode && owner) {
+      return (
+        <button
+          type="button"
+          onClick={() => openShopBookingModal(owner, prod)}
+          className={`${
+            compact ? 'min-h-[40px] px-3.5 text-xs' : 'min-h-[44px] px-5 text-sm'
+          } rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
+        >
+          <Calendar className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+          <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
+        </button>
+      );
+    }
+
+    if (qty > 0) {
+      return (
+        <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
+          <button
+            type="button"
+            onClick={() => onUpdateCartQty(prod.id, -1)}
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+          <span className="px-2 text-sm font-bold font-mono tabular-nums text-emerald-900">
+            {qty}
+          </span>
+          <button
+            type="button"
+            onClick={() => onUpdateCartQty(prod.id, 1)}
+            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => onAddToCart(prod)}
+        className={`${
+          compact ? 'min-h-[40px] px-3.5 text-xs' : 'min-h-[44px] px-5 text-sm'
+        } rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap`}
+      >
+        <ShoppingBag className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+        <span>{isHi ? 'खरीदें' : 'Buy'}</span>
+      </button>
+    );
+  };
+
   // --- VIEW D: INSIDE A SPECIFIC PRODUCT / ITEM DETAIL ---
   if (selectedProduct) {
     const qty = getCartQty(selectedProduct.id);
@@ -975,44 +1112,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 )}
               </div>
 
-              {user?.id === selectedProduct.shopkeeperId ? (
-                <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">
-                  {isHi ? 'आपकी खुद की दुकान का सामान' : 'Your own shop item'}
-                </span>
-              ) : !selectedProduct.available || selectedProduct.stock <= 0 ? (
-                <span className="text-sm font-semibold text-red-700">
-                  {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
-                </span>
-              ) : qty > 0 ? (
-                <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateCartQty(selectedProduct.id, -1)}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
-                  >
-                    <Minus className="w-4 h-4" />
-                  </button>
-                  <span className="px-3 text-base font-bold font-mono tabular-nums text-emerald-900">
-                    {qty}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateCartQty(selectedProduct.id, 1)}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onAddToCart(selectedProduct)}
-                  className="min-h-[48px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>{t(lang, 'addToCart')}</span>
-                </button>
-              )}
+              {renderSingleItemAction(selectedProduct, sellerShop)}
             </div>
 
             {sellerShop && (() => {
@@ -1047,26 +1147,38 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                         <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-slate-900">
                           <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {sellerPhone.display}</span>
+                          <span>{isHi ? 'मोबाइल नंबर:' : 'Mobile:'} {sellerPhone.display}</span>
                         </span>
                         {sellerPhone.hasWhatsapp && (
                           <span className="inline-flex items-center gap-1 font-mono tabular-nums font-semibold text-emerald-800">
                             <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                            <span>WhatsApp: {sellerPhone.whatsappDisplay}</span>
+                            <span>{isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'} {sellerPhone.whatsappDisplay}</span>
                           </span>
                         )}
                       </div>
                     )}
                   </div>
-                  <ContactActionButtons
-                    lang={lang}
-                    mobile={sellerShop.mobile}
-                    contactEnabled={sellerShop.contactEnabled}
-                    callingStartTime={sellerShop.callingStartTime}
-                    callingEndTime={sellerShop.callingEndTime}
-                    recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
-                    compact
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ContactActionButtons
+                      lang={lang}
+                      mobile={sellerShop.mobile}
+                      contactEnabled={sellerShop.contactEnabled}
+                      callingStartTime={sellerShop.callingStartTime}
+                      callingEndTime={sellerShop.callingEndTime}
+                      recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
+                      compact
+                    />
+                    {user?.id !== sellerShop.id && (
+                      <button
+                        type="button"
+                        onClick={() => openDirectShopChat(sellerShop)}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-4 h-4 shrink-0" />
+                        <span>{isHi ? 'इन-ऐप चैट' : 'In-App Chat'}</span>
+                      </button>
+                    )}
+                  </div>
                   {distKm !== null && (
                     <div className="px-3.5 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 text-xs font-bold text-emerald-900 font-mono tabular-nums">
                       <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1108,13 +1220,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                           ₹{alt.price}
                         </div>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onAddToCart(alt)}
-                        className="min-h-[40px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        {t(lang, 'addToCart')}
-                      </button>
+                      {renderSingleItemAction(alt, altShop, true)}
                     </div>
                     {altDistKm !== null && (
                       <div className="px-3.5 py-2 bg-emerald-50/75 border-t border-emerald-100 text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
@@ -1128,22 +1234,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </div>
           </div>
         )}
+        {renderShopBookingModal()}
         {renderTokenModal()}
       </div>
     );
   }
 
-  // --- VIEW C: INSIDE A SPECIFIC SHOP (2-Stage Progressive View) ---
+  // --- VIEW C: INSIDE A SPECIFIC SHOP (Immediate Contact Details, In-App Chat Icon & Single-Button Items) ---
   if (selectedShop) {
     const shopProds = products.filter((p) => p.shopkeeperId === selectedShop.id);
     const shopPt = resolveAddressPoint(selectedShop.address);
     const distanceKm = shopPt ? haversineDistanceKm(userPoint, shopPt) : null;
     const shopDisplayName = selectedShop.shopProfile?.shopName || selectedShop.name;
     const primaryShopPhoto = selectedShop.shopProfile?.shopPhoto || selectedShop.photo;
-    const ownerPhoto =
-      selectedShop.photo && selectedShop.photo !== primaryShopPhoto ? selectedShop.photo : null;
     const shopPhone = formatCustomerPhone(selectedShop, isHi);
     const tokKind = getShopTokenKind(selectedShop);
+    const isBookingShop = isBookingServiceShop(selectedShop);
 
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -1151,32 +1257,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <button
             type="button"
-            onClick={() => {
-              if (shopDetailsExpanded) {
-                setShopDetailsExpanded(false);
-              } else {
-                setSelectedShopId(null);
-              }
-            }}
+            onClick={() => setSelectedShopId(null)}
             className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span>
-              {shopDetailsExpanded
+              {selectedShopSubMeta
                 ? isHi
-                  ? `वापस जाएं (${shopDisplayName})`
-                  : `Go Back (${shopDisplayName})`
-                : selectedShopSubMeta
-                ? isHi
-                  ? `वापस / Back (${selectedShopSubMeta.labelHi})`
-                  : `Back to ${selectedShopSubMeta.labelEn}`
+                  ? `वापस जाएं (${selectedShopSubMeta.labelHi})`
+                  : `Go Back (${selectedShopSubMeta.labelEn})`
                 : selectedCategory
                 ? isHi
-                  ? `वापस / Back (${selectedCategory.nameHi})`
-                  : `Back to ${selectedCategory.nameEn}`
+                  ? `वापस जाएं (${selectedCategory.nameHi})`
+                  : `Go Back (${selectedCategory.nameEn})`
                 : isHi
-                ? 'वापस / Back (सभी श्रेणियाँ)'
-                : 'Back to Categories'}
+                ? 'वापस जाएं'
+                : 'Go Back'}
             </span>
           </button>
 
@@ -1209,77 +1305,33 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </button>
 
             <ShopShareButton shop={selectedShop} isHi={isHi} />
-
-            {shopDetailsExpanded && (
-              <ContactActionButtons
-                lang={lang}
-                mobile={selectedShop.mobile}
-                contactEnabled={selectedShop.contactEnabled}
-                callingStartTime={selectedShop.callingStartTime}
-                callingEndTime={selectedShop.callingEndTime}
-                recipientName={shopDisplayName}
-                compact
-              />
-            )}
           </div>
         </div>
 
-        {/* STAGE 1: Shop & Shopkeeper Photo + Tappable Shop Name */}
-        {!shopDetailsExpanded ? (
-          <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
-            <div className="relative bg-slate-100 aspect-16/10 sm:aspect-21/9 max-h-[380px] overflow-hidden flex items-center justify-center">
+        {/* Shop Header Card: Circular Shop Icon + Immediate Full Address, Mobile, WhatsApp & In-App Chat Icon */}
+        <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-5">
+            <div className="flex items-start gap-4 flex-1 min-w-0">
               {primaryShopPhoto ? (
                 <img
                   src={primaryShopPhoto}
                   alt={shopDisplayName}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-[3px] border-emerald-600/80 shadow-xs shrink-0"
                 />
               ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-emerald-50 text-emerald-800 p-6">
-                  <div className="w-20 h-20 rounded-2xl bg-white border border-emerald-200 flex items-center justify-center font-bold text-4xl shadow-xs">
-                    {shopDisplayName.slice(0, 1) || 'द'}
-                  </div>
-                  <span className="mt-2 text-xs font-semibold text-emerald-700">
-                    {isHi ? 'दुकान सहित दुकानदार की फ़ोटो' : 'Shop & Shopkeeper Photo'}
-                  </span>
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-emerald-50 border-[3px] border-emerald-600/80 flex items-center justify-center text-emerald-800 font-bold text-2xl sm:text-3xl shrink-0">
+                  {shopDisplayName.slice(0, 1) || 'द'}
                 </div>
               )}
 
-              {ownerPhoto && (
-                <div className="absolute bottom-3 left-3 flex items-center gap-2 bg-white/95 backdrop-blur-xs border border-slate-200 rounded-xl p-1.5 pr-3 shadow-md">
-                  <img
-                    src={ownerPhoto}
-                    alt={selectedShop.name}
-                    referrerPolicy="no-referrer"
-                    className="w-11 h-11 rounded-lg object-cover border border-emerald-200"
-                  />
-                  <div className="text-xs">
-                    <div className="text-[10px] font-semibold text-slate-500">
-                      {isHi ? 'दुकानदार' : 'Shopkeeper'}
-                    </div>
-                    <div className="font-bold text-slate-900">{selectedShop.name}</div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-2 flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShopDetailsExpanded(true)}
-                    className="text-left group inline-flex items-center gap-2 px-3.5 py-2 -ml-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-600/80 transition-colors cursor-pointer"
-                  >
-                    <h1 className="text-xl sm:text-2xl font-bold text-emerald-950 group-hover:text-emerald-800">
-                      {shopDisplayName}
-                    </h1>
-                    <ArrowRight className="w-5 h-5 text-emerald-700 shrink-0" />
-                  </button>
-
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                    {shopDisplayName}
+                  </h1>
                   <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                    className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${
                       selectedShop.shopProfile?.isOpen !== false
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                         : 'bg-red-50 text-red-700 border-red-200'
@@ -1295,175 +1347,137 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </span>
                 </div>
 
-                <p className="text-xs sm:text-sm font-semibold text-emerald-800">
-                  {isHi
-                    ? 'पूरा पता, फ़ोन नंबर, WhatsApp नंबर और बुक करने के लिए ऊपर "दुकान के नाम" पर टैप करें।'
-                    : 'Tap the Shop Name above to view full address, phone, WhatsApp number, and Book button.'}
-                </p>
-
-                <div className="text-xs text-slate-600">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                   <span className="font-semibold text-slate-800">
-                    {isHi ? `दुकानदार: ${selectedShop.name}` : `Shopkeeper: ${selectedShop.name}`}
+                    {isHi ? `दुकानदार: ${selectedShop.name}` : `Owner: ${selectedShop.name}`}
                   </span>
                   {selectedShop.shopProfile?.openTime && (
                     <>
-                      <span aria-hidden="true"> · </span>
+                      <span aria-hidden="true">·</span>
                       <span>
                         {selectedShop.shopProfile.openTime} – {selectedShop.shopProfile.closeTime}
                       </span>
                     </>
                   )}
                 </div>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="text-xs font-semibold text-emerald-800">
-                  {shopProds.length} {isHi ? 'सामान उपलब्ध' : 'items listed'}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* STAGE 2: Expanded Shop Details (Full Address, Phone, WhatsApp, Book Button) */
-          <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-5">
-              <div className="flex items-start gap-4 flex-1 min-w-0">
-                {primaryShopPhoto ? (
-                  <img
-                    src={primaryShopPhoto}
-                    alt={shopDisplayName}
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
-                  />
-                ) : (
-                  <div className="w-20 h-20 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-2xl shrink-0">
-                    {shopDisplayName.slice(0, 1) || 'द'}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-                      {shopDisplayName}
-                    </h1>
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${
-                        selectedShop.shopProfile?.isOpen !== false
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-red-50 text-red-700 border-red-200'
-                      }`}
-                    >
-                      {selectedShop.shopProfile?.isOpen !== false
-                        ? isHi
-                          ? '● दुकान चालू (On)'
-                          : '● Shop Open (On)'
-                        : isHi
-                        ? '● दुकान अभी बंद (Off) है'
-                        : '● Shop Closed (Off)'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 mt-1">
-                    <span className="font-semibold text-slate-800">
-                      {isHi ? `मालिक: ${selectedShop.name}` : `Owner: ${selectedShop.name}`}
-                    </span>
-                    <span aria-hidden="true">·</span>
+                {/* Full Address, Mobile Number, WhatsApp Number */}
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm text-slate-800">
+                  <div className="flex items-start gap-2">
+                    <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                     <span>
-                      {selectedShop.shopProfile?.openTime} – {selectedShop.shopProfile?.closeTime}
+                      <span className="font-bold text-slate-900">
+                        {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                      </span>
+                      {formatFullCustomerAddress(selectedShop.address, isHi)}
                     </span>
                   </div>
 
-                  {/* Full Address, Phone Number, WhatsApp Number */}
-                  <div className="mt-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm text-slate-800">
-                    <div className="flex items-start gap-2">
-                      <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                      <span>
-                        <span className="font-bold text-slate-900">
-                          {isHi ? 'दुकान का पूरा पता: ' : 'Shop Full Address: '}
+                  {selectedShop.contactEnabled !== false && shopPhone.hasPhone && (
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1.5 border-t border-slate-200/80">
+                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900">
+                        <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span>
+                          {isHi ? 'मोबाइल नंबर:' : 'Mobile:'} {shopPhone.display}
                         </span>
-                        {formatFullCustomerAddress(selectedShop.address, isHi)}
                       </span>
-                    </div>
-
-                    {selectedShop.contactEnabled !== false && shopPhone.hasPhone && (
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 border-t border-slate-200/80">
-                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900">
-                          <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                      {shopPhone.hasWhatsapp && (
+                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-emerald-800">
+                          <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
                           <span>
-                            {isHi ? 'फ़ोन नंबर:' : 'Phone:'} {shopPhone.display}
+                            {isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'} {shopPhone.whatsappDisplay}
                           </span>
                         </span>
-                        {shopPhone.hasWhatsapp && (
-                          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-emerald-800">
-                            <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
-                            <span>
-                              {isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'} {shopPhone.whatsappDisplay}
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {selectedShop.shopProfile?.deliveryArea && (
-                    <p className="text-xs text-slate-500 mt-2">
-                      {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
-                      {selectedShop.shopProfile.deliveryArea}
-                    </p>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
 
-              <div className="flex flex-wrap sm:flex-col items-stretch sm:items-end gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openShopBookingModal(selectedShop)}
-                  className="min-h-[46px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs cursor-pointer whitespace-nowrap"
-                >
-                  <Calendar className="w-4 h-4 shrink-0" />
-                  <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
-                </button>
+                {/* Contact Action Buttons + In-App Chat Icon */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <ContactActionButtons
+                    lang={lang}
+                    mobile={selectedShop.mobile}
+                    contactEnabled={selectedShop.contactEnabled}
+                    callingStartTime={selectedShop.callingStartTime}
+                    callingEndTime={selectedShop.callingEndTime}
+                    recipientName={shopDisplayName}
+                    compact
+                  />
 
-                {tokKind && (
-                  <button
-                    type="button"
-                    onClick={() => setTokenModalTarget({ shop: selectedShop, kind: tokKind })}
-                    className="min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Ticket className="w-4 h-4 shrink-0" />
-                    <span>
-                      {tokKind === 'csc'
-                        ? isHi
-                          ? 'CSC टोकन लें'
-                          : 'Get CSC Token'
-                        : isHi
-                        ? 'सैलून टोकन लें'
-                        : 'Get Salon Token'}
-                    </span>
-                  </button>
-                )}
+                  {user?.id !== selectedShop.id && (
+                    <button
+                      type="button"
+                      onClick={() => openDirectShopChat(selectedShop)}
+                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
+                      className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>{isHi ? 'चैट करें' : 'In-App Chat'}</span>
+                    </button>
+                  )}
 
-                <div className="text-xs font-semibold text-emerald-800 sm:text-right">
-                  {shopProds.length} {isHi ? 'सामान उपलब्ध' : 'items listed'}
+                  {tokKind && (
+                    <button
+                      type="button"
+                      onClick={() => setTokenModalTarget({ shop: selectedShop, kind: tokKind })}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Ticket className="w-4 h-4 shrink-0" />
+                      <span>
+                        {tokKind === 'csc'
+                          ? isHi
+                            ? 'CSC टोकन लें'
+                            : 'Get CSC Token'
+                          : isHi
+                          ? 'सैलून टोकन लें'
+                          : 'Get Salon Token'}
+                      </span>
+                    </button>
+                  )}
+
+                  {isBookingShop && shopProds.length === 0 && user?.id !== selectedShop.id && (
+                    <button
+                      type="button"
+                      onClick={() => openShopBookingModal(selectedShop)}
+                      className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Calendar className="w-4 h-4 shrink-0" />
+                      <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
+                    </button>
+                  )}
                 </div>
+
+                {selectedShop.shopProfile?.deliveryArea && (
+                  <p className="text-xs text-slate-500">
+                    {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
+                    {selectedShop.shopProfile.deliveryArea}
+                  </p>
+                )}
               </div>
             </div>
 
-            {distanceKm !== null && (
-              <div className="px-5 py-2.5 bg-emerald-50/75 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-emerald-900">
-                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                  <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
-                </span>
-                {selectedShop.tokenQueue && (
-                  <span className="font-mono tabular-nums text-amber-800">
-                    {isHi
-                      ? `चालू टोकन: #${selectedShop.tokenQueue.currentTokenNumber} · प्रतीक्षा: ${selectedShop.tokenQueue.waitingCount}`
-                      : `Now Serving: #${selectedShop.tokenQueue.currentTokenNumber} · Waiting: ${selectedShop.tokenQueue.waitingCount}`}
-                  </span>
-                )}
-              </div>
-            )}
+            <div className="text-xs font-semibold text-emerald-800 sm:text-right shrink-0">
+              {shopProds.length} {isHi ? 'सामान उपलब्ध' : 'items listed'}
+            </div>
           </div>
-        )}
+
+          {distanceKm !== null && (
+            <div className="px-5 py-2.5 bg-emerald-50/75 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-emerald-900">
+              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
+              </span>
+              {selectedShop.tokenQueue && (
+                <span className="font-mono tabular-nums text-amber-800">
+                  {isHi
+                    ? `चालू टोकन: #${selectedShop.tokenQueue.currentTokenNumber} · प्रतीक्षा: ${selectedShop.tokenQueue.waitingCount}`
+                    : `Now Serving: #${selectedShop.tokenQueue.currentTokenNumber} · Waiting: ${selectedShop.tokenQueue.waitingCount}`}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
 
         {shopProds.length === 0 ? (
           <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm text-slate-600">
@@ -1473,122 +1487,78 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {shopProds.map((prod) => {
-              const qty = getCartQty(prod.id);
-              return (
-                <article
-                  key={prod.id}
-                  className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col"
-                >
-                  <div className="aspect-4/3 bg-slate-100 relative overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProduct(prod)}
-                      className="w-full h-full block cursor-pointer text-left"
-                    >
-                      <img
-                        src={prod.photoData}
-                        alt={prod.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover hover:scale-[1.02] transition-transform"
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavoriteProduct(prod.id)}
-                      aria-label={
-                        favoriteProductIds.includes(prod.id)
-                          ? isHi
-                            ? 'पसंद लिस्ट से हटाएँ'
-                            : 'Remove from favorites'
-                          : isHi
-                          ? 'पसंद लिस्ट में जोड़ें'
-                          : 'Add to favorites'
-                      }
-                      className={`absolute top-2.5 right-2.5 min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                        favoriteProductIds.includes(prod.id)
-                          ? 'bg-rose-50/95 border-rose-300 text-rose-600'
-                          : 'bg-white/95 border-slate-200 text-slate-600 hover:text-rose-600'
+            {shopProds.map((prod) => (
+              <article
+                key={prod.id}
+                className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col"
+              >
+                <div className="aspect-4/3 bg-slate-100 relative overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(prod)}
+                    className="w-full h-full block cursor-pointer text-left"
+                  >
+                    <img
+                      src={prod.photoData}
+                      alt={prod.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover hover:scale-[1.02] transition-transform"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavoriteProduct(prod.id)}
+                    aria-label={
+                      favoriteProductIds.includes(prod.id)
+                        ? isHi
+                          ? 'पसंद लिस्ट से हटाएँ'
+                          : 'Remove from favorites'
+                        : isHi
+                        ? 'पसंद लिस्ट में जोड़ें'
+                        : 'Add to favorites'
+                    }
+                    className={`absolute top-2.5 right-2.5 min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                      favoriteProductIds.includes(prod.id)
+                        ? 'bg-rose-50/95 border-rose-300 text-rose-600'
+                        : 'bg-white/95 border-slate-200 text-slate-600 hover:text-rose-600'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-4 h-4 ${
+                        favoriteProductIds.includes(prod.id) ? 'fill-rose-600 text-rose-600' : ''
                       }`}
-                    >
-                      <Heart
-                        className={`w-4 h-4 ${
-                          favoriteProductIds.includes(prod.id) ? 'fill-rose-600 text-rose-600' : ''
-                        }`}
-                      />
-                    </button>
-                  </div>
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedProduct(prod)}
-                      className="text-left cursor-pointer"
-                    >
-                      <div className="text-xs text-slate-500">{prod.unitWeight}</div>
-                      <h3 className="text-base font-bold text-slate-900 mt-0.5 hover:text-emerald-800">
-                        {prod.name}
-                      </h3>
-                    </button>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-                      <div className="font-mono tabular-nums">
-                        <span className="text-lg font-bold text-slate-900">₹{prod.price}</span>
-                        {prod.mrp > prod.price && (
-                          <span className="ml-2 text-xs text-slate-400 line-through">₹{prod.mrp}</span>
-                        )}
-                      </div>
-                      {user?.id === prod.shopkeeperId ? (
-                        <span className="text-xs font-semibold text-slate-500">
-                          {isHi ? 'आपकी दुकान' : 'Your shop'}
-                        </span>
-                      ) : selectedShop.shopProfile?.isOpen === false ? (
-                        <span className="text-xs font-semibold text-red-700">
-                          {isHi ? 'दुकान बंद (Off)' : 'Shop Closed'}
-                        </span>
-                      ) : !prod.available || prod.stock <= 0 ? (
-                        <span className="text-xs font-semibold text-red-700">
-                          {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
-                        </span>
-                      ) : qty > 0 ? (
-                        <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateCartQty(prod.id, -1)}
-                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="px-2.5 text-sm font-bold font-mono tabular-nums text-emerald-900">
-                            {qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateCartQty(prod.id, 1)}
-                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onAddToCart(prod)}
-                          className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <ShoppingBag className="w-4 h-4" />
-                          <span>{isHi ? 'जोड़ें' : 'Add'}</span>
-                        </button>
+                    />
+                  </button>
+                </div>
+                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProduct(prod)}
+                    className="text-left cursor-pointer"
+                  >
+                    <div className="text-xs text-slate-500">{prod.unitWeight}</div>
+                    <h3 className="text-base font-bold text-slate-900 mt-0.5 hover:text-emerald-800">
+                      {prod.name}
+                    </h3>
+                  </button>
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div className="font-mono tabular-nums">
+                      <span className="text-lg font-bold text-slate-900">₹{prod.price}</span>
+                      {prod.mrp > prod.price && (
+                        <span className="ml-2 text-xs text-slate-400 line-through">₹{prod.mrp}</span>
                       )}
                     </div>
+                    {renderSingleItemAction(prod, selectedShop)}
                   </div>
-                  {distanceKm !== null && (
-                    <div className="px-4 py-2 bg-emerald-50/75 border-t border-emerald-100 text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                      <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                </div>
+                {distanceKm !== null && (
+                  <div className="px-4 py-2 bg-emerald-50/75 border-t border-emerald-100 text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
+                  </div>
+                )}
+              </article>
+            ))}
           </div>
         )}
         {renderTokenModal()}
@@ -1704,152 +1674,27 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           })}
         </section>
 
-        {/* Show all registered shops in this category right below sub-options so newly created shopkeepers are immediately visible */}
+        {/* Unified Circular Shop Icons Grid — identical to Home Screen */}
         {allCategoryShops.length > 0 && (
           <section className="space-y-4 pt-4 border-t border-slate-200">
             <h2 className="text-lg font-bold text-slate-900">
               {isHi
-                ? `इस श्रेणी की पंजीकृत दुकानें (${allCategoryShops.length})`
-                : `Registered Shops in This Category (${allCategoryShops.length})`}
+                ? `इस श्रेणी की दुकानें (${allCategoryShops.length})`
+                : `Shops in This Category (${allCategoryShops.length})`}
             </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {allCategoryShops.map((shop) => {
-                const shopPt = resolveAddressPoint(shop.address);
-                const distanceKm = shopPt ? haversineDistanceKm(userPoint, shopPt) : null;
-                const tokKind = getShopTokenKind(shop);
-                return (
-                  <div
-                    key={shop.id}
-                    className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col justify-between"
-                  >
-                    <div className="p-4 flex flex-col gap-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0">
-                          {shop.shopProfile?.shopPhoto ? (
-                            <img
-                              src={shop.shopProfile.shopPhoto}
-                              alt={shop.shopProfile.shopName}
-                              referrerPolicy="no-referrer"
-                              className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
-                            />
-                          ) : (
-                            <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-lg shrink-0">
-                              {shop.shopProfile?.shopName?.slice(0, 1) || 'द'}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedShopId(shop.id)}
-                              className="text-left text-base font-bold text-slate-900 hover:text-emerald-800 cursor-pointer truncate block"
-                            >
-                              {shop.shopProfile?.shopName || shop.name}
-                            </button>
-                            <div className="text-xs text-slate-700 mt-1 space-y-1">
-                              <div className="font-medium text-slate-800">
-                                {isHi ? `दुकानदार: ${shop.name}` : `Owner: ${shop.name}`}
-                              </div>
-                              <div className="flex items-start gap-1 text-slate-600">
-                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                                <span className="leading-snug">{formatFullCustomerAddress(shop.address, isHi)}</span>
-                              </div>
-                              {shop.contactEnabled !== false && (() => {
-                                const shopPhone = formatCustomerPhone(shop, isHi);
-                                if (!shopPhone.hasPhone) return null;
-                                return (
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums font-semibold">
-                                    <span className="inline-flex items-center gap-1 text-slate-800">
-                                      <Phone className="w-3 h-3 text-emerald-700 shrink-0" />
-                                      <span>{isHi ? 'मोबाइल:' : 'Mob:'} {shopPhone.display}</span>
-                                    </span>
-                                    {shopPhone.hasWhatsapp && (
-                                      <span className="inline-flex items-center gap-1 text-emerald-800">
-                                        <MessageCircle className="w-3 h-3 text-emerald-700 shrink-0" />
-                                        <span>WA: {shopPhone.whatsappDisplay}</span>
-                                      </span>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                            {shop.shopProfile?.subTypes && shop.shopProfile.subTypes.length > 0 && (
-                              <div className="text-[11px] font-semibold text-emerald-800 mt-1">
-                                {shop.shopProfile.subTypes.join(' · ')}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                        <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${
-                            shop.shopProfile?.isOpen !== false
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-red-50 text-red-700 border-red-200'
-                          }`}
-                        >
-                          {shop.shopProfile?.isOpen !== false
-                            ? isHi
-                              ? 'चालू'
-                              : 'Open'
-                            : isHi
-                            ? 'बंद'
-                            : 'Closed'}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {tokKind && (
-                            <button
-                              type="button"
-                              onClick={() => setTokenModalTarget({ shop, kind: tokKind })}
-                              className="min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                            >
-                              <Ticket className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isHi ? 'टोकन लें' : 'Get Token'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setSelectedShopId(shop.id)}
-                            className="min-h-[38px] px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-900 cursor-pointer whitespace-nowrap"
-                          >
-                            {isHi ? 'दुकान खोलें →' : 'Open Shop →'}
-                          </button>
-                          <ShopShareButton shop={shop} isHi={isHi} compact />
-                        </div>
-                        <ContactActionButtons
-                          lang={lang}
-                          mobile={shop.mobile}
-                          contactEnabled={shop.contactEnabled}
-                          callingStartTime={shop.callingStartTime}
-                          callingEndTime={shop.callingEndTime}
-                          recipientName={shop.shopProfile?.shopName || shop.name}
-                          compact
-                        />
-                      </div>
-                    </div>
-
-                    {distanceKm !== null && (
-                      <div className="px-4 py-2 bg-emerald-50/75 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-emerald-900">
-                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                          <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
-                        </span>
-                        {shop.tokenQueue && (
-                          <span className="font-mono tabular-nums text-amber-800">
-                            {isHi
-                              ? `चालू टोकन: #${shop.tokenQueue.currentTokenNumber}`
-                              : `Serving: #${shop.tokenQueue.currentTokenNumber}`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+              {allCategoryShops.map((shop) => (
+                <CircularShopIconCard
+                  key={shop.id}
+                  shop={shop}
+                  lang={lang}
+                  onSelect={handleOpenShopFromIcon}
+                />
+              ))}
             </div>
           </section>
         )}
+        {renderShopBookingModal()}
         {renderTokenModal()}
       </div>
     );
@@ -2135,40 +1980,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 <span className="ml-1.5 text-xs text-slate-400 line-through">₹{prod.mrp}</span>
                               )}
                             </div>
-                            {!prod.available || prod.stock <= 0 ? (
-                              <span className="text-xs font-semibold text-red-700">
-                                {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
-                              </span>
-                            ) : qty > 0 ? (
-                              <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateCartQty(prod.id, -1)}
-                                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
-                                >
-                                  <Minus className="w-4 h-4" />
-                                </button>
-                                <span className="px-2 text-sm font-bold font-mono tabular-nums text-emerald-900">
-                                  {qty}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateCartQty(prod.id, 1)}
-                                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
-                                >
-                                  <Plus className="w-4 h-4" />
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => onAddToCart(prod)}
-                                className="min-h-[42px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                              >
-                                <ShoppingBag className="w-3.5 h-3.5" />
-                                <span>{t(lang, 'addToCart')}</span>
-                              </button>
-                            )}
+                            {renderSingleItemAction(prod, sellerShop, true)}
                           </div>
                         </div>
                         {distKm !== null && (
@@ -2185,368 +1997,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             ))}
           </div>
         ) : (
-          <div className="space-y-8">
-            {categoryShops.map((shop) => {
-              const shopProds = categoryProducts.filter((p) => p.shopkeeperId === shop.id);
-              const shopPt = resolveAddressPoint(shop.address);
-              const distanceKm = shopPt ? haversineDistanceKm(userPoint, shopPt) : null;
-              const tokKind = getShopTokenKind(shop);
-              return (
-                <div key={shop.id} className="space-y-4">
-                  {/* Shopkeeper Header */}
-                  <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5">
-                      <div className="flex items-start gap-4">
-                        {shop.shopProfile?.shopPhoto ? (
-                          <img
-                            src={shop.shopProfile.shopPhoto}
-                            alt={shop.shopProfile.shopName}
-                            referrerPolicy="no-referrer"
-                            className="w-16 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-16 h-16 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-xl shrink-0">
-                            {shop.shopProfile?.shopName?.slice(0, 1) || 'द'}
-                          </div>
-                        )}
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedShopId(shop.id)}
-                              className="text-left text-lg font-bold text-slate-900 hover:text-emerald-800 transition-colors cursor-pointer"
-                            >
-                              {shop.shopProfile?.shopName || shop.name}
-                            </button>
-                            <span
-                              className={`text-xs font-bold px-2 py-0.5 rounded-lg border ${
-                                shop.shopProfile?.isOpen !== false
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-red-50 text-red-700 border-red-200'
-                              }`}
-                            >
-                              {shop.shopProfile?.isOpen !== false
-                                ? isHi
-                                  ? '● चालू (On)'
-                                  : '● Open'
-                                : isHi
-                                ? '● बंद (Off)'
-                                : '● Closed'}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 mt-1">
-                            <span className="font-semibold text-slate-800">{isHi ? `मालिक: ${shop.name}` : `Owner: ${shop.name}`}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {shop.shopProfile?.openTime} – {shop.shopProfile?.closeTime}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-emerald-800">
-                              {shop.shopProfile?.codEnabled
-                                ? isHi
-                                  ? 'COD व सीधा QR उपलब्ध'
-                                  : 'COD & Direct QR Available'
-                                : isHi
-                                ? 'सीधा QR उपलब्ध'
-                                : 'Direct QR Available'}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 space-y-1 text-xs text-slate-700">
-                            <div className="flex items-start gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                              <span>
-                                <span className="font-semibold text-slate-800">{isHi ? 'पूरा पता: ' : 'Address: '}</span>
-                                {formatFullCustomerAddress(shop.address, isHi)}
-                              </span>
-                            </div>
-                            {shop.contactEnabled !== false && (() => {
-                              const shopPhone = formatCustomerPhone(shop, isHi);
-                              if (!shopPhone.hasPhone) return null;
-                              return (
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums font-semibold">
-                                  <span className="inline-flex items-center gap-1 text-slate-900">
-                                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                    <span>{isHi ? 'मोबाइल:' : 'Mobile:'} {shopPhone.display}</span>
-                                  </span>
-                                  {shopPhone.hasWhatsapp && (
-                                    <span className="inline-flex items-center gap-1 text-emerald-800">
-                                      <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                      <span>WhatsApp: {shopPhone.whatsappDisplay}</span>
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                          </div>
-                          {shop.shopProfile?.deliveryArea && (
-                            <p className="text-xs text-slate-500 mt-1">
-                              {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
-                              {shop.shopProfile.deliveryArea}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap sm:flex-col items-end gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {tokKind && (
-                            <button
-                              type="button"
-                              onClick={() => setTokenModalTarget({ shop, kind: tokKind })}
-                              className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                            >
-                              <Ticket className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {tokKind === 'csc'
-                                  ? isHi
-                                    ? 'CSC टोकन लें'
-                                    : 'Get CSC Token'
-                                  : isHi
-                                  ? 'सैलून टोकन लें'
-                                  : 'Get Salon Token'}
-                              </span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onToggleFavoriteShop(shop.id)}
-                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                              favoriteShopIds.includes(shop.id)
-                                ? 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100'
-                                : 'bg-white border-slate-200 text-slate-700 hover:border-rose-400 hover:text-rose-700'
-                            }`}
-                          >
-                            <Heart
-                              className={`w-3.5 h-3.5 shrink-0 ${
-                                favoriteShopIds.includes(shop.id)
-                                  ? 'fill-rose-600 text-rose-600'
-                                  : 'text-rose-600'
-                              }`}
-                            />
-                            <span>
-                              {favoriteShopIds.includes(shop.id)
-                                ? isHi
-                                  ? 'पसंदीदा दुकान'
-                                  : 'Liked'
-                                : isHi
-                                ? 'दुकान पसंद करें'
-                                : 'Like Shop'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedShopId(shop.id)}
-                            className="min-h-[40px] px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold text-emerald-900 cursor-pointer whitespace-nowrap"
-                          >
-                            {isHi ? 'दुकान खोलें →' : 'Open Shop →'}
-                          </button>
-                          <ShopShareButton shop={shop} isHi={isHi} />
-                        </div>
-                        <ContactActionButtons
-                          lang={lang}
-                          mobile={shop.mobile}
-                          contactEnabled={shop.contactEnabled}
-                          callingStartTime={shop.callingStartTime}
-                          callingEndTime={shop.callingEndTime}
-                          recipientName={shop.shopProfile?.shopName || shop.name}
-                          compact
-                        />
-                      </div>
-                    </div>
-
-                    {distanceKm !== null && (
-                      <div className="px-5 py-2.5 bg-emerald-50/75 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-emerald-900">
-                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                          <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
-                        </span>
-                        {shop.tokenQueue && (
-                          <span className="font-mono tabular-nums text-amber-800">
-                            {isHi
-                              ? `चालू टोकन: #${shop.tokenQueue.currentTokenNumber} · प्रतीक्षा: ${shop.tokenQueue.waitingCount}`
-                              : `Now Serving: #${shop.tokenQueue.currentTokenNumber} · Waiting: ${shop.tokenQueue.waitingCount}`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Shopkeeper's Own Captured Products Grid */}
-                  {shopProds.length === 0 ? (
-                    <p className="text-sm text-slate-500 px-2">
-                      {isHi
-                        ? 'इस दुकानदार ने अभी सामान की फोटो अपलोड नहीं की है।'
-                        : 'This shopkeeper has not uploaded product photos yet.'}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {shopProds.map((prod) => {
-                        const qty = getCartQty(prod.id);
-                        return (
-                          <article
-                            key={prod.id}
-                            className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col transition-transform duration-150 hover:-translate-y-0.5"
-                          >
-                            <div className="aspect-4/3 bg-slate-100 relative overflow-hidden">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedProduct(prod)}
-                                className="w-full h-full block cursor-pointer"
-                              >
-                                <img
-                                  src={prod.photoData}
-                                  alt={prod.name}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              </button>
-                              <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onToggleFavoriteProduct(prod.id)}
-                                  aria-label={
-                                    favoriteProductIds.includes(prod.id)
-                                      ? isHi
-                                        ? 'पसंद लिस्ट से हटाएँ'
-                                        : 'Remove from favorites'
-                                      : isHi
-                                      ? 'पसंद लिस्ट में जोड़ें'
-                                      : 'Add to favorites'
-                                  }
-                                  className={`min-h-[40px] min-w-[40px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                                    favoriteProductIds.includes(prod.id)
-                                      ? 'bg-rose-50/95 border-rose-300 text-rose-600'
-                                      : 'bg-white/95 border-slate-200 text-slate-600 hover:text-rose-600'
-                                  }`}
-                                >
-                                  <Heart
-                                    className={`w-4 h-4 ${
-                                      favoriteProductIds.includes(prod.id)
-                                        ? 'fill-rose-600 text-rose-600'
-                                        : ''
-                                    }`}
-                                  />
-                                </button>
-                                {!isNativeApp && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onSpeak(
-                                        isHi
-                                          ? `${prod.name}, मात्रा ${prod.unitWeight}, कीमत ${prod.price} रुपये। दुकान: ${prod.shopName}`
-                                          : `${prod.name}, ${prod.unitWeight}, price ${prod.price} rupees at ${prod.shopName}`
-                                      )
-                                    }
-                                    aria-label={isHi ? 'कीमत सुनें' : 'Listen to price'}
-                                    className="min-h-[40px] min-w-[40px] rounded-xl bg-white/95 border border-slate-200 flex items-center justify-center text-emerald-800 hover:bg-emerald-50 cursor-pointer"
-                                  >
-                                    <Volume2 className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                              <div>
-                                <div className="text-xs text-slate-500 flex items-center gap-1.5">
-                                  <span>{prod.unitWeight}</span>
-                                  <span aria-hidden="true">·</span>
-                                  <span>
-                                    {prod.available && prod.stock > 0
-                                      ? isHi
-                                        ? `स्टॉक: ${prod.stock}`
-                                        : `In stock: ${prod.stock}`
-                                      : isHi
-                                      ? 'अनुपलब्ध'
-                                      : 'Out of stock'}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedProduct(prod)}
-                                  className="text-left text-base font-bold text-slate-900 hover:text-emerald-800 mt-1 cursor-pointer"
-                                >
-                                  {prod.name}
-                                </button>
-                                {prod.description && (
-                                  <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                                    {prod.description}
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
-                                <div className="font-mono tabular-nums">
-                                  <span className="text-lg font-bold text-slate-900">
-                                    ₹{prod.price}
-                                  </span>
-                                  {prod.mrp > prod.price && (
-                                    <span className="ml-2 text-xs text-slate-400 line-through">
-                                      ₹{prod.mrp}
-                                    </span>
-                                  )}
-                                </div>
-
-                                {user?.id === prod.shopkeeperId ? (
-                                  <span className="text-xs font-semibold text-slate-500">
-                                    {isHi ? 'आपकी दुकान' : 'Your shop'}
-                                  </span>
-                                ) : shop.shopProfile?.isOpen === false ? (
-                                  <span className="text-xs font-semibold text-red-700">
-                                    {isHi ? 'दुकान बंद (Off)' : 'Shop Closed'}
-                                  </span>
-                                ) : !prod.available || prod.stock <= 0 ? (
-                                  <span className="text-xs font-semibold text-red-700">
-                                    {isHi ? 'स्टॉक समाप्त' : 'Unavailable'}
-                                  </span>
-                                ) : qty > 0 ? (
-                                  <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => onUpdateCartQty(prod.id, -1)}
-                                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
-                                    >
-                                      <Minus className="w-4 h-4" />
-                                    </button>
-                                    <span className="px-2.5 text-sm font-bold font-mono tabular-nums text-emerald-900">
-                                      {qty}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => onUpdateCartQty(prod.id, 1)}
-                                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
-                                    >
-                                      <Plus className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => onAddToCart(prod)}
-                                    className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                                  >
-                                    <ShoppingBag className="w-4 h-4" />
-                                    <span>{isHi ? 'जोड़ें' : 'Add'}</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            {distanceKm !== null && (
-                              <div className="px-4 py-2 bg-emerald-50/75 border-t border-emerald-100 text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
-                                <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
-                              </div>
-                            )}
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          /* Unified Circular Shop Icons Grid — identical to Home Screen */
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            {categoryShops.map((shop) => (
+              <CircularShopIconCard
+                key={shop.id}
+                shop={shop}
+                lang={lang}
+                onSelect={handleOpenShopFromIcon}
+              />
+            ))}
           </div>
         )}
+        {renderShopBookingModal()}
         {renderTokenModal()}
       </div>
     );
@@ -2663,35 +2126,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
                               ₹{prod.price}
                             </span>
-                            {qty > 0 ? (
-                              <div className="inline-flex items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 p-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateCartQty(prod.id, -1)}
-                                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-white text-emerald-800 cursor-pointer"
-                                >
-                                  <Minus className="w-4 h-4" />
-                                </button>
-                                <span className="px-2 text-sm font-bold font-mono tabular-nums text-emerald-900">
-                                  {qty}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => onUpdateCartQty(prod.id, 1)}
-                                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-emerald-700 text-white cursor-pointer"
-                                >
-                                  <Plus className="w-4 h-4" />
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => onAddToCart(prod)}
-                                className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer"
-                              >
-                                {t(lang, 'addToCart')}
-                              </button>
-                            )}
+                            {renderSingleItemAction(prod, sellerShop, true)}
                           </div>
                         </div>
                         {distKm !== null && (
@@ -2705,6 +2140,27 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   })}
                 </div>
               </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Unified Circular Shop Icons Grid on Home Screen — identical inside every Category */}
+      {!searchQuery.trim() && homeNearestShops.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+              {isHi ? `दुकानें (${homeNearestShops.length})` : `Shops (${homeNearestShops.length})`}
+            </h2>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            {homeNearestShops.map((shop) => (
+              <CircularShopIconCard
+                key={shop.id}
+                shop={shop}
+                lang={lang}
+                onSelect={handleOpenShopFromIcon}
+              />
             ))}
           </div>
         </section>
@@ -2915,6 +2371,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </div>
       </section>
 
+      {renderShopBookingModal()}
       {renderTokenModal()}
     </div>
   );

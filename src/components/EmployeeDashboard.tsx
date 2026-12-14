@@ -47,7 +47,7 @@ import {
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { DeliveryShareActions } from './DeliveryShareActions';
 import { OrderBookingChatModal } from './OrderBookingChatModal';
-import { type ChatThreadTarget } from '../services/chatService';
+import { type ChatThreadTarget, type DirectShopChatSummary } from '../services/chatService';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import type {
   EmployeeCategory,
@@ -122,6 +122,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [tab, setTab] = useState<'main' | 'orders' | 'bank' | 'profile'>('main');
   const [showIncomingOrdersModal, setShowIncomingOrdersModal] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
+  const [directShopChats, setDirectShopChats] = useState<DirectShopChatSummary[]>([]);
   const ordersSectionRef = useRef<HTMLDivElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -261,6 +262,23 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setContactEnabled(user.contactEnabled !== false);
     setAadhaarPhoto(user.privateDocs?.aadhaarPhoto || '');
   }, [user, categories]);
+
+  const loadDirectShopChats = async () => {
+    if (!user || user.role !== 'employee') {
+      setDirectShopChats([]);
+      return;
+    }
+    try {
+      const res = await apiRequest<{ threads: DirectShopChatSummary[] }>('/api/chat/shop-threads');
+      setDirectShopChats(Array.isArray(res.threads) ? res.threads : []);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  useEffect(() => {
+    void loadDirectShopChats();
+  }, [user?.id, user?.role, tab, showIncomingOrdersModal, orders.length, bookings.length]);
 
   const stopCameraStream = () => {
     if (streamRef.current) {
@@ -2133,13 +2151,79 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => onRefreshAll()}
+                  onClick={() => {
+                    onRefreshAll();
+                    void loadDirectShopChats();
+                  }}
                   className="min-h-[34px] px-3 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>{isHi ? 'ताज़ा करें' : 'Refresh'}</span>
                 </button>
               </div>
+
+              {directShopChats.length > 0 && (
+                <div className="rounded-2xl bg-white border border-emerald-200 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
+                      <MessageSquare className="w-4 h-4 text-emerald-700" />
+                      <span>
+                        {isHi
+                          ? `ग्राहकों की सीधी चैट (${directShopChats.length})`
+                          : `Direct Customer Chats (${directShopChats.length})`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {directShopChats.map((thread) => {
+                      const lastMsg = thread.chatMessages?.[thread.chatMessages.length - 1];
+                      return (
+                        <div
+                          key={thread.id}
+                          className="rounded-xl bg-emerald-50/60 border border-emerald-100 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-bold text-slate-900 truncate">
+                              {thread.customerName}
+                            </p>
+                            {lastMsg && (
+                              <p className="text-xs text-slate-600 truncate mt-0.5">
+                                {lastMsg.senderName}: {lastMsg.text}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatTarget({
+                                kind: 'shop',
+                                id: thread.id,
+                                referenceNo: isHi ? 'सीधी चैट' : 'Direct Chat',
+                                title:
+                                  thread.shopName ||
+                                  user?.shopProfile?.shopName ||
+                                  user?.name ||
+                                  (isHi ? 'दुकान चैट' : 'Shop Chat'),
+                                counterpartyName: thread.customerName,
+                                customerId: thread.customerId,
+                                partnerId: thread.providerId,
+                                initialMessages: thread.chatMessages,
+                              })
+                            }
+                            className="min-h-[36px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>
+                              {isHi ? 'चैट खोलें' : 'Open Chat'}
+                              {thread.chatMessages?.length ? ` (${thread.chatMessages.length})` : ''}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {loadingOrders && totalIncomingCount === 0 ? (
                 <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center text-sm font-medium text-slate-600">
@@ -3733,7 +3817,10 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         user={user}
         target={chatTarget}
         onClose={() => setChatTarget(null)}
-        onMessagesUpdated={onRefreshAll}
+        onMessagesUpdated={() => {
+          onRefreshAll();
+          void loadDirectShopChats();
+        }}
       />
     </div>
   );

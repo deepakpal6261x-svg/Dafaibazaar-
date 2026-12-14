@@ -2415,25 +2415,28 @@ async function executeLocalApiRequest<T = any>(
   // --- Bookings ---
   if (pathname === '/api/bookings' && upperMethod === 'GET') {
     const user = requireLocalAuth(db);
+    const realBookings = db.bookings.filter((b) => !b.isDirectChat);
     const visible =
       user.role === 'master_admin' || user.role === 'sub_admin'
-        ? db.bookings
+        ? realBookings
         : user.role === 'customer'
-        ? db.bookings.filter((b) => b.customerId === user.id)
-        : db.bookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
+        ? realBookings.filter((b) => b.customerId === user.id)
+        : realBookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
     return { bookings: visible.map((b) => sanitizeBookingForViewer(b, user, db.users)) } as T;
   }
 
   if (pathname === '/api/bookings' && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod } = body || {};
+    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, quotedFee } = body || {};
     const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
     if (!provider || !provider.employeeCategory) {
       throw new Error('सेवा प्रदाता उपलब्ध नहीं है / Provider not found');
     }
     const now = new Date().toISOString();
     const fallbackFee =
-      provider.employeeCategory === 'shopkeeper'
+      typeof quotedFee === 'number' && Number.isFinite(quotedFee) && quotedFee >= 0
+        ? Math.round(quotedFee)
+        : provider.employeeCategory === 'shopkeeper'
         ? provider.serviceProfile?.rateAmount || 0
         : provider.serviceProfile?.rateAmount || 100;
     const booking: ServiceBooking = {
@@ -2502,11 +2505,56 @@ async function executeLocalApiRequest<T = any>(
     return { booking: sanitizeBookingForViewer(booking, user, db.users) } as T;
   }
 
-  // --- In-App Order & Booking Chat (Customer <-> Shopkeeper / Service Provider) ---
-  const chatMatch = pathname.match(/^\/api\/chat\/(order|booking)\/([^/]+)$/);
+  // --- Direct Shop / Provider Chat Threads (List & Read) ---
+  if (pathname === '/api/chat/shop-threads' && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const threads = db.bookings
+      .filter((b) => b.isDirectChat)
+      .filter(
+        (b) =>
+          user.role === 'master_admin' ||
+          user.role === 'sub_admin' ||
+          b.customerId === user.id ||
+          b.providerId === user.id
+      )
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+      .map((b) => ({
+        id: b.id,
+        customerId: b.customerId,
+        customerName: b.customerName,
+        providerId: b.providerId,
+        providerName: b.providerName,
+        shopName: b.shopName || b.providerName,
+        chatMessages: Array.isArray(b.chatMessages) ? b.chatMessages : [],
+        updatedAt: b.updatedAt,
+      }));
+    return { threads } as T;
+  }
+
+  const shopChatReadMatch = pathname.match(/^\/api\/chat\/shop\/([^/]+)$/);
+  if (shopChatReadMatch && upperMethod === 'GET') {
+    const user = requireLocalAuth(db);
+    const threadId = shopChatReadMatch[1];
+    const thread = db.bookings.find((b) => b.id === threadId && b.isDirectChat);
+    if (!thread) {
+      return { chatMessages: [] } as T;
+    }
+    const isAllowed =
+      thread.customerId === user.id ||
+      thread.providerId === user.id ||
+      user.role === 'master_admin' ||
+      user.role === 'sub_admin';
+    if (!isAllowed) {
+      throw new Error('इस चैट की अनुमति नहीं है / Not authorized for this chat');
+    }
+    return { chatMessages: Array.isArray(thread.chatMessages) ? thread.chatMessages : [] } as T;
+  }
+
+  // --- In-App Order, Booking & Direct Shop Chat (Customer <-> Shopkeeper / Service Provider) ---
+  const chatMatch = pathname.match(/^\/api\/chat\/(order|booking|shop)\/([^/]+)$/);
   if (chatMatch && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const kind = chatMatch[1] as 'order' | 'booking';
+    const kind = chatMatch[1] as 'order' | 'booking' | 'shop';
     const targetId = chatMatch[2];
     const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 600) : '';
     if (!text) {
@@ -2544,7 +2592,7 @@ async function executeLocalApiRequest<T = any>(
       saveLocalDb(db);
       await flushPendingCloudSync();
       return { message: msg, chatMessages: nextMsgs } as T;
-    } else {
+    } else if (kind === 'booking') {
       const booking = db.bookings.find((b) => b.id === targetId);
       if (!booking) throw new Error('बुकिंग नहीं मिली / Booking not found');
       const isAllowed =
@@ -2558,6 +2606,67 @@ async function executeLocalApiRequest<T = any>(
       const nextMsgs = [...(Array.isArray(booking.chatMessages) ? booking.chatMessages : []), msg].slice(-200);
       booking.chatMessages = nextMsgs;
       booking.updatedAt = now;
+      saveLocalDb(db);
+      await flushPendingCloudSync();
+      return { message: msg, chatMessages: nextMsgs } as T;
+    } else {
+      // Direct Shop / Provider Inquiry Chat (persisted in bookings collection with isDirectChat: true)
+      let thread = db.bookings.find((b) => b.id === targetId);
+      if (!thread) {
+        const partnerId = typeof body?.partnerId === 'string' ? body.partnerId : '';
+        const customerId = typeof body?.customerId === 'string' ? body.customerId : user.id;
+        const partner = db.users.find((u) => u.id === partnerId);
+        const customer = db.users.find((u) => u.id === customerId) || user;
+        if (!partner) {
+          throw new Error('दुकान / सेवा प्रदाता नहीं मिला / Shop or provider not found');
+        }
+        const isAllowedCreate =
+          user.id === customerId ||
+          user.id === partnerId ||
+          user.role === 'master_admin' ||
+          user.role === 'sub_admin';
+        if (!isAllowedCreate) {
+          throw new Error('इस चैट की अनुमति नहीं है / Not authorized for this chat');
+        }
+        const shopLabel =
+          partner.shopProfile?.shopName || partner.serviceProfile?.serviceTitle || partner.name;
+        thread = {
+          id: targetId,
+          bookingNo: `CHAT-${Math.floor(10000 + Math.random() * 89999)}`,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerMobile: customer.mobile,
+          customerAddress: customer.address,
+          providerId: partner.id,
+          providerName: shopLabel,
+          providerCategory: partner.employeeCategory || 'shopkeeper',
+          serviceSummary: shopLabel,
+          scheduledDate: now.slice(0, 10),
+          notes: '',
+          quotedFee: 0,
+          paymentMethod: 'cod',
+          paymentStatus: 'pending',
+          status: 'requested',
+          isDirectChat: true,
+          shopName: shopLabel,
+          chatMessages: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.bookings.unshift(thread);
+      } else {
+        const isAllowed =
+          thread.customerId === user.id ||
+          thread.providerId === user.id ||
+          user.role === 'master_admin' ||
+          user.role === 'sub_admin';
+        if (!isAllowed) {
+          throw new Error('इस दुकान चैट की अनुमति नहीं है / Not authorized for this shop chat');
+        }
+      }
+      const nextMsgs = [...(Array.isArray(thread.chatMessages) ? thread.chatMessages : []), msg].slice(-200);
+      thread.chatMessages = nextMsgs;
+      thread.updatedAt = now;
       saveLocalDb(db);
       await flushPendingCloudSync();
       return { message: msg, chatMessages: nextMsgs } as T;
@@ -2748,9 +2857,10 @@ async function executeLocalApiRequest<T = any>(
     const monthStr = now.toISOString().slice(0, 7);
     const yearStr = now.toISOString().slice(0, 4);
 
+    const realAdminBookings = db.bookings.filter((b) => !b.isDirectChat);
     const calcStats = (prefix: string) => {
       const matchedOrders = db.orders.filter((o) => o.createdAt.startsWith(prefix));
-      const matchedBookings = db.bookings.filter((b) => b.createdAt.startsWith(prefix));
+      const matchedBookings = realAdminBookings.filter((b) => b.createdAt.startsWith(prefix));
       return {
         orderCount: matchedOrders.length,
         orderVolume: matchedOrders.reduce((s, o) => s + o.totalAmount, 0),
@@ -2773,7 +2883,7 @@ async function executeLocalApiRequest<T = any>(
       categoryRequests: db.categoryRequests,
       products: db.products,
       orders: db.orders,
-      bookings: db.bookings,
+      bookings: realAdminBookings,
       ledger: db.ledger,
       complaints: db.complaints,
       subscriptionConfig: db.subscriptionConfig,

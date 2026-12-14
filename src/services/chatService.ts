@@ -1,10 +1,10 @@
-import { arrayUnion, doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { arrayUnion, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import type { ChatMessage, UserAccount } from '../types';
 import { apiRequest } from '../utils/api';
 import { FIRESTORE_COLLECTIONS, stripUndefinedDeep } from './firestoreService';
 
-export type ChatThreadKind = 'order' | 'booking';
+export type ChatThreadKind = 'order' | 'booking' | 'shop';
 
 export interface ChatThreadTarget {
   kind: ChatThreadKind;
@@ -17,8 +17,28 @@ export interface ChatThreadTarget {
   initialMessages?: ChatMessage[];
 }
 
+export interface DirectShopChatSummary {
+  id: string;
+  customerId: string;
+  customerName: string;
+  providerId: string;
+  providerName: string;
+  shopName?: string;
+  chatMessages: ChatMessage[];
+  updatedAt: string;
+}
+
+export function makeDirectShopChatId(customerId: string, partnerId: string): string {
+  const safeCustomer = String(customerId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safePartner = String(partnerId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `shopchat_${safeCustomer}_${safePartner}`;
+}
+
 function getCollectionName(kind: ChatThreadKind): string {
-  return kind === 'order' ? FIRESTORE_COLLECTIONS.orders : FIRESTORE_COLLECTIONS.bookings;
+  if (kind === 'order') return FIRESTORE_COLLECTIONS.orders;
+  // Both 'booking' and direct 'shop' chats live in Firestore 'bookings' collection
+  // so existing asia-south1 Firestore security rules allow live read/write immediately.
+  return FIRESTORE_COLLECTIONS.bookings;
 }
 
 export function mergeAndSortMessages(lists: ChatMessage[][]): ChatMessage[] {
@@ -37,8 +57,8 @@ export function mergeAndSortMessages(lists: ChatMessage[][]): ChatMessage[] {
 }
 
 /**
- * Subscribes live to the corresponding Order or Booking document in Firebase Firestore (asia-south1)
- * so both customer and shopkeeper/service provider receive chat messages in real time.
+ * Subscribes live to the corresponding Order, Booking, or Direct Shop Chat document
+ * in Firebase Firestore (asia-south1) so both sides receive messages in real time.
  */
 export function subscribeToThreadMessages(
   kind: ChatThreadKind,
@@ -66,14 +86,17 @@ export function subscribeToThreadMessages(
 }
 
 /**
- * Sends a chat message for an Order or Booking, persisting through the app API
- * AND atomically appending to Firestore (asia-south1) via arrayUnion.
+ * Sends a chat message for an Order, Booking, or Direct Shop Inquiry, persisting through
+ * the app API AND atomically appending to Firestore (asia-south1) via arrayUnion.
  */
 export async function sendThreadMessage(params: {
   kind: ChatThreadKind;
   threadId: string;
   sender: UserAccount;
   text: string;
+  customerId?: string;
+  partnerId?: string;
+  counterpartyName?: string;
 }): Promise<{ message: ChatMessage; chatMessages: ChatMessage[] }> {
   const cleanText = params.text.trim().slice(0, 600);
   if (!cleanText) {
@@ -84,18 +107,37 @@ export async function sendThreadMessage(params: {
     `/api/chat/${params.kind}/${params.threadId}`,
     {
       method: 'POST',
-      body: { text: cleanText },
+      body: {
+        text: cleanText,
+        customerId: params.customerId,
+        partnerId: params.partnerId,
+        counterpartyName: params.counterpartyName,
+      },
     }
   );
 
-  // Also perform an atomic arrayUnion write directly to Firestore so simultaneous messages
-  // from customer and shopkeeper/provider never overwrite each other.
+  // Atomic Firestore write so simultaneous messages from customer & shopkeeper never overwrite
   try {
     const ref = doc(db, getCollectionName(params.kind), params.threadId);
-    await updateDoc(ref, {
-      chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
-      updatedAt: res.message.createdAt,
-    });
+    if (params.kind === 'shop') {
+      await setDoc(
+        ref,
+        stripUndefinedDeep({
+          id: params.threadId,
+          customerId: params.customerId || params.sender.id,
+          providerId: params.partnerId || '',
+          isDirectChat: true,
+          chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
+          updatedAt: res.message.createdAt,
+        }),
+        { merge: true }
+      );
+    } else {
+      await updateDoc(ref, {
+        chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
+        updatedAt: res.message.createdAt,
+      });
+    }
   } catch {
     // Primary persistence is already flushed via localAdminEngine -> Firestore batch sync
   }

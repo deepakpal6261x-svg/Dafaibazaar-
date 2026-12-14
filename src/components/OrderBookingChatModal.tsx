@@ -3,6 +3,7 @@ import { ArrowLeft, MessageSquare, Send, X } from 'lucide-react';
 import type { ChatMessage, Language, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
+import { apiRequest } from '../utils/api';
 import {
   mergeAndSortMessages,
   sendThreadMessage,
@@ -39,14 +40,32 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
 
   useEffect(() => {
     if (!target) return;
+    let cancelled = false;
     setMessages(mergeAndSortMessages([target.initialMessages || []]));
     setDraft('');
     setError(null);
 
+    if (target.kind === 'shop') {
+      apiRequest<{ chatMessages: ChatMessage[] }>(`/api/chat/shop/${target.id}`)
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.chatMessages) && res.chatMessages.length > 0) {
+            setMessages((prev) => mergeAndSortMessages([prev, res.chatMessages]));
+          }
+        })
+        .catch(() => {
+          // ignore if thread not created yet
+        });
+    }
+
     const unsubscribe = subscribeToThreadMessages(target.kind, target.id, (liveMsgs) => {
-      setMessages((prev) => mergeAndSortMessages([prev, liveMsgs]));
+      if (!cancelled) {
+        setMessages((prev) => mergeAndSortMessages([prev, liveMsgs]));
+      }
     });
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [target?.kind, target?.id]);
 
   useEffect(() => {
@@ -68,6 +87,9 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
         threadId: target.id,
         sender: user,
         text: clean,
+        customerId: target.customerId,
+        partnerId: target.partnerId,
+        counterpartyName: target.counterpartyName,
       });
       setMessages((prev) => mergeAndSortMessages([prev, res.chatMessages, [res.message]]));
       setDraft('');
