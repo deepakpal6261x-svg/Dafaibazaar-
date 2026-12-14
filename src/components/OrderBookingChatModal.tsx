@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, MessageSquare, Send, X } from 'lucide-react';
+import { ArrowLeft, ImagePlus, MessageSquare, Send, X } from 'lucide-react';
 import type { ChatMessage, Language, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
@@ -19,6 +19,62 @@ interface OrderBookingChatModalProps {
   onMessagesUpdated?: () => void;
 }
 
+const IGNORED_SOUND_KEYS = new Set([
+  'Shift',
+  'Control',
+  'Alt',
+  'Meta',
+  'CapsLock',
+  'Tab',
+  'Escape',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
+
+function compressGalleryImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('फ़ोटो पढ़ी नहीं जा सकी / Could not read image'));
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        reject(new Error('फ़ोटो पढ़ी नहीं जा सकी / Could not read image'));
+        return;
+      }
+      const rawUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 720;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawUrl);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          let out = canvas.toDataURL('image/jpeg', 0.72);
+          if (out.length > 260_000) {
+            out = canvas.toDataURL('image/jpeg', 0.56);
+          }
+          resolve(out);
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => reject(new Error('यह इमेज फ़ाइल समर्थित नहीं है / Unsupported image file'));
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
   lang,
   user,
@@ -31,18 +87,83 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
     mergeAndSortMessages([target?.initialMessages || []])
   );
   const [draft, setDraft] = useState('');
+  const [pendingImage, setPendingImage] = useState<string>('');
+  const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const lastTapAtRef = useRef<number>(0);
 
-  // Phone hardware Back button closes the chat modal first without exiting the app
+  // Close full-screen photo preview first on hardware Back, then close chat modal
+  useBackHandler(Boolean(previewPhoto), () => setPreviewPhoto(null), BACK_PRIORITY.MODAL + 10);
   useBackHandler(Boolean(target), onClose, BACK_PRIORITY.MODAL + 8);
+
+  const ensureAudioContext = (): AudioContext | null => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  };
+
+  const playKeyTapSound = () => {
+    try {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMs - lastTapAtRef.current < 22) return;
+      lastTapAtRef.current = nowMs;
+
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.022);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.045, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.024);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.026);
+    } catch {
+      // Non-fatal if device audio is restricted
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => undefined);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!target) return;
     let cancelled = false;
     setMessages(mergeAndSortMessages([target.initialMessages || []]));
     setDraft('');
+    setPendingImage('');
+    setPreviewPhoto(null);
     setError(null);
 
     if (target.kind === 'shop') {
@@ -75,10 +196,37 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
 
   if (!target || !user) return null;
 
+  const handleGalleryFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError(isHi ? 'कृपया केवल फ़ोटो (इमेज) चुनें।' : 'Please choose an image file only.');
+      return;
+    }
+    setError(null);
+    try {
+      const compressed = await compressGalleryImage(file);
+      if (compressed.length > 440_000) {
+        setError(
+          isHi
+            ? 'फ़ोटो का आकार बहुत बड़ा है, कृपया दूसरी फ़ोटो चुनें।'
+            : 'Selected photo is too large. Please pick another photo.'
+        );
+        return;
+      }
+      setPendingImage(compressed);
+    } catch (err: any) {
+      setError(
+        err?.message || (isHi ? 'गैलरी से फ़ोटो नहीं ली जा सकी।' : 'Could not load gallery photo.')
+      );
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = draft.trim();
-    if (!clean || sending) return;
+    if ((!clean && !pendingImage) || sending) return;
     setSending(true);
     setError(null);
     try {
@@ -87,12 +235,14 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
         threadId: target.id,
         sender: user,
         text: clean,
+        imageData: pendingImage || undefined,
         customerId: target.customerId,
         partnerId: target.partnerId,
         counterpartyName: target.counterpartyName,
       });
       setMessages((prev) => mergeAndSortMessages([prev, res.chatMessages, [res.message]]));
       setDraft('');
+      setPendingImage('');
       onMessagesUpdated?.();
     } catch (err: any) {
       setError(
@@ -184,7 +334,20 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
                         {msg.senderName}
                       </div>
                     )}
-                    <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                    {msg.imageData && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewPhoto(msg.imageData || null)}
+                        className="block mb-1.5 rounded-xl overflow-hidden cursor-pointer focus:outline-none"
+                      >
+                        <img
+                          src={msg.imageData}
+                          alt={isHi ? 'चैट फ़ोटो' : 'Chat photo'}
+                          className="max-h-60 w-auto max-w-full rounded-xl object-cover border border-black/10"
+                        />
+                      </button>
+                    )}
+                    {msg.text && <div className="whitespace-pre-wrap break-words">{msg.text}</div>}
                     {timeText && (
                       <div
                         className={`text-[10px] mt-1 text-right font-mono ${
@@ -202,24 +365,82 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
           <div ref={bottomRef} />
         </div>
 
-        {/* Message Composer */}
+        {/* Message Composer with Gallery Photo Picker & Key Tap Sound */}
         <form
           onSubmit={handleSend}
           className="p-3 bg-white border-t border-slate-200 space-y-2 shrink-0"
         >
           {error && <p className="text-xs font-medium text-red-700 px-1">{error}</p>}
+
+          {pendingImage && (
+            <div className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={pendingImage}
+                  alt={isHi ? 'चुनी गई फ़ोटो' : 'Selected photo'}
+                  className="w-12 h-12 rounded-lg object-cover border border-emerald-300 shrink-0"
+                />
+                <span className="text-xs font-semibold text-emerald-900 truncate">
+                  {isHi ? 'गैलरी फ़ोटो भेजने के लिए तैयार' : 'Gallery photo ready to send'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingImage('')}
+                aria-label={isHi ? 'फ़ोटो हटाएँ' : 'Remove photo'}
+                className="min-h-[32px] min-w-[32px] rounded-lg hover:bg-emerald-100 text-emerald-800 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-2">
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleGalleryFileChange}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => galleryInputRef.current?.click()}
+              disabled={sending}
+              title={isHi ? 'गैलरी से फ़ोटो चुनें' : 'Pick photo from gallery'}
+              aria-label={isHi ? 'गैलरी से फ़ोटो चुनें' : 'Pick photo from gallery'}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-emerald-50 border border-slate-300 hover:border-emerald-600 text-emerald-800 flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <ImagePlus className="w-5 h-5" />
+            </button>
+
             <input
               type="text"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onFocus={() => {
+                ensureAudioContext();
+              }}
+              onPointerDown={() => {
+                ensureAudioContext();
+              }}
+              onKeyDown={(e) => {
+                if (!IGNORED_SOUND_KEYS.has(e.key)) {
+                  playKeyTapSound();
+                }
+              }}
+              onChange={(e) => {
+                if (e.target.value !== draft) {
+                  playKeyTapSound();
+                }
+                setDraft(e.target.value);
+              }}
               maxLength={600}
               placeholder={isHi ? 'अपना संदेश लिखें...' : 'Type your message...'}
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-700 focus:outline-none text-sm text-slate-900"
+              className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-emerald-700 focus:outline-none text-sm text-slate-900"
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || (!draft.trim() && !pendingImage)}
               className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               <Send className="w-4 h-4 shrink-0" />
@@ -228,6 +449,29 @@ export const OrderBookingChatModal: React.FC<OrderBookingChatModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Full-size Photo Preview Lightbox */}
+      {previewPhoto && (
+        <div
+          onClick={() => setPreviewPhoto(null)}
+          className="fixed inset-0 z-[70] bg-slate-950/90 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewPhoto(null)}
+            aria-label={isHi ? 'फ़ोटो बंद करें' : 'Close photo'}
+            className="absolute top-4 right-4 min-h-[42px] min-w-[42px] rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={previewPhoto}
+            alt={isHi ? 'चैट फ़ोटो' : 'Chat photo'}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88vh] max-w-full rounded-2xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 };

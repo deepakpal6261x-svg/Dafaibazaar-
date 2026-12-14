@@ -2557,8 +2557,15 @@ async function executeLocalApiRequest<T = any>(
     const kind = chatMatch[1] as 'order' | 'booking' | 'shop';
     const targetId = chatMatch[2];
     const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 600) : '';
-    if (!text) {
-      throw new Error('कृपया संदेश लिखें / Please enter a message');
+    const rawImage =
+      typeof body?.imageData === 'string' && body.imageData.startsWith('data:image/')
+        ? body.imageData
+        : '';
+    if (rawImage.length > 450_000) {
+      throw new Error('फ़ोटो का आकार बहुत बड़ा है, कृपया दूसरी फ़ोटो चुनें / Photo is too large');
+    }
+    if (!text && !rawImage) {
+      throw new Error('कृपया संदेश लिखें या फ़ोटो चुनें / Please enter a message or photo');
     }
 
     const now = new Date().toISOString();
@@ -2571,6 +2578,7 @@ async function executeLocalApiRequest<T = any>(
           : user.name,
       senderRole: user.role,
       text,
+      ...(rawImage ? { imageData: rawImage } : {}),
       createdAt: now,
     };
 

@@ -261,6 +261,7 @@ export interface ChatMessage {
   senderName: string;
   senderRole: 'customer' | 'employee' | 'sub_admin' | 'master_admin';
   text: string;
+  imageData?: string;
   createdAt: string;
 }
 

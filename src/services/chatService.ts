@@ -46,7 +46,11 @@ export function mergeAndSortMessages(lists: ChatMessage[][]): ChatMessage[] {
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const msg of list) {
-      if (msg && typeof msg.id === 'string' && typeof msg.text === 'string') {
+      if (
+        msg &&
+        typeof msg.id === 'string' &&
+        (typeof msg.text === 'string' || typeof msg.imageData === 'string')
+      ) {
         byId.set(msg.id, msg);
       }
     }
@@ -94,13 +98,18 @@ export async function sendThreadMessage(params: {
   threadId: string;
   sender: UserAccount;
   text: string;
+  imageData?: string;
   customerId?: string;
   partnerId?: string;
   counterpartyName?: string;
 }): Promise<{ message: ChatMessage; chatMessages: ChatMessage[] }> {
   const cleanText = params.text.trim().slice(0, 600);
-  if (!cleanText) {
-    throw new Error('कृपया संदेश लिखें / Please enter a message');
+  const cleanImage =
+    typeof params.imageData === 'string' && params.imageData.startsWith('data:image/')
+      ? params.imageData
+      : '';
+  if (!cleanText && !cleanImage) {
+    throw new Error('कृपया संदेश लिखें या गैलरी से फ़ोटो चुनें / Please enter a message or pick a photo');
   }
 
   const res = await apiRequest<{ message: ChatMessage; chatMessages: ChatMessage[] }>(
@@ -109,6 +118,7 @@ export async function sendThreadMessage(params: {
       method: 'POST',
       body: {
         text: cleanText,
+        ...(cleanImage ? { imageData: cleanImage } : {}),
         customerId: params.customerId,
         partnerId: params.partnerId,
         counterpartyName: params.counterpartyName,
