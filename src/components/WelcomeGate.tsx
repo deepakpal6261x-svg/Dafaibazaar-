@@ -68,18 +68,20 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
               </a>
             )}
 
-            <button
-              type="button"
-              onClick={isSpeaking ? onStopSpeaking : onSpeakWelcome}
-              className={`min-h-[40px] px-3 rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                isSpeaking
-                  ? 'bg-emerald-800 text-white border-emerald-800'
-                  : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-700'
-              }`}
-            >
-              {isSpeaking ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              <span>{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
-            </button>
+            {!isNativeApp && (
+              <button
+                type="button"
+                onClick={isSpeaking ? onStopSpeaking : onSpeakWelcome}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  isSpeaking
+                    ? 'bg-emerald-800 text-white border-emerald-800'
+                    : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-700'
+                }`}
+              >
+                {isSpeaking ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span>{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -158,10 +160,10 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="text-lg sm:text-xl font-bold leading-snug">
                   {isBho
-                    ? 'कर्मचारी का अकाउंट बनाएं'
+                    ? 'दुकान जोड़ें'
                     : isHi
-                    ? 'कर्मचारी का अकाउंट बनाएं'
-                    : 'Create Employee Account'}
+                    ? 'दुकान जोड़ें'
+                    : 'Add Shop'}
                 </div>
                 <div className="text-xs sm:text-sm text-slate-300 mt-0.5">
                   {isBho

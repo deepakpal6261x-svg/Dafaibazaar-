@@ -29,6 +29,7 @@ import {
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type {
   CartItem,
   Complaint,
@@ -81,6 +82,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   loadingOrders = false,
 }) => {
   const isHi = lang !== 'en';
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const [subTab, setSubTab] = useState<'cart' | 'orders' | 'bookings' | 'tokens' | 'complaints'>(
     cart.length > 0 && user?.role !== 'employee' ? 'cart' : 'orders'
   );
@@ -1161,20 +1163,22 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                             : 'Payable on Delivery'}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSpeak(
-                            isHi
-                              ? `ऑर्डर नंबर ${order.receiptNo}, दुकान ${order.shopName}, कुल ${order.totalAmount} रुपये। वर्तमान स्थिति: ${activeStepObj?.hi || order.status}।`
-                              : `Order ${order.receiptNo} from ${order.shopName}, total ${order.totalAmount} rupees. Current status: ${activeStepObj?.en || order.status}.`
-                          )
-                        }
-                        aria-label={isHi ? 'ऑर्डर स्थिति सुनें' : 'Listen to order status'}
-                        className="min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
+                      {!isNativeApp && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSpeak(
+                              isHi
+                                ? `ऑर्डर नंबर ${order.receiptNo}, दुकान ${order.shopName}, कुल ${order.totalAmount} रुपये। वर्तमान स्थिति: ${activeStepObj?.hi || order.status}।`
+                                : `Order ${order.receiptNo} from ${order.shopName}, total ${order.totalAmount} rupees. Current status: ${activeStepObj?.en || order.status}.`
+                            )
+                          }
+                          aria-label={isHi ? 'ऑर्डर स्थिति सुनें' : 'Listen to order status'}
+                          className="min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 

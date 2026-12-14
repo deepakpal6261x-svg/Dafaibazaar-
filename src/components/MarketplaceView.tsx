@@ -32,6 +32,7 @@ import {
 } from '../utils/geo';
 import { isIndicLanguage, t } from '../utils/i18n';
 import { compareHomeOrderRank, getProductHomeOrderGroup } from '../utils/homeOrdering';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { CategoryArtwork } from './CategoryArtwork';
 import { ContactActionButtons } from './ContactActionButtons';
@@ -198,6 +199,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   vehicleGroupRegisteredCounts = {},
 }) => {
   const isHi = isIndicLanguage(lang);
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const [showCategoryMap, setShowCategoryMap] = useState(false);
   const [categoryViewMode, setCategoryViewMode] = useState<'shop' | 'item'>('shop');
   const [selectedShopSubId, setSelectedShopSubId] = useState<string | null>(null);
@@ -548,20 +550,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() =>
-                onSpeak(
-                  isHi
-                    ? `${selectedProduct.name}, मात्रा ${selectedProduct.unitWeight}, कीमत ${selectedProduct.price} रुपये। दुकान: ${selectedProduct.shopName}`
-                    : `${selectedProduct.name}, ${selectedProduct.unitWeight}, price ${selectedProduct.price} rupees at ${selectedProduct.shopName}`
-                )
-              }
-              className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-700 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Volume2 className="w-4 h-4 text-emerald-700" />
-              <span>{isHi ? 'विवरण सुनें' : 'Read Aloud'}</span>
-            </button>
+            {!isNativeApp && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    isHi
+                      ? `${selectedProduct.name}, मात्रा ${selectedProduct.unitWeight}, कीमत ${selectedProduct.price} रुपये। दुकान: ${selectedProduct.shopName}`
+                      : `${selectedProduct.name}, ${selectedProduct.unitWeight}, price ${selectedProduct.price} rupees at ${selectedProduct.shopName}`
+                  )
+                }
+                className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-700 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-emerald-700" />
+                <span>{isHi ? 'विवरण सुनें' : 'Read Aloud'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1129,22 +1133,24 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
                 {isHi ? selectedCategory.nameHi : selectedCategory.nameEn}
               </h1>
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    isBho
-                      ? `${selectedCategory.nameHi} में नीचे दिहल विकल्प में से एगो चुनीं: ${openedCategoryVisualSubs.map((s) => s.labelBho).join(', ')}।`
-                      : isHi
-                      ? `${selectedCategory.nameHi} में नीचे दिए गए विकल्पों में से चुनें: ${openedCategoryVisualSubs.map((s) => s.labelHi).join(', ')}।`
-                      : `Choose an option inside ${selectedCategory.nameEn}: ${openedCategoryVisualSubs.map((s) => s.labelEn).join(', ')}.`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      isBho
+                        ? `${selectedCategory.nameHi} में नीचे दिहल विकल्प में से एगो चुनीं: ${openedCategoryVisualSubs.map((s) => s.labelBho).join(', ')}।`
+                        : isHi
+                        ? `${selectedCategory.nameHi} में नीचे दिए गए विकल्पों में से चुनें: ${openedCategoryVisualSubs.map((s) => s.labelHi).join(', ')}।`
+                        : `Choose an option inside ${selectedCategory.nameEn}: ${openedCategoryVisualSubs.map((s) => s.labelEn).join(', ')}.`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
             <p className="text-sm text-slate-600">
               {isHi
@@ -1441,20 +1447,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onSpeak(
-                  isHi
-                    ? `${selectedCategory.nameHi} श्रेणी में ${categoryShops.length} दुकानें और ${categoryProducts.length} सामान उपलब्ध हैं।`
-                    : `${selectedCategory.nameEn} has ${categoryShops.length} shops and ${categoryProducts.length} products available.`
-                )
-              }
-              className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-700 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Volume2 className="w-4 h-4 text-emerald-700" />
-              <span>{isHi ? 'विवरण सुनें' : 'Read Aloud'}</span>
-            </button>
+            {!isNativeApp && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSpeak(
+                    isHi
+                      ? `${selectedCategory.nameHi} श्रेणी में ${categoryShops.length} दुकानें और ${categoryProducts.length} सामान उपलब्ध हैं।`
+                      : `${selectedCategory.nameEn} has ${categoryShops.length} shops and ${categoryProducts.length} products available.`
+                  )
+                }
+                className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 hover:border-emerald-700 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Volume2 className="w-4 h-4 text-emerald-700" />
+                <span>{isHi ? 'विवरण सुनें' : 'Read Aloud'}</span>
+              </button>
+            )}
 
             {(selectedCategory.id === 'all_beauty_parlour_shop' ||
               selectedCategory.id === 'all_csc_center_shop') && (
@@ -1937,20 +1945,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                     }`}
                                   />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onSpeak(
-                                      isHi
-                                        ? `${prod.name}, मात्रा ${prod.unitWeight}, कीमत ${prod.price} रुपये। दुकान: ${prod.shopName}`
-                                        : `${prod.name}, ${prod.unitWeight}, price ${prod.price} rupees at ${prod.shopName}`
-                                    )
-                                  }
-                                  aria-label={isHi ? 'कीमत सुनें' : 'Listen to price'}
-                                  className="min-h-[40px] min-w-[40px] rounded-xl bg-white/95 border border-slate-200 flex items-center justify-center text-emerald-800 hover:bg-emerald-50 cursor-pointer"
-                                >
-                                  <Volume2 className="w-4 h-4" />
-                                </button>
+                                {!isNativeApp && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSpeak(
+                                        isHi
+                                          ? `${prod.name}, मात्रा ${prod.unitWeight}, कीमत ${prod.price} रुपये। दुकान: ${prod.shopName}`
+                                          : `${prod.name}, ${prod.unitWeight}, price ${prod.price} rupees at ${prod.shopName}`
+                                      )
+                                    }
+                                    aria-label={isHi ? 'कीमत सुनें' : 'Listen to price'}
+                                    className="min-h-[40px] min-w-[40px] rounded-xl bg-white/95 border border-slate-200 flex items-center justify-center text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                                  >
+                                    <Volume2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             </div>
 

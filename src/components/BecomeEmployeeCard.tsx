@@ -21,6 +21,7 @@ import {
 } from '../data/constants';
 import { apiRequest } from '../utils/api';
 import { isAadhaarPhotoAllowedCategory } from '../utils/contactWindow';
+import { compareHomeOrderRank, type HomeOrderableInput } from '../utils/homeOrdering';
 import { isIndicLanguage } from '../utils/i18n';
 import type { EmployeeCategory, Language, ShopCategory, UserAccount } from '../types';
 
@@ -113,6 +114,12 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
       labelHi: c.nameHi,
       labelEn: c.nameEn,
       group: 'shop' as const,
+      homeOrderInput: {
+        kind: 'shop' as const,
+        id: c.id,
+        textHi: `${c.nameHi} ${c.sampleDescriptionHi || ''}`,
+        textEn: `${c.nameEn} ${c.sampleDescriptionEn || ''}`,
+      } as HomeOrderableInput,
     }));
     const otherList = NON_SHOP_ENTRIES.map((n) => ({
       key: n.key,
@@ -121,8 +128,21 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
       labelHi: n.labelHi,
       labelEn: n.labelEn,
       group: n.group,
+      homeOrderInput: {
+        kind: n.group === 'vehicle' ? ('vehicle' as const) : ('service' as const),
+        id:
+          n.group === 'vehicle'
+            ? n.key === 'veh_rider'
+              ? 'home_rider'
+              : 'home_delivery_partner'
+            : n.empCat,
+        textHi: n.labelHi,
+        textEn: n.labelEn,
+      } as HomeOrderableInput,
     }));
-    return [...shopsList, ...otherList];
+    return [...shopsList, ...otherList].sort((a, b) =>
+      compareHomeOrderRank(a.homeOrderInput, b.homeOrderInput)
+    );
   }, [shopCats]);
 
   const [selectedKey, setSelectedKey] = useState('shop:kirana');
@@ -272,9 +292,7 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
           </div>
           <div>
             <h2 className="text-lg font-bold text-slate-900">
-              {isHi
-                ? 'दुकानदार या कर्मचारी का अकाउंट बनाएं'
-                : 'Create Shopkeeper or Employee Account'}
+              {isHi ? 'दुकान जोड़ें' : 'Add Shop'}
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
               {isHi
@@ -294,8 +312,8 @@ export const BecomeEmployeeCard: React.FC<BecomeEmployeeCardProps> = ({
               ? 'बंद करें'
               : 'Close Form'
             : isHi
-            ? 'दुकानदार / कर्मचारी बनें'
-            : 'Become Shopkeeper / Employee'}
+            ? 'दुकान जोड़ें'
+            : 'Add Shop'}
         </button>
       </div>
 

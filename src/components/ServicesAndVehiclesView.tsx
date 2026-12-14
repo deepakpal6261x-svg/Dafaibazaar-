@@ -46,6 +46,7 @@ import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
 import { isIndicLanguage, t } from '../utils/i18n';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
 interface ServicesAndVehiclesViewProps {
@@ -337,6 +338,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 }) => {
   const isHi = isIndicLanguage(lang);
   const isBho = lang === 'bho';
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const allowedCats = mode === 'services' ? SERVICE_CATS : VEHICLE_CATS;
 
   const [openedServiceCat, setOpenedServiceCat] = useState<EmployeeCategory | null>(
@@ -732,22 +734,24 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    isBho
-                      ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
-                      : isHi
-                      ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
-                      : `${prov.name}, ${roleLabel} in ${prov.address.village}, ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      isBho
+                        ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
+                        : isHi
+                        ? `${prov.name}, ${roleLabel}, ${prov.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
+                        : `${prov.name}, ${roleLabel} in ${prov.address.village}, ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
@@ -1142,22 +1146,24 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              onSpeak(
-                isBho
-                  ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
-                  : isHi
-                  ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
-                  : `${selectedProvider.name}, ${roleLabel} in ${selectedProvider.address.village}, fee ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
-              )
-            }
-            className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-sm font-semibold text-emerald-900 inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Volume2 className="w-4 h-4" />
-            <span>{t(lang, 'listen')}</span>
-          </button>
+          {!isNativeApp && (
+            <button
+              type="button"
+              onClick={() =>
+                onSpeak(
+                  isBho
+                    ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपया ${unitLabel.hi}।`
+                    : isHi
+                    ? `${selectedProvider.name}, ${roleLabel}, स्थान ${selectedProvider.address.village}, शुल्क ${sp?.rateAmount || 100} रुपये ${unitLabel.hi}।`
+                    : `${selectedProvider.name}, ${roleLabel} in ${selectedProvider.address.village}, fee ${sp?.rateAmount || 100} rupees ${unitLabel.en}`
+                )
+              }
+              className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-300 hover:border-emerald-700 text-sm font-semibold text-emerald-900 inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>{t(lang, 'listen')}</span>
+            </button>
+          )}
         </div>
 
         <section className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
@@ -1511,28 +1517,30 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 <div className="text-xs font-semibold text-emerald-800">{groupLabel}</div>
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{subLabel}</h1>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    count > 0
-                      ? isBho
-                        ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़ल बाड़ें।`
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      count > 0
+                        ? isBho
+                          ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़ल बाड़ें।`
+                          : isHi
+                          ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़े हैं।`
+                          : `${count} providers available in ${groupLabel} — ${subLabel}.`
+                        : isBho
+                        ? `${groupLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
                         : isHi
-                        ? `${groupLabel} के ${subLabel} में अभी ${count} कर्मचारी जुड़े हैं।`
-                        : `${count} providers available in ${groupLabel} — ${subLabel}.`
-                      : isBho
-                      ? `${groupLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
-                      : isHi
-                      ? `${groupLabel} के ${subLabel} में अभी कोई कर्मचारी जुड़ा नहीं है।`
-                      : `No provider has joined in ${groupLabel} — ${subLabel} yet.`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+                        ? `${groupLabel} के ${subLabel} में अभी कोई कर्मचारी जुड़ा नहीं है।`
+                        : `No provider has joined in ${groupLabel} — ${subLabel} yet.`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1657,22 +1665,24 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     : 'Tap any vehicle photo to see available registered workers inside'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    isBho
-                      ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelBho).join(', ')} उपलब्ध बा।`
-                      : isHi
-                      ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelHi).join(', ')} विकल्प उपलब्ध हैं।`
-                      : `${groupLabel} includes ${openedVehicleGroupMeta.vehicles.map((v) => v.labelEn).join(', ')}.`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      isBho
+                        ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelBho).join(', ')} उपलब्ध बा।`
+                        : isHi
+                        ? `${groupLabel} में ${openedVehicleGroupMeta.vehicles.map((v) => v.labelHi).join(', ')} विकल्प उपलब्ध हैं।`
+                        : `${groupLabel} includes ${openedVehicleGroupMeta.vehicles.map((v) => v.labelEn).join(', ')}.`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1839,28 +1849,30 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 <div className="text-xs font-semibold text-emerald-800">{parentLabel}</div>
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{subLabel}</h1>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    count > 0
-                      ? isBho
-                        ? `${parentLabel} के ${subLabel} में अभी ${count} लोग जुड़ल बाड़ें।`
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      count > 0
+                        ? isBho
+                          ? `${parentLabel} के ${subLabel} में अभी ${count} लोग जुड़ल बाड़ें।`
+                          : isHi
+                          ? `${parentLabel} के ${subLabel} में अभी ${count} सेवा प्रदाता जुड़े हैं।`
+                          : `${count} providers available in ${parentLabel} — ${subLabel}.`
+                        : isBho
+                        ? `${parentLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
                         : isHi
-                        ? `${parentLabel} के ${subLabel} में अभी ${count} सेवा प्रदाता जुड़े हैं।`
-                        : `${count} providers available in ${parentLabel} — ${subLabel}.`
-                      : isBho
-                      ? `${parentLabel} के ${subLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
-                      : isHi
-                      ? `${parentLabel} के ${subLabel} में अभी कोई कर्मचारी या शिक्षक जुड़ा नहीं है।`
-                      : `No provider has joined in ${parentLabel} — ${subLabel} yet.`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+                        ? `${parentLabel} के ${subLabel} में अभी कोई कर्मचारी या शिक्षक जुड़ा नहीं है।`
+                        : `No provider has joined in ${parentLabel} — ${subLabel} yet.`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1971,34 +1983,36 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
             <div className="flex items-center gap-3">
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{catLabel}</h1>
-              <button
-                type="button"
-                onClick={() =>
-                  onSpeak(
-                    openedServiceVisualSubs
-                      ? isBho
-                        ? `${catLabel} में नीचे दिहल विकल्प में से एगो चुनीं: ${openedServiceVisualSubs.map((s) => s.labelBho).join(', ')}।`
+              {!isNativeApp && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSpeak(
+                      openedServiceVisualSubs
+                        ? isBho
+                          ? `${catLabel} में नीचे दिहल विकल्प में से एगो चुनीं: ${openedServiceVisualSubs.map((s) => s.labelBho).join(', ')}।`
+                          : isHi
+                          ? `${catLabel} में नीचे दिए गए विकल्पों में से चुनें: ${openedServiceVisualSubs.map((s) => s.labelHi).join(', ')}।`
+                          : `Choose an option inside ${catLabel}: ${openedServiceVisualSubs.map((s) => s.labelEn).join(', ')}.`
+                        : allInCatCount > 0
+                        ? isBho
+                          ? `${catLabel} में अभी ${allInCatCount} कर्मचारी जुड़ल बाड़ें।`
+                          : isHi
+                          ? `${catLabel} में अभी ${allInCatCount} सेवा प्रदाता जुड़े हैं।`
+                          : `${allInCatCount} providers available in ${catLabel}.`
+                        : isBho
+                        ? `${catLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
                         : isHi
-                        ? `${catLabel} में नीचे दिए गए विकल्पों में से चुनें: ${openedServiceVisualSubs.map((s) => s.labelHi).join(', ')}।`
-                        : `Choose an option inside ${catLabel}: ${openedServiceVisualSubs.map((s) => s.labelEn).join(', ')}.`
-                      : allInCatCount > 0
-                      ? isBho
-                        ? `${catLabel} में अभी ${allInCatCount} कर्मचारी जुड़ल बाड़ें।`
-                        : isHi
-                        ? `${catLabel} में अभी ${allInCatCount} सेवा प्रदाता जुड़े हैं।`
-                        : `${allInCatCount} providers available in ${catLabel}.`
-                      : isBho
-                      ? `${catLabel} में अभी कौनो कर्मचारी जुड़ल नइखे।`
-                      : isHi
-                      ? `${catLabel} में अभी कोई सेवा प्रदाता जुड़ा नहीं है।`
-                      : `No provider has joined in ${catLabel} yet.`
-                  )
-                }
-                aria-label={t(lang, 'listen')}
-                className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+                        ? `${catLabel} में अभी कोई सेवा प्रदाता जुड़ा नहीं है।`
+                        : `No provider has joined in ${catLabel} yet.`
+                    )
+                  }
+                  aria-label={t(lang, 'listen')}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 hover:border-emerald-700 flex items-center justify-center text-emerald-800 cursor-pointer shrink-0"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 

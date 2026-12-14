@@ -34,6 +34,7 @@ import {
   matchIndianStateKey,
   reverseGeocodeFree,
 } from '../utils/geo';
+import { compareHomeOrderRank, type HomeOrderableInput } from '../utils/homeOrdering';
 import { isIndicLanguage } from '../utils/i18n';
 import type { EmployeeCategory, Language, ShopCategory, UserAccount } from '../types';
 
@@ -152,7 +153,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     });
   }, [categories]);
 
-  // Unified 33-option list: 1..24 Shop Categories + 25..33 Services / Rider / Delivery
+  // Unified option list sorted in the EXACT same 1 -> 6 sequence as Home Screen
   const all33Options = useMemo(() => {
     const shopItems = shopCats.map((c) => ({
       key: `shop:${c.id}`,
@@ -161,6 +162,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       labelHi: c.nameHi,
       labelEn: c.nameEn,
       group: 'shop' as const,
+      homeOrderInput: {
+        kind: 'shop' as const,
+        id: c.id,
+        textHi: `${c.nameHi} ${c.sampleDescriptionHi || ''}`,
+        textEn: `${c.nameEn} ${c.sampleDescriptionEn || ''}`,
+      } as HomeOrderableInput,
     }));
     const otherItems = NON_SHOP_33_ENTRIES.map((n) => ({
       key: n.key,
@@ -169,8 +176,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       labelHi: n.labelHi,
       labelEn: n.labelEn,
       group: n.group,
+      homeOrderInput: {
+        kind: n.group === 'vehicle' ? ('vehicle' as const) : ('service' as const),
+        id:
+          n.group === 'vehicle'
+            ? n.key === 'veh_rider'
+              ? 'home_rider'
+              : 'home_delivery_partner'
+            : n.empCat,
+        textHi: n.labelHi,
+        textEn: n.labelEn,
+      } as HomeOrderableInput,
     }));
-    return [...shopItems, ...otherItems];
+    return [...shopItems, ...otherItems].sort((a, b) =>
+      compareHomeOrderRank(a.homeOrderInput, b.homeOrderInput)
+    );
   }, [shopCats]);
 
   const [selectedChoiceKey, setSelectedChoiceKey] = useState<string>('shop:kirana');
@@ -465,8 +485,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         ? 'ग्राहक का अकाउंट बनाएं'
         : 'Create Customer Account'
       : isHi
-      ? 'कर्मचारी का अकाउंट बनाएं'
-      : 'Create Employee Account';
+      ? 'दुकान जोड़ें'
+      : 'Add Shop';
 
   return (
     <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-white flex flex-col overflow-hidden">
@@ -1188,8 +1208,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? 'ग्राहक अकाउंट बनाएं (₹0 मुफ्त)'
                 : 'Create Customer Account (₹0 Free)'
               : isHi
-              ? 'कर्मचारी / दुकानदार अकाउंट बनाएं'
-              : 'Create Employee / Shopkeeper Account'}
+              ? 'दुकान जोड़ें'
+              : 'Add Shop'}
           </button>
 
           {mode === 'login' && (

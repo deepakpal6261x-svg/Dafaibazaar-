@@ -17,6 +17,7 @@ import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { DEFAULT_INDIA_CENTER, DISTRICT_COORDS, type GeoPoint } from '../utils/geo';
 import { FreeOsmMap } from './FreeOsmMap';
 import { isIndicLanguage, t } from '../utils/i18n';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import type { Language } from '../types';
 
 interface ActionToolbarProps {
@@ -70,6 +71,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
 }) => {
   const isHi = isIndicLanguage(lang);
   const isOnline = useOnlineStatus();
+  const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [selectedState, setSelectedState] = useState(Object.keys(INDIA_STATES_DISTRICTS)[0]);
   const [customVillage, setCustomVillage] = useState('');
@@ -164,18 +166,20 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
               <span>{isListening ? t(lang, 'stopListening') : t(lang, 'voiceSearch')}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={isSpeaking ? onStopSpeaking : onSpeakSummary}
-              className={`min-h-[48px] px-3.5 py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none ${
-                isSpeaking
-                  ? 'bg-emerald-800 text-white border-emerald-800'
-                  : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-700'
-              }`}
-            >
-              {isSpeaking ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
-              <span>{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
-            </button>
+            {!isNativeApp && (
+              <button
+                type="button"
+                onClick={isSpeaking ? onStopSpeaking : onSpeakSummary}
+                className={`min-h-[48px] px-3.5 py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none ${
+                  isSpeaking
+                    ? 'bg-emerald-800 text-white border-emerald-800'
+                    : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-700'
+                }`}
+              >
+                {isSpeaking ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
+                <span>{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
+              </button>
+            )}
 
             <button
               type="submit"
