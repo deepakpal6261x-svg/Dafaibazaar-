@@ -478,12 +478,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const screenTitle =
     mode === 'login'
       ? isHi
-        ? 'पहले से अकाउंट है — लॉगिन करें'
-        : 'Already Have an Account — Login'
+        ? 'पहले से जुड़े हैं — लॉगिन करें'
+        : 'Already Joined — Login'
       : role === 'customer'
       ? isHi
-        ? 'ग्राहक का अकाउंट बनाएं'
-        : 'Create Customer Account'
+        ? 'ग्राहक जोड़ें'
+        : 'Add Customer'
       : isHi
       ? 'दुकान जोड़ें'
       : 'Add Shop';
@@ -1205,8 +1205,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : 'Login'
               : role === 'customer'
               ? isHi
-                ? 'ग्राहक अकाउंट बनाएं (₹0 मुफ्त)'
-                : 'Create Customer Account (₹0 Free)'
+                ? 'ग्राहक जोड़ें (₹0 मुफ्त)'
+                : 'Add Customer (₹0 Free)'
               : isHi
               ? 'दुकान जोड़ें'
               : 'Add Shop'}

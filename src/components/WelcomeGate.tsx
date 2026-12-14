@@ -133,10 +133,10 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="text-lg sm:text-xl font-bold leading-snug">
                   {isBho
-                    ? 'ग्राहक का अकाउंट बनाएं'
+                    ? 'ग्राहक जोड़ें'
                     : isHi
-                    ? 'ग्राहक का अकाउंट बनाएं'
-                    : 'Create Customer Account'}
+                    ? 'ग्राहक जोड़ें'
+                    : 'Add Customer'}
                 </div>
                 <div className="text-xs sm:text-sm text-emerald-100 mt-0.5">
                   {isBho
@@ -187,10 +187,10 @@ export const WelcomeGate: React.FC<WelcomeGateProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="text-lg sm:text-xl font-bold leading-snug text-slate-900">
                   {isBho
-                    ? 'पहले से अकाउंट है'
+                    ? 'पहले से जुड़े हैं'
                     : isHi
-                    ? 'पहले से अकाउंट है'
-                    : 'Already Have an Account'}
+                    ? 'पहले से जुड़े हैं'
+                    : 'Already Joined'}
                 </div>
                 <div className="text-xs sm:text-sm text-slate-600 mt-0.5">
                   {isBho

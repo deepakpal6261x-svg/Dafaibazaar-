@@ -623,15 +623,15 @@ export default function App() {
   const handleSpeakWelcomeGate = () => {
     if (lang === 'bho') {
       speak(
-        `दफाई बाज़ार में स्वागत बा। आगे बढ़े खातिर चुनीं: ग्राहक का अकाउंट बनाएं, दुकान जोड़ें, भा पहले से अकाउंट है।`
+        `दफाई बाज़ार में स्वागत बा। आगे बढ़े खातिर चुनीं: ग्राहक जोड़ें, दुकान जोड़ें, भा पहले से जुड़े हैं।`
       );
     } else if (isIndicLanguage(lang)) {
       speak(
-        `दफाई बाज़ार में आपका स्वागत है। आगे बढ़ने के लिए चुनें: ग्राहक का अकाउंट बनाएं, दुकान जोड़ें, या पहले से अकाउंट है।`
+        `दफाई बाज़ार में आपका स्वागत है। आगे बढ़ने के लिए चुनें: ग्राहक जोड़ें, दुकान जोड़ें, या पहले से जुड़े हैं।`
       );
     } else {
       speak(
-        `Welcome to DafaiBazaar. Choose an option to continue: Create Customer Account, Add Shop, or Already Have an Account.`
+        `Welcome to DafaiBazaar. Choose an option to continue: Add Customer, Add Shop, or Already Joined.`
       );
     }
   };
