@@ -784,7 +784,9 @@ export default function App() {
           favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
           onOpenFavorites={() => setShowFavoritesModal(true)}
           unreadNotificationsCount={unreadNotificationsCount}
-          onOpenNotifications={() => setShowNotificationsModal(true)}
+          onOpenNotifications={
+            activeTab === 'market' ? undefined : () => setShowNotificationsModal(true)
+          }
         />
       )}
 
@@ -828,6 +830,7 @@ export default function App() {
             shops={shops}
             providers={providers}
             products={products}
+            providerProducts={providerProducts}
             selectedCategoryId={selectedCategoryId}
             onSelectCategory={setSelectedCategoryId}
             onOpenHomeServiceCategory={(catId) => {

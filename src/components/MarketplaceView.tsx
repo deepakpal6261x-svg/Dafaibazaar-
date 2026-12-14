@@ -14,6 +14,7 @@ import {
   Phone,
   Plus,
   ShoppingBag,
+  Store,
   Ticket,
   Volume2,
   X,
@@ -156,6 +157,7 @@ interface MarketplaceViewProps {
   shops: UserAccount[];
   providers: UserAccount[];
   products: Product[];
+  providerProducts?: Product[];
   selectedCategoryId: string | null;
   onSelectCategory: (catId: string | null) => void;
   onOpenHomeServiceCategory: (catId: EmployeeCategory) => void;
@@ -189,6 +191,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   shops,
   providers,
   products,
+  providerProducts = [],
   selectedCategoryId,
   onSelectCategory,
   onOpenHomeServiceCategory,
@@ -221,6 +224,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const [selectedShopSubId, setSelectedShopSubId] = useState<string | null>(null);
   const [selectedShopId, setSelectedShopId] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [showAllVillageLiveView, setShowAllVillageLiveView] = useState(false);
   const [failedImgIds, setFailedImgIds] = useState<Record<string, boolean>>({});
   const [tokenModalTarget, setTokenModalTarget] = useState<{
     shop: UserAccount;
@@ -298,6 +302,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     setSelectedShopSubId(null);
     setSelectedShopId(null);
     setSelectedProduct(null);
+    if (selectedCategoryId) {
+      setShowAllVillageLiveView(false);
+    }
   }, [selectedCategoryId]);
 
   useBackHandler(
@@ -317,6 +324,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   useBackHandler(
     Boolean(selectedCategoryId),
     () => onSelectCategory(null),
+    BACK_PRIORITY.CATEGORY
+  );
+  useBackHandler(
+    showAllVillageLiveView,
+    () => setShowAllVillageLiveView(false),
     BACK_PRIORITY.CATEGORY
   );
   useBackHandler(
@@ -708,6 +720,39 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     | { kind: 'service'; id: string; textHi: string; textEn: string; role: (typeof EMPLOYEE_ROLES)[number] }
     | { kind: 'vehicle'; id: string; textHi: string; textEn: string; vc: HomeVehicleCardMeta };
 
+  // Unfiltered full Home Screen ordering (strict 1->6 sequence) used for Village Live Services directory
+  const allOrderedHomeCards = useMemo<UnifiedHomeCard[]>(() => {
+    const allServiceRoles = HOME_SERVICE_CATEGORY_IDS.map((id) =>
+      EMPLOYEE_ROLES.find((r) => r.id === id)
+    ).filter(Boolean) as typeof EMPLOYEE_ROLES;
+
+    const combined: UnifiedHomeCard[] = [
+      ...uniqueCategories.map((cat) => ({
+        kind: 'shop' as const,
+        id: cat.id,
+        textHi: `${cat.nameHi} ${cat.sampleDescriptionHi}`,
+        textEn: `${cat.nameEn} ${cat.sampleDescriptionEn}`,
+        cat,
+      })),
+      ...allServiceRoles.map((role) => ({
+        kind: 'service' as const,
+        id: role.id,
+        textHi: `${role.labelHi} ${role.shortDescHi}`,
+        textEn: `${role.labelEn} ${role.shortDescEn}`,
+        role,
+      })),
+      ...HOME_VEHICLE_CARDS.map((vc) => ({
+        kind: 'vehicle' as const,
+        id: vc.id,
+        textHi: `${vc.labelHi} ${vc.descHi}`,
+        textEn: `${vc.labelEn} ${vc.descEn}`,
+        vc,
+      })),
+    ];
+
+    return combined.sort((a, b) => compareHomeOrderRank(a, b));
+  }, [uniqueCategories]);
+
   // Unified Home Page ordering strictly following sequence 1 -> 6:
   // 1) Food/Drinks/Kirana -> 2) Clothes/Footwear -> 3) Medical/Doctor
   // -> 4) Mobile/Mistri/Labour/Books -> 5) Vehicles/Delivery/Rider -> 6) All remaining
@@ -738,6 +783,152 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
     return combined.sort((a, b) => compareHomeOrderRank(a, b));
   }, [filteredCategories, homeServiceCards, homeVehicleCards]);
+
+  // All truly joined & live shops, services, and vehicles in strict Home Screen order (zero unjoined/empty items)
+  const villageLiveDirectory = useMemo(() => {
+    type LiveEntry = {
+      account: UserAccount;
+      serialNumber: number;
+      fallbackPhoto?: string;
+    };
+    type LiveSection = {
+      key: string;
+      sectionOrder: number;
+      kind: 'shop' | 'service' | 'vehicle';
+      titleHi: string;
+      titleEn: string;
+      items: LiveEntry[];
+    };
+
+    const sortNearest = (list: UserAccount[]) =>
+      [...list].sort((a, b) => {
+        const ptA = resolveAddressPoint(a.address);
+        const ptB = resolveAddressPoint(b.address);
+        const dA = ptA ? haversineDistanceKm(userPoint, ptA) : 9999;
+        const dB = ptB ? haversineDistanceKm(userPoint, ptB) : 9999;
+        return dA - dB;
+      });
+
+    const isActiveAccount = (acc: UserAccount) =>
+      acc && acc.status !== 'blocked' && acc.status !== 'suspended';
+
+    const activeShops = shops.filter(isActiveAccount);
+    const activeProviders = providers.filter(isActiveAccount);
+
+    const seenIds = new Set<string>();
+    const sections: LiveSection[] = [];
+    const previewAccounts: { account: UserAccount; fallbackPhoto?: string }[] = [];
+    let serialCounter = 0;
+    let liveShopsCount = 0;
+    let liveServicesVehiclesCount = 0;
+
+    const pushSection = (
+      key: string,
+      kind: 'shop' | 'service' | 'vehicle',
+      titleHi: string,
+      titleEn: string,
+      matchedAccounts: UserAccount[],
+      fallbackPhoto?: string
+    ) => {
+      const uniqueMatched = sortNearest(
+        matchedAccounts.filter((acc) => {
+          if (seenIds.has(acc.id)) return false;
+          seenIds.add(acc.id);
+          return true;
+        })
+      );
+      if (uniqueMatched.length === 0) return;
+
+      const items: LiveEntry[] = uniqueMatched.map((account) => {
+        serialCounter += 1;
+        const isShopAcc =
+          account.employeeCategory === 'shopkeeper' || Boolean(account.shopProfile);
+        if (isShopAcc) {
+          liveShopsCount += 1;
+        } else {
+          liveServicesVehiclesCount += 1;
+        }
+        if (previewAccounts.length < 4) {
+          previewAccounts.push({ account, fallbackPhoto });
+        }
+        return { account, serialNumber: serialCounter, fallbackPhoto };
+      });
+
+      sections.push({
+        key,
+        sectionOrder: sections.length + 1,
+        kind,
+        titleHi,
+        titleEn,
+        items,
+      });
+    };
+
+    for (const card of allOrderedHomeCards) {
+      if (card.kind === 'shop') {
+        const matched = activeShops.filter((s) => s.shopProfile?.categoryId === card.cat.id);
+        pushSection(
+          `live_shop_${card.cat.id}`,
+          'shop',
+          card.cat.nameHi,
+          card.cat.nameEn,
+          matched,
+          card.cat.sampleImage
+        );
+      } else if (card.kind === 'service') {
+        const matched = activeProviders.filter((p) => p.employeeCategory === card.role.id);
+        pushSection(
+          `live_svc_${card.role.id}`,
+          'service',
+          card.role.labelHi,
+          card.role.labelEn,
+          matched,
+          EMPLOYEE_ROLE_PHOTOS[card.role.id]
+        );
+      } else {
+        const matched = activeProviders.filter(card.vc.countFilter);
+        pushSection(
+          `live_veh_${card.vc.id}`,
+          'vehicle',
+          card.vc.labelHi,
+          card.vc.labelEn,
+          matched,
+          card.vc.photo
+        );
+      }
+    }
+
+    // Include any remaining joined live shops/providers (e.g. custom categories) so none are ever missed
+    const remainingShops = activeShops.filter((s) => !seenIds.has(s.id));
+    if (remainingShops.length > 0) {
+      pushSection(
+        'live_shop_other',
+        'shop',
+        'अन्य जुड़ी दुकानें',
+        'Other Live Shops',
+        remainingShops
+      );
+    }
+
+    const remainingProviders = activeProviders.filter((p) => !seenIds.has(p.id));
+    if (remainingProviders.length > 0) {
+      pushSection(
+        'live_provider_other',
+        'service',
+        'अन्य जुड़ी सेवाएं व वाहन',
+        'Other Live Services & Vehicles',
+        remainingProviders
+      );
+    }
+
+    return {
+      sections,
+      totalLiveCount: serialCounter,
+      liveShopsCount,
+      liveServicesVehiclesCount,
+      previewAccounts,
+    };
+  }, [allOrderedHomeCards, shops, providers, userPoint]);
 
   const categoryByIdMap = useMemo(() => {
     const map = new Map<string, ShopCategory>();
@@ -865,19 +1056,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   const getCartQty = (productId: string) => cart.find((c) => c.product.id === productId)?.qty || 0;
 
   const selectedShop = useMemo(
-    () => (selectedShopId ? shops.find((s) => s.id === selectedShopId) || null : null),
-    [shops, selectedShopId]
+    () =>
+      selectedShopId
+        ? shops.find((s) => s.id === selectedShopId) ||
+          providers.find((p) => p.id === selectedShopId) ||
+          null
+        : null,
+    [shops, providers, selectedShopId]
   );
-
-  const homeNearestShops = useMemo(() => {
-    return [...shops].sort((a, b) => {
-      const ptA = resolveAddressPoint(a.address);
-      const ptB = resolveAddressPoint(b.address);
-      const dA = ptA ? haversineDistanceKm(userPoint, ptA) : 9999;
-      const dB = ptB ? haversineDistanceKm(userPoint, ptB) : 9999;
-      return dA - dB;
-    });
-  }, [shops, userPoint]);
 
   const handleOpenShopFromIcon = (shop: UserAccount) => {
     setSelectedShopId(shop.id);
@@ -1242,10 +1428,27 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   // --- VIEW C: INSIDE A SPECIFIC SHOP (Immediate Contact Details, In-App Chat Icon & Single-Button Items) ---
   if (selectedShop) {
-    const shopProds = products.filter((p) => p.shopkeeperId === selectedShop.id);
+    const shopProds = (() => {
+      const byId = new Map<string, Product>();
+      for (const p of products) {
+        if (p.shopkeeperId === selectedShop.id) byId.set(p.id, p);
+      }
+      for (const p of providerProducts) {
+        if (p.shopkeeperId === selectedShop.id && !byId.has(p.id)) byId.set(p.id, p);
+      }
+      return Array.from(byId.values());
+    })();
     const shopPt = resolveAddressPoint(selectedShop.address);
     const distanceKm = shopPt ? haversineDistanceKm(userPoint, shopPt) : null;
-    const shopDisplayName = selectedShop.shopProfile?.shopName || selectedShop.name;
+    const isShopAccount =
+      selectedShop.employeeCategory === 'shopkeeper' || Boolean(selectedShop.shopProfile);
+    const isShopOrProviderOpen = isShopAccount
+      ? selectedShop.shopProfile?.isOpen !== false
+      : selectedShop.serviceProfile?.availability !== 'busy';
+    const shopDisplayName =
+      selectedShop.shopProfile?.shopName ||
+      selectedShop.serviceProfile?.serviceTitle ||
+      selectedShop.name;
     const primaryShopPhoto = selectedShop.shopProfile?.shopPhoto || selectedShop.photo;
     const shopPhone = formatCustomerPhone(selectedShop, isHi);
     const tokKind = getShopTokenKind(selectedShop);
@@ -1262,7 +1465,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span>
-              {selectedShopSubMeta
+              {showAllVillageLiveView
+                ? isHi
+                  ? 'वापस जाएं (लाइव सेवाएं)'
+                  : 'Go Back (Live Services)'
+                : selectedShopSubMeta
                 ? isHi
                   ? `वापस जाएं (${selectedShopSubMeta.labelHi})`
                   : `Go Back (${selectedShopSubMeta.labelEn})`
@@ -1332,24 +1539,38 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </h1>
                   <span
                     className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${
-                      selectedShop.shopProfile?.isOpen !== false
+                      isShopOrProviderOpen
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                         : 'bg-red-50 text-red-700 border-red-200'
                     }`}
                   >
-                    {selectedShop.shopProfile?.isOpen !== false
+                    {isShopAccount
+                      ? isShopOrProviderOpen
+                        ? isHi
+                          ? '● दुकान चालू (On)'
+                          : '● Shop Open (On)'
+                        : isHi
+                        ? '● दुकान अभी बंद (Off) है'
+                        : '● Shop Closed (Off)'
+                      : isShopOrProviderOpen
                       ? isHi
-                        ? '● दुकान चालू (On)'
-                        : '● Shop Open (On)'
+                        ? '● अभी उपलब्ध (On)'
+                        : '● Available (On)'
                       : isHi
-                      ? '● दुकान अभी बंद (Off) है'
-                      : '● Shop Closed (Off)'}
+                      ? '● अभी व्यस्त (Off)'
+                      : '● Busy (Off)'}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
                   <span className="font-semibold text-slate-800">
-                    {isHi ? `दुकानदार: ${selectedShop.name}` : `Owner: ${selectedShop.name}`}
+                    {isShopAccount
+                      ? isHi
+                        ? `दुकानदार: ${selectedShop.name}`
+                        : `Owner: ${selectedShop.name}`
+                      : isHi
+                      ? `सेवा प्रदाता: ${selectedShop.name}`
+                      : `Provider: ${selectedShop.name}`}
                   </span>
                   {selectedShop.shopProfile?.openTime && (
                     <>
@@ -1359,6 +1580,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       </span>
                     </>
                   )}
+                  {!isShopAccount && selectedShop.serviceProfile?.rateAmount ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono font-bold text-emerald-800">
+                        ₹{selectedShop.serviceProfile.rateAmount}
+                      </span>
+                    </>
+                  ) : null}
                 </div>
 
                 {/* Full Address, Mobile Number, WhatsApp Number */}
@@ -2015,6 +2244,115 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     );
   }
 
+  // --- VIEW LIVE: "आपके गाँव के सभी जुड़े सेवा लाइव हैं" (Strictly Home Screen Order, ONLY Joined/Live Items) ---
+  if (showAllVillageLiveView && !selectedCategory) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowAllVillageLiveView(false)}
+              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{isHi ? 'वापस जाएं (होम बाज़ार)' : 'Go Back (Home Market)'}</span>
+            </button>
+
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+              {isHi
+                ? 'आपके गाँव के सभी जुड़े सेवा लाइव हैं'
+                : 'All Joined Village Services Are Live'}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-700 text-white font-bold font-mono tabular-nums">
+                <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                <span>
+                  {isHi
+                    ? `कुल लाइव: ${villageLiveDirectory.totalLiveCount}`
+                    : `Total Live: ${villageLiveDirectory.totalLiveCount}`}
+                </span>
+              </span>
+              {villageLiveDirectory.liveShopsCount > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold font-mono tabular-nums">
+                  {isHi
+                    ? `दुकानें: ${villageLiveDirectory.liveShopsCount}`
+                    : `Shops: ${villageLiveDirectory.liveShopsCount}`}
+                </span>
+              )}
+              {villageLiveDirectory.liveServicesVehiclesCount > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold font-mono tabular-nums">
+                  {isHi
+                    ? `सेवाएं / वाहन: ${villageLiveDirectory.liveServicesVehiclesCount}`
+                    : `Services / Vehicles: ${villageLiveDirectory.liveServicesVehiclesCount}`}
+                </span>
+              )}
+              {villageLiveDirectory.sections.length > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-semibold font-mono tabular-nums">
+                  {isHi
+                    ? `लाइव श्रेणियाँ: ${villageLiveDirectory.sections.length}`
+                    : `Live Categories: ${villageLiveDirectory.sections.length}`}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {villageLiveDirectory.sections.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center space-y-2">
+            <p className="text-base font-bold text-slate-800">
+              {isHi
+                ? 'अभी कोई दुकान, सेवा या वाहन लाइव नहीं जुड़ा है।'
+                : 'No shops, services, or vehicles are live yet.'}
+            </p>
+            <p className="text-xs text-slate-500">
+              {isHi
+                ? 'जैसे ही आपके गाँव की दुकानें, सेवाएं या वाहन जुड़ेंगे, वे यहाँ होम स्क्रीन के क्रम से लाइव दिखेंगे।'
+                : 'As soon as shops, services, or vehicles join, they will appear live here in Home Screen order.'}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-7">
+            {villageLiveDirectory.sections.map((section) => (
+              <section key={section.key} className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg bg-emerald-700 text-white text-xs font-bold font-mono tabular-nums shrink-0">
+                      {isHi ? `क्रम #${section.sectionOrder}` : `#${section.sectionOrder}`}
+                    </span>
+                    <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                      {isHi ? section.titleHi : section.titleEn}
+                    </h2>
+                  </div>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 font-mono tabular-nums shrink-0">
+                    {isHi ? `${section.items.length} लाइव` : `${section.items.length} live`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+                  {section.items.map(({ account, serialNumber, fallbackPhoto }) => (
+                    <CircularShopIconCard
+                      key={account.id}
+                      shop={account}
+                      lang={lang}
+                      serialNumber={serialNumber}
+                      fallbackPhoto={fallbackPhoto}
+                      onSelect={handleOpenShopFromIcon}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+
+        {renderShopBookingModal()}
+        {renderTokenModal()}
+      </div>
+    );
+  }
+
   // --- VIEW A: MAIN MARKETPLACE HOME (DIRECTLY CATEGORIES & OPTIONS — ZERO BANNERS / PROMO POSTERS) ---
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-10">
@@ -2145,27 +2483,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </section>
       )}
 
-      {/* Unified Circular Shop Icons Grid on Home Screen — identical inside every Category */}
-      {!searchQuery.trim() && homeNearestShops.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-              {isHi ? `दुकानें (${homeNearestShops.length})` : `Shops (${homeNearestShops.length})`}
-            </h2>
-          </div>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-            {homeNearestShops.map((shop) => (
-              <CircularShopIconCard
-                key={shop.id}
-                shop={shop}
-                lang={lang}
-                onSelect={handleOpenShopFromIcon}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
       {/* Home Screen Categories, Shops, Services & Vehicles in Strict 1-to-6 Order */}
       <section id="dukan-categories-section" className="space-y-5">
         <div>
@@ -2174,6 +2491,96 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+          {/* Village Live Services Category Card — shows exact live count & ordered live-only directory */}
+          {!searchQuery.trim() && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllVillageLiveView(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="group rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
+            >
+              <div className="aspect-4/3 w-full overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-100/70 border-b border-emerald-100 p-3 flex flex-col items-center justify-center gap-2.5">
+                {villageLiveDirectory.previewAccounts.length > 0 ? (
+                  <div className="flex items-center justify-center -space-x-2">
+                    {villageLiveDirectory.previewAccounts.map(({ account, fallbackPhoto }) => {
+                      const thumb =
+                        account.shopProfile?.shopPhoto || account.photo || fallbackPhoto;
+                      const label =
+                        account.shopProfile?.shopName ||
+                        account.serviceProfile?.serviceTitle ||
+                        account.name;
+                      return (
+                        <div
+                          key={account.id}
+                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-white bg-emerald-100 ring-2 ring-emerald-600/40 flex items-center justify-center shrink-0"
+                        >
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={label}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span className="text-base font-bold text-emerald-800">
+                              {label.slice(0, 1) || 'द'}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="w-14 h-14 rounded-full bg-emerald-100 border-2 border-emerald-600/60 flex items-center justify-center">
+                    <Store className="w-7 h-7 text-emerald-700" />
+                  </div>
+                )}
+
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-700 text-white text-xs sm:text-sm font-bold font-mono tabular-nums shadow-xs">
+                  <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                  <span>
+                    {isHi
+                      ? `कुल ${villageLiveDirectory.totalLiveCount} लाइव`
+                      : `${villageLiveDirectory.totalLiveCount} Live`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-emerald-950 group-hover:text-emerald-800 transition-colors leading-snug">
+                    {isHi
+                      ? 'आपके गाँव के सभी जुड़े सेवा लाइव हैं'
+                      : 'All Joined Village Services Are Live'}
+                  </h3>
+                  <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                    {isHi
+                      ? `कुल लाइव दुकानें/सेवाएं: ${villageLiveDirectory.totalLiveCount}`
+                      : `Total live shops/services: ${villageLiveDirectory.totalLiveCount}`}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1 line-clamp-2">
+                    {isHi
+                      ? `दुकानें: ${villageLiveDirectory.liveShopsCount} · सेवाएं/वाहन: ${villageLiveDirectory.liveServicesVehiclesCount} · केवल जुड़े लाइव क्रम से देखें`
+                      : `Shops: ${villageLiveDirectory.liveShopsCount} · Services/Vehicles: ${villageLiveDirectory.liveServicesVehiclesCount} · View joined live in order`}
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-mono tabular-nums">
+                    {isHi
+                      ? `${villageLiveDirectory.sections.length} श्रेणियाँ लाइव`
+                      : `${villageLiveDirectory.sections.length} categories live`}
+                  </span>
+                  <span className="font-semibold text-emerald-700">
+                    {t(lang, 'explore')} →
+                  </span>
+                </div>
+              </div>
+            </button>
+          )}
+
           {orderedHomeCards.map((card) => {
             if (card.kind === 'shop') {
               const { cat } = card;

@@ -8,6 +8,7 @@ interface CircularShopIconCardProps {
   onSelect: (shop: UserAccount) => void;
   fallbackPhoto?: string;
   subtitle?: string;
+  serialNumber?: number;
 }
 
 /**
@@ -20,6 +21,7 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
   onSelect,
   fallbackPhoto,
   subtitle,
+  serialNumber,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [imgFailed, setImgFailed] = useState(false);
@@ -41,8 +43,13 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
     <button
       type="button"
       onClick={() => onSelect(shop)}
-      className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
+      className="relative group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
     >
+      {typeof serialNumber === 'number' && (
+        <span className="absolute top-2 left-2 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">
+          {serialNumber}
+        </span>
+      )}
       <div className="relative shrink-0">
         <div
           className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-[3px] shadow-xs transition-transform duration-150 group-hover:scale-[1.03] flex items-center justify-center ${
