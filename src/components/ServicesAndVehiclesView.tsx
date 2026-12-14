@@ -48,6 +48,7 @@ import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/custome
 import { isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
+import { type BookingPopupData } from './BookingTopBannerPopup';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
 interface ServicesAndVehiclesViewProps {
@@ -66,7 +67,7 @@ interface ServicesAndVehiclesViewProps {
   cameFromHome?: boolean;
   searchQuery?: string;
   onOpenAuth: () => void;
-  onBookingCreated: () => void;
+  onBookingCreated: (popupData?: BookingPopupData) => void;
   onSpeak: (text: string) => void;
   onBackToHome?: () => void;
   serviceRegisteredCounts?: Record<string, number>;
@@ -692,7 +693,9 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         paymentMethod === 'upi_on_delivery' && cleanBookingUtr
           ? [notes.trim(), `UTR: ${cleanBookingUtr}`].filter(Boolean).join(' | ')
           : notes;
-      const res = await apiRequest<{ booking: { bookingNo: string } }>('/api/bookings', {
+      const res = await apiRequest<{
+        booking: { bookingNo: string; quotedFee?: number; createdAt?: string };
+      }>('/api/bookings', {
         method: 'POST',
         body: {
           providerId: bookingProvider.id,
@@ -702,6 +705,30 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           paymentMethod,
         },
       });
+      const provPhone = formatCustomerPhone(bookingProvider, isHi);
+      const popupPayload: BookingPopupData = {
+        bookingNo: res.booking.bookingNo,
+        providerName: bookingProvider.name,
+        shopOrServiceName:
+          bookingProvider.serviceProfile?.serviceTitle ||
+          bookingProvider.shopProfile?.shopName ||
+          bookingProvider.name,
+        serviceSummary,
+        scheduledDate,
+        quotedFee: res.booking.quotedFee ?? bookingProvider.serviceProfile?.rateAmount ?? 100,
+        paymentMethod,
+        notes: combinedNotes,
+        providerMobile:
+          bookingProvider.contactEnabled !== false && provPhone.hasPhone
+            ? provPhone.display
+            : undefined,
+        providerWhatsapp:
+          bookingProvider.contactEnabled !== false && provPhone.hasWhatsapp
+            ? provPhone.whatsappDisplay
+            : undefined,
+        providerAddress: formatFullCustomerAddress(bookingProvider.address, isHi),
+        createdAt: res.booking.createdAt,
+      };
       setBookingDone(
         isBho
           ? `बुकिंग हो गइल! बुकिंग नंबर: ${res.booking.bookingNo} — "ऑर्डर" में स्थिति देखीं।`
@@ -709,7 +736,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           ? `बुकिंग सफल! बुकिंग नंबर: ${res.booking.bookingNo} — आप "ऑर्डर" टैब में स्थिति देख सकते हैं।`
           : `Booking confirmed! Ref: ${res.booking.bookingNo} — Track status in Orders tab.`
       );
-      onBookingCreated();
+      setBookingProvider(null);
+      onBookingCreated(popupPayload);
     } catch (err: any) {
       setBookingError(err.message);
     } finally {

@@ -2120,8 +2120,13 @@ app.patch('/api/products/:id', requireAuth, (req: AuthedRequest, res) => {
   }
   const { name, price, mrp, unitWeight, description, stock, available, photoData } = req.body || {};
   if (typeof name === 'string' && name.trim().length >= 2) prod.name = name.trim().slice(0, 100);
-  if (price !== undefined && Number(price) > 0) prod.price = Math.round(Number(price));
-  if (mrp !== undefined && Number(mrp) >= prod.price) prod.mrp = Math.round(Number(mrp));
+  if (price !== undefined && Number(price) > 0) {
+    prod.price = Math.round(Number(price));
+    if (prod.mrp < prod.price) prod.mrp = prod.price;
+  }
+  if (mrp !== undefined && Number(mrp) > 0) {
+    prod.mrp = Math.max(prod.price, Math.round(Number(mrp)));
+  }
   if (typeof unitWeight === 'string') prod.unitWeight = unitWeight.slice(0, 40);
   if (typeof description === 'string') prod.description = description.slice(0, 300);
   if (stock !== undefined && Number(stock) >= 0) prod.stock = Math.round(Number(stock));

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 import { ActionToolbar } from './components/ActionToolbar';
 import { AuthModal } from './components/AuthModal';
+import { BookingTopBannerPopup, type BookingPopupData } from './components/BookingTopBannerPopup';
 import { CartAndOrdersView } from './components/CartAndOrdersView';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { FavoritesModal } from './components/FavoritesModal';
@@ -119,6 +120,8 @@ export default function App() {
   const [liveToastNotification, setLiveToastNotification] = useState<OrderNotification | null>(
     null
   );
+  // OTP-style top banner popup shown strictly when a user creates a booking
+  const [bookingBannerData, setBookingBannerData] = useState<BookingPopupData | null>(null);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const ordersHydratedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
@@ -858,6 +861,11 @@ export default function App() {
             deepLinkProduct={deepLinkProduct}
             onConsumeDeepLink={handleConsumeDeepLink}
             onRefreshData={refreshAll}
+            onOpenAuth={handleOpenInsideLogin}
+            onBookingCreated={(popupData) => {
+              refreshAll();
+              if (popupData) setBookingBannerData(popupData);
+            }}
             categoryRegisteredShopCounts={categoryRegisteredShopCounts}
             serviceRegisteredCounts={serviceRegisteredCounts}
             vehicleGroupRegisteredCounts={vehicleGroupRegisteredCounts}
@@ -881,7 +889,10 @@ export default function App() {
             cameFromHome={navigatedFromHome}
             searchQuery={searchQuery}
             onOpenAuth={handleOpenInsideLogin}
-            onBookingCreated={refreshAll}
+            onBookingCreated={(popupData) => {
+              refreshAll();
+              if (popupData) setBookingBannerData(popupData);
+            }}
             onSpeak={speak}
             serviceRegisteredCounts={serviceRegisteredCounts}
             serviceSubRegisteredCounts={serviceSubRegisteredCounts}
@@ -1126,6 +1137,17 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <BookingTopBannerPopup
+        lang={lang}
+        booking={bookingBannerData}
+        onDismiss={() => setBookingBannerData(null)}
+        onViewInOrders={() => {
+          setSelectedCategoryId(null);
+          setActiveTab('orders');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
 
       {authOpen && (
         <AuthModal

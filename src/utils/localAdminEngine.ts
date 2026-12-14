@@ -1441,10 +1441,10 @@ async function executeLocalApiRequest<T = any>(
       }
     }
 
-    if (user.role === 'employee' && user.employeeCategory !== 'shopkeeper' && serviceProfile && typeof serviceProfile === 'object') {
+    if (user.role === 'employee' && serviceProfile && typeof serviceProfile === 'object') {
       user.serviceProfile = {
         ...(user.serviceProfile || {
-          serviceTitle: user.name,
+          serviceTitle: user.shopProfile?.shopName || user.name,
           subTypes: [],
           rateAmount: 100,
           rateUnit: 'per_visit',
@@ -1452,7 +1452,7 @@ async function executeLocalApiRequest<T = any>(
         }),
         ...serviceProfile,
         availability: serviceProfile.availability === 'busy' ? 'busy' : 'available',
-        rateAmount: Math.max(0, Number(serviceProfile.rateAmount ?? user.serviceProfile?.rateAmount ?? 100)),
+        rateAmount: Math.max(0, Math.round(Number(serviceProfile.rateAmount ?? user.serviceProfile?.rateAmount ?? 100))),
       };
     }
 
@@ -1512,6 +1512,7 @@ async function executeLocalApiRequest<T = any>(
     }
 
     saveLocalDb(db);
+    await flushPendingCloudSync();
     setActiveLocalUser(user);
     return { user: sanitizeSelfOrAdminUser(user) } as T;
   }
@@ -2021,8 +2022,13 @@ async function executeLocalApiRequest<T = any>(
     }
     const { name, price, mrp, unitWeight, description, stock, available, photoData } = body || {};
     if (typeof name === 'string' && name.trim().length >= 2) prod.name = name.trim().slice(0, 100);
-    if (price !== undefined && Number(price) > 0) prod.price = Math.round(Number(price));
-    if (mrp !== undefined && Number(mrp) >= prod.price) prod.mrp = Math.round(Number(mrp));
+    if (price !== undefined && Number(price) > 0) {
+      prod.price = Math.round(Number(price));
+      if (prod.mrp < prod.price) prod.mrp = prod.price;
+    }
+    if (mrp !== undefined && Number(mrp) > 0) {
+      prod.mrp = Math.max(prod.price, Math.round(Number(mrp)));
+    }
     if (typeof unitWeight === 'string') prod.unitWeight = unitWeight.slice(0, 40);
     if (typeof description === 'string') prod.description = description.slice(0, 300);
     if (stock !== undefined && Number(stock) >= 0) prod.stock = Math.round(Number(stock));
@@ -2030,6 +2036,7 @@ async function executeLocalApiRequest<T = any>(
     if (photoData && isValidImageUrl(photoData)) prod.photoData = photoData;
     prod.updatedAt = new Date().toISOString();
     saveLocalDb(db);
+    await flushPendingCloudSync();
     return { product: prod } as T;
   }
 
@@ -2424,6 +2431,10 @@ async function executeLocalApiRequest<T = any>(
       throw new Error('सेवा प्रदाता उपलब्ध नहीं है / Provider not found');
     }
     const now = new Date().toISOString();
+    const fallbackFee =
+      provider.employeeCategory === 'shopkeeper'
+        ? provider.serviceProfile?.rateAmount || 0
+        : provider.serviceProfile?.rateAmount || 100;
     const booking: ServiceBooking = {
       id: generateId('bk'),
       bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
@@ -2432,12 +2443,17 @@ async function executeLocalApiRequest<T = any>(
       customerMobile: user.mobile,
       customerAddress: user.address,
       providerId: provider.id,
-      providerName: provider.name,
+      providerName: provider.shopProfile?.shopName || provider.name,
       providerCategory: provider.employeeCategory,
-      serviceSummary: String(serviceSummary || provider.serviceProfile?.serviceTitle || 'सेवा बुकिंग').slice(0, 140),
+      serviceSummary: String(
+        serviceSummary ||
+          provider.serviceProfile?.serviceTitle ||
+          provider.shopProfile?.shopName ||
+          'सेवा बुकिंग'
+      ).slice(0, 140),
       scheduledDate: String(scheduledDate || new Date().toISOString().slice(0, 10)),
       notes: typeof notes === 'string' ? notes.slice(0, 240) : '',
-      quotedFee: provider.serviceProfile?.rateAmount || 100,
+      quotedFee: fallbackFee,
       paymentMethod: paymentMethod === 'upi_on_delivery' ? 'upi_on_delivery' : 'cod',
       paymentStatus: 'pending',
       status: 'requested',
@@ -2446,6 +2462,7 @@ async function executeLocalApiRequest<T = any>(
     };
     db.bookings.unshift(booking);
     saveLocalDb(db);
+    await flushPendingCloudSync();
     return { booking } as T;
   }
 

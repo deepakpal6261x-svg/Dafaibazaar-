@@ -165,6 +165,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [prodAvailable, setProdAvailable] = useState(true);
   const [savingProd, setSavingProd] = useState(false);
 
+  // Quick Inline Price (₹) Edit State (for any product or service/vehicle rate)
+  const [priceEditProdId, setPriceEditProdId] = useState<string | null>(null);
+  const [quickPriceValue, setQuickPriceValue] = useState('');
+  const [quickMrpValue, setQuickMrpValue] = useState('');
+  const [savingQuickPrice, setSavingQuickPrice] = useState(false);
+  const [savingQuickRate, setSavingQuickRate] = useState(false);
+
   // Shop / Service Profile Edit state
   const [shopName, setShopName] = useState(user?.shopProfile?.shopName || '');
   const [shopCatId, setShopCatId] = useState(user?.shopProfile?.categoryId || 'kirana');
@@ -449,6 +456,85 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       onRefreshAll();
     } catch (err: any) {
       setError(err.message);
+    }
+  };
+
+  const openQuickPriceEdit = (prod: Product) => {
+    setError(null);
+    setNotice(null);
+    setPriceEditProdId(prod.id);
+    setQuickPriceValue(String(prod.price));
+    setQuickMrpValue(String(prod.mrp || prod.price));
+  };
+
+  const handleSaveQuickProductPrice = async (prod: Product) => {
+    const parsedPrice = Math.round(Number(quickPriceValue));
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setError(isHi ? 'कृपया सही कीमत (₹) दर्ज करें।' : 'Please enter a valid price (₹).');
+      return;
+    }
+    const parsedMrp = Math.round(Number(quickMrpValue));
+    const finalMrp = Number.isFinite(parsedMrp) && parsedMrp >= parsedPrice ? parsedMrp : parsedPrice;
+
+    setSavingQuickPrice(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/products/${prod.id}`, {
+        method: 'PATCH',
+        body: {
+          price: parsedPrice,
+          mrp: finalMrp,
+        },
+      });
+      setPriceEditProdId(null);
+      setNotice(
+        isHi
+          ? `"${prod.name}" की नई कीमत ₹${parsedPrice} सुरक्षित रूप से सेव हो गई।`
+          : `New price ₹${parsedPrice} saved for "${prod.name}".`
+      );
+      onRefreshAll();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingQuickPrice(false);
+    }
+  };
+
+  const handleSaveQuickServiceRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedRate = Math.round(Number(rateAmount));
+    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+      setError(isHi ? 'कृपया सही सेवा कीमत / दर (₹) दर्ज करें।' : 'Please enter a valid service rate (₹).');
+      return;
+    }
+    setSavingQuickRate(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiRequest<{ user: UserAccount }>('/api/profile', {
+        method: 'PATCH',
+        body: {
+          serviceProfile: {
+            serviceTitle: serviceTitle || user?.serviceProfile?.serviceTitle || user?.name || '',
+            rateAmount: parsedRate,
+            timings: timings || user?.serviceProfile?.timings || '08:00 - 20:00',
+            availability,
+            bio: serviceBio,
+          },
+        },
+      });
+      onUserUpdated(res.user);
+      onRefreshAll();
+      setNotice(
+        isHi
+          ? `सेवा / कार्य की नई कीमत ₹${parsedRate} सुरक्षित रूप से सेव हो गई।`
+          : `New service rate ₹${parsedRate} saved successfully.`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSavingQuickRate(false);
     }
   };
 
@@ -1812,6 +1898,58 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           {/* ALL CATEGORIES MAIN TAB: UNLIMITED PRODUCTS VIA CAMERA OR PHONE GALLERY */}
           {tab === 'main' && (
             <div className="space-y-5">
+              {!isShopkeeper && (
+                <form
+                  onSubmit={handleSaveQuickServiceRate}
+                  className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3"
+                >
+                  <div className="flex-1 space-y-1.5">
+                    <h3 className="text-sm sm:text-base font-bold text-emerald-950">
+                      {isHi
+                        ? 'सेवा / कार्य / वाहन की कीमत (₹) बदलें'
+                        : 'Update Your Service / Work Rate (₹)'}
+                    </h3>
+                    <p className="text-xs text-emerald-900/80">
+                      {isHi
+                        ? 'नई कीमत सेव करते ही ग्राहकों को तुरंत नई दर दिखेगी और नई बुकिंग में लागू होगी।'
+                        : 'Saving a new rate immediately updates your listing and future customer bookings.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-emerald-800">
+                        ₹
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={rateAmount}
+                        onChange={(e) => setRateAmount(e.target.value)}
+                        aria-label={isHi ? 'सेवा कीमत (₹)' : 'Service price (₹)'}
+                        className="w-32 min-h-[44px] pl-7 pr-3 rounded-xl border border-emerald-300 bg-white text-sm font-mono font-bold text-slate-900"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingQuickRate}
+                      className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Save className="w-4 h-4 shrink-0" />
+                      <span>
+                        {savingQuickRate
+                          ? isHi
+                            ? 'सेव हो रहा है...'
+                            : 'Saving...'
+                          : isHi
+                          ? 'कीमत सेव करें'
+                          : 'Save Price'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
@@ -1880,9 +2018,74 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                               <span className="text-xs text-slate-400 line-through font-normal">₹{prod.mrp}</span>
                             )}
                           </div>
+
+                          {priceEditProdId === prod.id && (
+                            <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-emerald-950 mb-1">
+                                    {isHi ? 'नई कीमत (₹) *' : 'New Price (₹) *'}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={quickPriceValue}
+                                    onChange={(e) => setQuickPriceValue(e.target.value)}
+                                    className="w-full min-h-[38px] px-2.5 rounded-lg border border-emerald-300 bg-white text-sm font-mono font-bold text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    {isHi ? 'MRP (₹)' : 'MRP (₹)'}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={quickMrpValue}
+                                    onChange={(e) => setQuickMrpValue(e.target.value)}
+                                    className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-800"
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={savingQuickPrice}
+                                  onClick={() => handleSaveQuickProductPrice(prod)}
+                                  className="flex-1 min-h-[36px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  <span>
+                                    {savingQuickPrice
+                                      ? isHi
+                                        ? 'सेव हो रहा है...'
+                                        : 'Saving...'
+                                      : isHi
+                                      ? 'कीमत सेव करें'
+                                      : 'Save Price'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPriceEditProdId(null)}
+                                  className="min-h-[36px] px-3 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer"
+                                >
+                                  {isHi ? 'रद्द करें' : 'Cancel'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() => openQuickPriceEdit(prod)}
+                            className="min-h-[38px] px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Tag className="w-3.5 h-3.5" />
+                            <span>{isHi ? 'कीमत बदलें (₹)' : 'Edit Price (₹)'}</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditProduct(prod)}
