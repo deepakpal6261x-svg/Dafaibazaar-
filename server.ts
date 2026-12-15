@@ -1004,11 +1004,15 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Optional allowlisted CORS for Vercel SPA -> Cloud Run API calls (never wildcard on authenticated routes)
+// Optional allowlisted CORS for Vercel SPA -> Cloud Run API calls (supports both ALLOWED_ORIGIN and ALLOWED_ORIGINS)
+const rawAllowedOrigins = [process.env.ALLOWED_ORIGIN, process.env.ALLOWED_ORIGINS]
+  .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+  .join(',');
+
 const ALLOWED_ORIGINS = new Set(
-  (process.env.ALLOWED_ORIGINS || 'https://dafaibazaarhai.vercel.app')
+  (rawAllowedOrigins || 'https://dafaibazaarhai.vercel.app')
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean)
 );
 
