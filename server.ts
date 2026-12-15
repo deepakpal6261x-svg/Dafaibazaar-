@@ -66,10 +66,17 @@ interface DatabaseSchema {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_CLOUD_RUN = Boolean(process.env.K_SERVICE);
+const IS_STATELESS_RUNTIME = IS_CLOUD_RUN || process.env.STATELESS_MODE === 'true';
+const FIRESTORE_REGION = (process.env.FIRESTORE_REGION || 'asia-south1').trim();
+const DATA_DIR = IS_STATELESS_RUNTIME
+  ? path.resolve(process.env.CLOUD_RUN_TMP_DIR || '/tmp/dafaibazaar-data')
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'dafaibazaar-db.json');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'apnabazaar-db.json');
 const SESSION_COOKIE = 'dafaibazaar_sid';
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+let isShuttingDown = false;
 
 // Free-mode environment helpers: empty or free/test values NEVER block startup or preview
 function isFreeOrTestEnvValue(val: string | undefined, freeMarkers: string[]): boolean {
@@ -467,10 +474,17 @@ function loadDatabase(): DatabaseSchema {
 }
 
 function saveDatabase(data: DatabaseSchema): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tempFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
-  fs.renameSync(tempFile, DB_FILE);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tempFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tempFile, DB_FILE);
+  } catch (err) {
+    if (!IS_STATELESS_RUNTIME) {
+      throw err;
+    }
+    console.warn('Stateless runtime local cache write skipped:', err instanceof Error ? err.message : err);
+  }
 }
 
 const db = loadDatabase();
@@ -496,29 +510,90 @@ if (startupPatched) {
   saveDatabase(db);
 }
 
+const SESSION_TTL_SECONDS = 365 * 24 * 60 * 60; // 1 year persistent session
+
+interface StatelessSessionPayload {
+  uid: string;
+  role: UserAccount['role'];
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
 function getSessionSigningSecret(): string {
   const envVal = process.env.SESSION_SECRET?.trim().replace(/^["']|["']$/g, '').trim();
-  return envVal || db.sessionSigningKey || 'Deepak5324';
+  return envVal || db.sessionSigningKey || EPHEMERAL_SESSION_SECRET;
 }
 
-function signSessionToken(rawToken: string): string {
-  const sig = crypto.createHmac('sha256', getSessionSigningSecret()).update(rawToken).digest('hex').slice(0, 32);
-  return `${rawToken}.${sig}`;
+function createStatelessSignedToken(user: StoredUser): { token: string; jti: string } {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const jti = crypto.randomBytes(16).toString('hex');
+  const payload: StatelessSessionPayload = {
+    uid: user.id,
+    role: user.role,
+    iat: nowSec,
+    exp: nowSec + SESSION_TTL_SECONDS,
+    jti,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSigningSecret())
+    .update(`v2.${encodedPayload}`)
+    .digest('base64url');
+  return {
+    token: `v2.${encodedPayload}.${sig}`,
+    jti,
+  };
 }
 
-function verifySignedSessionToken(cookieVal: string): string | null {
-  if (!cookieVal) return null;
-  // Support both newly signed "token.sig" and previously issued raw tokens cleanly
+function verifyStatelessSignedToken(presented: string): StatelessSessionPayload | null {
+  if (!presented || !presented.startsWith('v2.')) return null;
+  const parts = presented.split('.');
+  if (parts.length !== 3) return null;
+  const [, encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSigningSecret())
+    .update(`v2.${encodedPayload}`)
+    .digest('base64url');
+  const a = Buffer.from(providedSig, 'utf-8');
+  const b = Buffer.from(expectedSig, 'utf-8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf-8')
+    ) as StatelessSessionPayload;
+    if (
+      !parsed ||
+      typeof parsed.uid !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp < Math.floor(Date.now() / 1000)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function verifyLegacySessionToken(cookieVal: string): string | null {
+  if (!cookieVal || cookieVal.startsWith('v2.')) return null;
   if (!cookieVal.includes('.')) {
     return db.sessions.some((s) => s.token === cookieVal) ? cookieVal : null;
   }
   const [rawToken, providedSig] = cookieVal.split('.');
   if (!rawToken || !providedSig) return null;
-  const expectedSig = crypto.createHmac('sha256', getSessionSigningSecret()).update(rawToken).digest('hex').slice(0, 32);
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSigningSecret())
+    .update(rawToken)
+    .digest('hex')
+    .slice(0, 32);
   const a = Buffer.from(providedSig, 'utf-8');
   const b = Buffer.from(expectedSig, 'utf-8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    // If SESSION_SECRET changed between boots, still honor persisted DB session seamlessly so user is never logged out unexpectedly
     return db.sessions.some((s) => s.token === rawToken) ? rawToken : null;
   }
   return rawToken;
@@ -849,18 +924,20 @@ function clearSessionCookie(res: Response, req: Request) {
 }
 
 function createSession(user: StoredUser): string {
-  const rawToken = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({
-    token: rawToken,
-    userId: user.id,
-    role: user.role,
-    createdAt: new Date().toISOString(),
-  });
-  if (db.sessions.length > 2000) {
-    db.sessions = db.sessions.slice(-2000);
+  const { token, jti } = createStatelessSignedToken(user);
+  if (!IS_STATELESS_RUNTIME) {
+    db.sessions.push({
+      token: jti,
+      userId: user.id,
+      role: user.role,
+      createdAt: new Date().toISOString(),
+    });
+    if (db.sessions.length > 2000) {
+      db.sessions = db.sessions.slice(-2000);
+    }
+    saveDatabase(db);
   }
-  saveDatabase(db);
-  return signSessionToken(rawToken);
+  return token;
 }
 
 function resolveSessionUser(req: Request): { user: StoredUser; token: string } | null {
@@ -870,13 +947,24 @@ function resolveSessionUser(req: Request): { user: StoredUser; token: string } |
   // Try BOTH cookie and Bearer token independently so a stale cookie never shadows a valid persistent token
   const candidates = [cookies[SESSION_COOKIE], bearerToken].filter(Boolean);
   for (const presented of candidates) {
-    const rawToken = verifySignedSessionToken(presented);
+    // 1. Stateless HMAC-SHA256 v2 token (works across all Cloud Run autoscaled instances)
+    const statelessPayload = verifyStatelessSignedToken(presented);
+    if (statelessPayload) {
+      const user = db.users.find((u) => u.id === statelessPayload.uid);
+      if (!user) continue;
+      if (user.status !== 'active' && user.role !== 'master_admin') {
+        return null;
+      }
+      return { user, token: statelessPayload.jti };
+    }
+
+    // 2. Legacy persisted session token fallback (zero disruption for existing sessions)
+    const rawToken = verifyLegacySessionToken(presented);
     if (!rawToken) continue;
     const session = db.sessions.find((s) => s.token === rawToken);
     if (!session) continue;
     const user = db.users.find((u) => u.id === session.userId);
     if (!user) continue;
-    // If Master Admin suspended/blocked the user, immediately reject session
     if (user.status !== 'active' && user.role !== 'master_admin') {
       db.sessions = db.sessions.filter((s) => s.userId !== user.id);
       saveDatabase(db);
@@ -903,10 +991,152 @@ function isValidPin(p: unknown): p is string {
   return typeof p === 'string' && /^\d{4}$/.test(p.trim());
 }
 
-// --- Express App Setup ---
+// --- Express App Setup (Cloud Run Stateless Ready) ---
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
+
+// Security headers (no X-Frame-Options so iframe preview & WebView keep working smoothly)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Optional allowlisted CORS for Vercel SPA -> Cloud Run API calls (never wildcard on authenticated routes)
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || 'https://dafaibazaarhai.vercel.app')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
+  next();
+});
+
+// --- Cloud Run Liveness & Readiness Probes (excluded from rate limiting & auth) ---
+app.get('/healthz', (_req: Request, res: Response) => {
+  const statusCode = isShuttingDown ? 503 : 200;
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(statusCode).json({
+    status: isShuttingDown ? 'draining' : 'ok',
+    service: 'dafaibazaar',
+    region: FIRESTORE_REGION,
+    runtime: IS_CLOUD_RUN ? 'cloud-run' : 'node',
+    stateless: IS_STATELESS_RUNTIME,
+    uptimeSec: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/readyz', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isShuttingDown) {
+    res.status(503).json({ ready: false, reason: 'shutting_down' });
+    return;
+  }
+  res.status(200).json({ ready: true, service: 'dafaibazaar', region: FIRESTORE_REGION });
+});
+
+// --- Sliding-Window Memory-Bounded Rate Limiter for High-Traffic Protection ---
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+const RATE_LIMIT_WINDOW_MS = Math.max(
+  10_000,
+  Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000
+);
+const MAX_RATE_BUCKET_KEYS = 20_000;
+const rateBuckets = new Map<string, RateBucket>();
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function pruneExpiredRateBuckets(now: number): void {
+  if (rateBuckets.size < MAX_RATE_BUCKET_KEYS) return;
+  for (const [key, bucket] of rateBuckets.entries()) {
+    if (bucket.resetAt <= now) {
+      rateBuckets.delete(key);
+    }
+  }
+  // Hard cap protection under high-cardinality IP floods
+  if (rateBuckets.size >= MAX_RATE_BUCKET_KEYS) {
+    let removed = 0;
+    const dropTarget = Math.floor(MAX_RATE_BUCKET_KEYS * 0.2);
+    for (const key of rateBuckets.keys()) {
+      rateBuckets.delete(key);
+      removed += 1;
+      if (removed >= dropTarget) break;
+    }
+  }
+}
+
+function createRateLimiter(tier: string, maxRequests: number, windowMs = RATE_LIMIT_WINDOW_MS) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    pruneExpiredRateBuckets(now);
+    const key = `${tier}:${getClientIp(req)}`;
+    let bucket = rateBuckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+
+    const remaining = Math.max(0, maxRequests - bucket.count);
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('RateLimit-Limit', String(maxRequests));
+    res.setHeader('RateLimit-Remaining', String(remaining));
+    res.setHeader('RateLimit-Reset', String(retryAfterSec));
+
+    if (bucket.count > maxRequests) {
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `बहुत अधिक अनुरोध प्राप्त हुए हैं — कृपया ${retryAfterSec} सेकंड बाद पुनः प्रयास करें / Too many requests — please retry in ${retryAfterSec}s`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+const authRateLimiter = createRateLimiter('auth', 25);
+const writeRateLimiter = createRateLimiter('write', 80);
+const readRateLimiter = createRateLimiter('read', 240);
+
+app.use(['/api/auth/login', '/api/auth/register', '/api/admin/login'], authRateLimiter);
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  if (req.method === 'OPTIONS') {
+    next();
+    return;
+  }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    writeRateLimiter(req, res, next);
+    return;
+  }
+  readRateLimiter(req, res, next);
+});
 
 // CSRF protection for mutating API routes
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -914,7 +1144,9 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     const customHeader = req.headers['x-requested-with'];
     const origin = req.headers.origin;
     const host = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
-    const originOk = origin ? origin.includes(host.split(',')[0].trim()) : false;
+    const originOk = origin
+      ? origin.includes(host.split(',')[0].trim()) || ALLOWED_ORIGINS.has(origin)
+      : false;
     if (customHeader !== 'DafaiBazaar' && !originOk) {
       res.status(403).json({ error: 'अमान्य अनुरोध स्रोत / Invalid request origin' });
       return;
@@ -3511,9 +3743,29 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`DafaiBazaar (दफाई बाज़ार) server running on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `DafaiBazaar (दफाई बाज़ार) server running on http://0.0.0.0:${PORT} [${
+        IS_CLOUD_RUN ? 'Cloud Run' : 'Node'
+      } | stateless=${IS_STATELESS_RUNTIME}]`
+    );
   });
+
+  // Cloud Run graceful shutdown (SIGTERM / SIGINT drain window)
+  const gracefulShutdown = (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    console.log(`Received ${signal}: draining connections for graceful shutdown...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => {
+      process.exit(0);
+    }, 9000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer();
