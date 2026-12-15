@@ -177,6 +177,7 @@ export default function App() {
   // Voice Search & Fast 1-2s Text-to-Speech
   const {
     isListening,
+    interimTranscript,
     isSpeaking,
     voiceError,
     setVoiceError,
@@ -424,11 +425,6 @@ export default function App() {
   const visibleNotifications = useMemo(
     () => filterNotificationsForUser(allNotifications, user?.id, user?.role),
     [allNotifications, user?.id, user?.role]
-  );
-
-  const unreadNotificationsCount = useMemo(
-    () => visibleNotifications.filter((n) => !n.read).length,
-    [visibleNotifications]
   );
 
   const handleMarkNotificationRead = useCallback((notifId: string) => {
@@ -771,12 +767,18 @@ export default function App() {
           selectedPincode={selectedPincode}
           onChangePincode={setSelectedPincode}
           isListening={isListening}
+          interimTranscript={interimTranscript}
           isSpeaking={isSpeaking}
           voiceError={voiceError}
           onClearVoiceError={() => setVoiceError(null)}
           onStartVoice={() =>
             startListening((spokenText) => {
-              setSearchQuery(spokenText);
+              const cleaned = spokenText.trim();
+              if (!cleaned) return;
+              setSearchQuery(cleaned);
+              if (activeTab !== 'market' && activeTab !== 'services' && activeTab !== 'vehicles') {
+                setActiveTab('market');
+              }
             })
           }
           onStopVoice={stopListening}
@@ -784,12 +786,6 @@ export default function App() {
           onStopSpeaking={stopSpeaking}
           favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
           onOpenFavorites={() => setShowFavoritesModal(true)}
-          unreadNotificationsCount={unreadNotificationsCount}
-          onOpenNotifications={
-            activeTab === 'market' || activeTab === 'services' || activeTab === 'vehicles'
-              ? undefined
-              : () => setShowNotificationsModal(true)
-          }
         />
       )}
 

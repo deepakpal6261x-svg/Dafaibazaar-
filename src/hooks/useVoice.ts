@@ -7,11 +7,15 @@ type SpeechRecognitionCtor = new () => {
   interimResults: boolean;
   maxAlternatives: number;
   continuous: boolean;
+  onstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
+  onnomatch?: (() => void) | null;
   onresult: ((e: any) => void) | null;
   onerror: ((e: any) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 };
 
 const DEVANAGARI_RE = /[\u0900-\u097F]/;
@@ -389,9 +393,14 @@ function loadAvailableVoices(
 
 export function useVoice(lang: Language) {
   const [isListening, setIsListening] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
+  const stoppedByUserRef = useRef(false);
+  const gotFinalResultRef = useRef(false);
+  const lastTranscriptRef = useRef('');
+  const listenTimeoutRef = useRef<number | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const activeUtteranceIdRef = useRef(0);
   // Keep strong ref to active utterance so Chromium GC never silently drops onstart/onend callbacks
@@ -467,6 +476,18 @@ export function useVoice(lang: Language) {
       window.removeEventListener('pointerdown', warmUpOnce);
       window.removeEventListener('touchstart', warmUpOnce);
       clearTimers();
+      if (listenTimeoutRef.current !== null) {
+        window.clearTimeout(listenTimeoutRef.current);
+        listenTimeoutRef.current = null;
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort?.();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
     };
   }, [clearTimers]);
 
@@ -686,24 +707,47 @@ export function useVoice(lang: Language) {
     setIsSpeaking(false);
   }, [clearTimers]);
 
-  const startListening = useCallback(
-    async (onTranscript: (text: string) => void) => {
-      setVoiceError(null);
+  const clearListenTimer = useCallback(() => {
+    if (listenTimeoutRef.current !== null) {
+      window.clearTimeout(listenTimeoutRef.current);
+      listenTimeoutRef.current = null;
+    }
+  }, []);
 
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  const startListening = useCallback(
+    (onTranscript: (text: string) => void) => {
+      setVoiceError(null);
+      setInterimTranscript('');
+      stoppedByUserRef.current = false;
+      gotFinalResultRef.current = false;
+      lastTranscriptRef.current = '';
+      clearListenTimer();
+
+      // Stop any active speech playback first so speaker audio doesn't conflict with the mic
+      stopSpeaking();
+
+      // Cleanly close any stale recognition instance before starting a new one
+      if (recognitionRef.current) {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach((tr) => tr.stop());
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.abort?.();
         } catch {
-          setVoiceError(
-            lang === 'bho'
-              ? 'माइक के अनुमति नइखे मिलल। कृपया ब्राउज़र में अनुमति दीं भा नीचे टाइप करीं।'
-              : isIndic
-              ? 'माइक्रोफोन की अनुमति नहीं मिली। कृपया ब्राउज़र में माइक्रोफोन अनुमति दें या नीचे टाइप करें।'
-              : 'Microphone permission denied. Allow microphone access or type directly.'
-          );
-          return;
+          // ignore
         }
+        recognitionRef.current = null;
+      }
+
+      if (typeof window !== 'undefined' && window.isSecureContext === false) {
+        setVoiceError(
+          lang === 'bho'
+            ? 'माइक खाली सुरक्षित (HTTPS) लिंक पर काम करेला। कृपया नीचे खोज बॉक्स में टाइप करीं।'
+            : isIndic
+            ? 'माइक्रोफ़ोन केवल सुरक्षित (HTTPS) ब्राउज़र लिंक पर काम करता है। कृपया नीचे खोज बॉक्स में टाइप करके खोजें।'
+            : 'Microphone requires a secure (HTTPS) connection. Please type in the search box instead.'
+        );
+        return;
       }
 
       const SpeechRec = (
@@ -713,79 +757,189 @@ export function useVoice(lang: Language) {
       if (!SpeechRec) {
         setVoiceError(
           lang === 'bho'
-            ? 'ई ब्राउज़र में बोल के खोजे के सुविधा नइखे। आप सीधे टाइप कर के खोज सकीले।'
+            ? 'ई ब्राउज़र भा Android ऐप में बोल के खोजे के सुविधा समर्थित नइखे। आप Chrome में खोलीं भा सीधे टाइप कर के खोजीं।'
             : isIndic
-            ? 'इस ब्राउज़र में वॉइस सर्च उपलब्ध नहीं है। आप सीधे टाइप करके और बटन से पूरा ऐप चला सकते हैं।'
-            : 'Voice search is unavailable in this browser. You can type and use buttons immediately.'
+            ? 'इस ब्राउज़र या WebView में वॉइस सर्च समर्थित नहीं है। कृपया Google Chrome में खोलें या सीधे टाइप करके खोजें।'
+            : 'Voice search is not supported in this browser/WebView. Open in Chrome or type directly to search.'
         );
         return;
       }
 
-      try {
-        const rec = new SpeechRec();
-        rec.lang = getSpeechLocale(lang);
-        rec.interimResults = false;
-        rec.maxAlternatives = 1;
-        rec.continuous = false;
+      const launchRecognition = (locale: string, isFallbackAttempt: boolean) => {
+        try {
+          const rec = new SpeechRec();
+          rec.lang = locale;
+          rec.interimResults = true;
+          rec.maxAlternatives = 3;
+          rec.continuous = false;
 
-        rec.onresult = (event: any) => {
-          const transcript = event?.results?.[0]?.[0]?.transcript || '';
-          if (transcript) {
-            onTranscript(transcript);
-          }
-        };
-        rec.onerror = (event: any) => {
-          setIsListening(false);
-          if (event?.error === 'not-allowed') {
+          rec.onstart = () => {
+            setIsListening(true);
+            setVoiceError(null);
+          };
+
+          rec.onresult = (event: any) => {
+            clearListenTimer();
+            let finalText = '';
+            let interimText = '';
+            const results = event?.results;
+            if (results && typeof results.length === 'number') {
+              for (let i = 0; i < results.length; i++) {
+                const res = results[i];
+                const chunk = String(res?.[0]?.transcript || '').trim();
+                if (!chunk) continue;
+                if (res.isFinal) {
+                  finalText = finalText ? `${finalText} ${chunk}` : chunk;
+                } else {
+                  interimText = interimText ? `${interimText} ${chunk}` : chunk;
+                }
+              }
+            }
+            const combined = (finalText || interimText).trim();
+            if (combined) {
+              lastTranscriptRef.current = combined;
+              setInterimTranscript(combined);
+            }
+            if (finalText) {
+              gotFinalResultRef.current = true;
+              onTranscript(finalText);
+            }
+          };
+
+          rec.onnomatch = () => {
             setVoiceError(
               lang === 'bho'
-                ? 'माइक के अनुमति जरूरी बा। आप सीधे टाइप कर सकीले।'
+                ? 'शब्द साफ़ नइखे पहचानाइल। दुबारा साफ़ बोलीं भा टाइप करीं।'
                 : isIndic
-                ? 'माइक्रोफोन की अनुमति आवश्यक है। आप सीधे टाइप कर सकते हैं।'
-                : 'Microphone permission required. You can type directly.'
+                ? 'शब्द साफ़ पहचाने नहीं जा सके। कृपया दोबारा साफ़ बोलें या नीचे टाइप करें।'
+                : 'Speech could not be recognized clearly. Try speaking again or type below.'
             );
-          } else {
-            setVoiceError(
-              lang === 'bho'
-                ? 'आवाज़ साफ़ नइखे सुनाइल। दुबारा बोलीं भा टाइप करीं।'
-                : isIndic
-                ? 'आवाज़ साफ़ नहीं सुनी जा सकी या इंटरनेट धीमा है। कृपया दोबारा बोलें या टाइप करें।'
-                : 'Could not capture speech or network is offline. Try again or type.'
-            );
-          }
-        };
-        rec.onend = () => {
-          setIsListening(false);
-        };
+          };
 
-        recognitionRef.current = rec;
-        setIsListening(true);
-        rec.start();
-      } catch {
-        setIsListening(false);
-        setVoiceError(
-          lang === 'bho'
-            ? 'वॉइस सेवा अभी उपलब्ध नइखे। कृपया टाइप कर के खोजीं।'
-            : isIndic
-            ? 'वॉइस सेवा अभी उपलब्ध नहीं है। कृपया टाइप करके खोजें।'
-            : 'Voice service currently unavailable. Please type to search.'
-        );
-      }
+          rec.onerror = (event: any) => {
+            clearListenTimer();
+            const code = String(event?.error || '');
+
+            // If user manually clicked "Stop", do not display an error banner
+            if (code === 'aborted' && stoppedByUserRef.current) {
+              setIsListening(false);
+              return;
+            }
+
+            // Retry once with hi-IN if regional locale (e.g. bho-IN) isn't supported by browser engine
+            if (code === 'language-not-supported' && !isFallbackAttempt && locale !== 'hi-IN') {
+              launchRecognition('hi-IN', true);
+              return;
+            }
+
+            setIsListening(false);
+            setInterimTranscript('');
+
+            if (code === 'not-allowed' || code === 'service-not-allowed') {
+              setVoiceError(
+                lang === 'bho'
+                  ? 'माइक के अनुमति बंद बा। कृपया Android/ब्राउज़र सेटिंग्स में माइक्रोफ़ोन के अनुमति (Allow) दीं, भा सीधे टाइप कर के खोजीं।'
+                  : isIndic
+                  ? 'माइक्रोफ़ोन की अनुमति नहीं मिली। कृपया ब्राउज़र या Android सेटिंग्स में इस ऐप/साइट के लिए माइक्रोफ़ोन (Microphone) की अनुमति दें, या नीचे टाइप करके खोजें।'
+                  : 'Microphone permission was denied. Please allow Microphone access in your browser/Android settings, or type directly below.'
+              );
+            } else if (code === 'audio-capture') {
+              setVoiceError(
+                lang === 'bho'
+                  ? 'माइक्रोफ़ोन नइखे मिलल भा कवनो दोसर ऐप माइक इस्तेमाल कर रहल बा। दुबारा कोशिश करीं भा टाइप करीं।'
+                  : isIndic
+                  ? 'माइक्रोफ़ोन उपलब्ध नहीं है या किसी अन्य ऐप में उपयोग हो रहा है। अन्य ऐप बंद करके दोबारा कोशिश करें या टाइप करें।'
+                  : 'Microphone not detected or in use by another app. Close other apps and retry, or type below.'
+              );
+            } else if (code === 'no-speech') {
+              setVoiceError(
+                lang === 'bho'
+                  ? 'कवनो आवाज़ नइखे सुनाइल। माइक के नजदीक साफ़ बोलीं भा नीचे टाइप करीं।'
+                  : isIndic
+                  ? 'कोई आवाज़ सुनाई नहीं दी। कृपया माइक्रोफ़ोन के पास साफ़ बोलें और दोबारा कोशिश करें, या टाइप करें।'
+                  : 'No speech detected. Speak clearly closer to the mic and try again, or type below.'
+              );
+            } else if (code === 'network') {
+              setVoiceError(
+                lang === 'bho'
+                  ? 'इंटरनेट कमजोर बा। बोलकर खोजे खातिर इंटरनेट जरूरी बा — आप सीधे टाइप कर के खोज सकीले।'
+                  : isIndic
+                  ? 'इंटरनेट कनेक्शन कमजोर या बंद है। वॉइस सर्च के लिए इंटरनेट ज़रूरी है — आप सीधे टाइप करके खोज सकते हैं।'
+                  : 'Network issue during voice search. Check your internet connection or type directly.'
+              );
+            } else {
+              setVoiceError(
+                lang === 'bho'
+                  ? 'बोलकर खोज पूरा नइखे हो सकल। कृपया Android/ब्राउज़र माइक अनुमति जाँचीं, दुबारा बोलीं भा टाइप करीं।'
+                  : isIndic
+                  ? 'वॉइस सर्च शुरू या पूरा नहीं हो सका। कृपया Android/ब्राउज़र माइक्रोफ़ोन अनुमति जाँचें, दोबारा कोशिश करें या टाइप करें।'
+                  : 'Voice search could not complete. Check browser/Android microphone permission, retry, or type below.'
+              );
+            }
+          };
+
+          rec.onend = () => {
+            clearListenTimer();
+            setIsListening(false);
+            // Android Chrome sometimes ends without marking isFinal=true; still apply heard speech!
+            if (!gotFinalResultRef.current && lastTranscriptRef.current) {
+              const recovered = lastTranscriptRef.current;
+              gotFinalResultRef.current = true;
+              onTranscript(recovered);
+            }
+            setInterimTranscript('');
+            recognitionRef.current = null;
+          };
+
+          recognitionRef.current = rec;
+          setIsListening(true);
+
+          // Safety timeout so mobile WebViews never get stuck in listening state
+          listenTimeoutRef.current = window.setTimeout(() => {
+            try {
+              rec.stop();
+            } catch {
+              setIsListening(false);
+            }
+          }, 12000);
+
+          // Invoke synchronously inside user click/tap gesture so Android & iOS prompt cleanly!
+          rec.start();
+        } catch {
+          clearListenTimer();
+          setIsListening(false);
+          setInterimTranscript('');
+          setVoiceError(
+            lang === 'bho'
+              ? 'वॉइस सेवा अभी शुरू नइखे हो सकल। कृपया ब्राउज़र/Android माइक अनुमति जाँचीं भा टाइप कर के खोजीं।'
+              : isIndic
+              ? 'वॉइस सर्च अभी शुरू नहीं हो सका। कृपया ब्राउज़र/Android माइक्रोफ़ोन अनुमति जाँचें या सीधे टाइप करके खोजें।'
+              : 'Could not start voice search. Please check browser/Android microphone permission or type to search.'
+          );
+        }
+      };
+
+      const initialLocale = getSpeechLocale(lang) || 'hi-IN';
+      launchRecognition(initialLocale, false);
     },
-    [lang, isIndic]
+    [lang, isIndic, stopSpeaking, clearListenTimer]
   );
 
   const stopListening = useCallback(() => {
+    stoppedByUserRef.current = true;
+    clearListenTimer();
     try {
       recognitionRef.current?.stop();
     } catch {
       // ignore
     }
     setIsListening(false);
-  }, []);
+    setInterimTranscript('');
+  }, [clearListenTimer]);
 
   return {
     isListening,
+    interimTranscript,
     isSpeaking,
     voiceError,
     setVoiceError,

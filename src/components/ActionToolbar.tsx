@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  Bell,
   Crosshair,
   Heart,
   MapPin,
@@ -33,6 +32,7 @@ interface ActionToolbarProps {
   selectedPincode: string;
   onChangePincode: (pin: string) => void;
   isListening: boolean;
+  interimTranscript?: string;
   isSpeaking: boolean;
   voiceError: string | null;
   onClearVoiceError: () => void;
@@ -42,8 +42,6 @@ interface ActionToolbarProps {
   onStopSpeaking: () => void;
   favoritesCount: number;
   onOpenFavorites: () => void;
-  unreadNotificationsCount?: number;
-  onOpenNotifications?: () => void;
 }
 
 export const ActionToolbar: React.FC<ActionToolbarProps> = ({
@@ -58,6 +56,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   selectedPincode,
   onChangePincode,
   isListening,
+  interimTranscript = '',
   isSpeaking,
   voiceError,
   onClearVoiceError,
@@ -67,12 +66,11 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   onStopSpeaking,
   favoritesCount,
   onOpenFavorites,
-  unreadNotificationsCount = 0,
-  onOpenNotifications,
 }) => {
   const isHi = isIndicLanguage(lang);
   const isOnline = useOnlineStatus();
   const isNativeApp = useIsNativeOrStandaloneApp();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [selectedState, setSelectedState] = useState(Object.keys(INDIA_STATES_DISTRICTS)[0]);
   const [customVillage, setCustomVillage] = useState('');
@@ -137,6 +135,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
           <div className="relative flex-1 flex items-center">
             <Search className="w-5 h-5 text-slate-400 absolute left-3.5 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => onChangeSearch(e.target.value)}
@@ -230,28 +229,6 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
                 {favoritesCount > 0 ? ` (${favoritesCount})` : ''}
               </span>
             </button>
-
-            {onOpenNotifications && (
-              <button
-                type="button"
-                onClick={onOpenNotifications}
-                className={`min-h-[36px] px-3 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  unreadNotificationsCount > 0
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
-                    : 'bg-white border-slate-200 text-slate-700 hover:border-emerald-600 hover:text-emerald-800'
-                }`}
-              >
-                <Bell
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    unreadNotificationsCount > 0 ? 'text-emerald-700' : 'text-slate-600'
-                  }`}
-                />
-                <span>
-                  {isHi ? 'नोटिफ़िकेशन' : 'Notifications'}
-                  {unreadNotificationsCount > 0 ? ` (${unreadNotificationsCount})` : ''}
-                </span>
-              </button>
-            )}
           </div>
 
           <span className="text-slate-500 hidden sm:inline">
@@ -260,23 +237,62 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
         </div>
 
         {isListening && (
-          <p className="text-sm text-orange-700 font-medium">
-            {isHi
-              ? 'अब बोलें (हिंदी या अंग्रेजी में)... बोलने के बाद टेक्स्ट ऊपर दिखेगा।'
-              : 'Speak now... Transcript will appear in the search box above.'}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-orange-50 border border-orange-200 text-sm text-orange-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse shrink-0" />
+              <span className="font-semibold">
+                {interimTranscript
+                  ? isHi
+                    ? `सुना गया: "${interimTranscript}"`
+                    : `Heard: "${interimTranscript}"`
+                  : isHi
+                  ? 'सुन रहा है... अब साफ़ बोलें (हिंदी या अंग्रेजी में)'
+                  : 'Listening... Speak clearly now'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onStopVoice}
+              className="px-2.5 py-1 rounded-lg bg-white border border-orange-300 hover:bg-orange-100 text-xs font-bold text-orange-900 cursor-pointer shrink-0"
+            >
+              {t(lang, 'stopListening')}
+            </button>
+          </div>
         )}
 
         {voiceError && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
-            <span>{voiceError}</span>
-            <button
-              type="button"
-              onClick={onClearVoiceError}
-              className="text-amber-700 hover:text-amber-950 font-semibold cursor-pointer"
-            >
-              {isHi ? 'बंद करें' : 'Dismiss'}
-            </button>
+          <div
+            role="alert"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-sm text-amber-950"
+          >
+            <span className="leading-snug">{voiceError}</span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onStartVoice}
+                className="min-h-[34px] px-3 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                <span>{isHi ? 'दोबारा कोशिश करें' : 'Try Again'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearVoiceError();
+                  searchInputRef.current?.focus();
+                }}
+                className="min-h-[34px] px-3 rounded-lg bg-white border border-amber-400 hover:bg-amber-100 text-amber-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                {isHi ? 'टाइप करें' : 'Type Instead'}
+              </button>
+              <button
+                type="button"
+                onClick={onClearVoiceError}
+                className="min-h-[34px] px-2 text-amber-800 hover:text-amber-950 text-xs font-semibold cursor-pointer"
+              >
+                {isHi ? 'बंद करें' : 'Dismiss'}
+              </button>
+            </div>
           </div>
         )}
 
