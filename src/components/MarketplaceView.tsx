@@ -40,7 +40,12 @@ import { compareHomeOrderRank, getProductHomeOrderGroup } from '../utils/homeOrd
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { apiRequest } from '../utils/api';
-import { formatCustomerPhone, formatFullCustomerAddress } from '../utils/customerContact';
+import {
+  formatCustomerPhone,
+  formatFullCustomerAddress,
+  isValidCustomerMobile,
+  normalizeCustomerMobile,
+} from '../utils/customerContact';
 import { type BookingPopupData } from './BookingTopBannerPopup';
 import { CategoryArtwork } from './CategoryArtwork';
 import { CircularShopIconCard } from './CircularShopIconCard';
@@ -235,6 +240,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   // Shop / Service Item Booking Modal State
   const [shopBookingTarget, setShopBookingTarget] = useState<UserAccount | null>(null);
   const [shopBookingSummary, setShopBookingSummary] = useState('');
+  const [shopBookingCustomerMobile, setShopBookingCustomerMobile] = useState(user?.mobile || '');
   const [shopBookingQuotedFee, setShopBookingQuotedFee] = useState<number | null>(null);
   const [shopBookingDate, setShopBookingDate] = useState(new Date().toISOString().slice(0, 10));
   const [shopBookingNotes, setShopBookingNotes] = useState('');
@@ -352,6 +358,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       item ? item.price : shop.serviceProfile?.rateAmount ?? 0
     );
     setShopBookingDate(new Date().toISOString().slice(0, 10));
+    setShopBookingCustomerMobile(user?.mobile || '');
     setShopBookingNotes('');
     setShopBookingPayment('cod');
     setShopBookingUtr('');
@@ -362,6 +369,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     e.preventDefault();
     if (!shopBookingTarget) return;
     setShopBookingError(null);
+
+    const cleanCustomerMobile = normalizeCustomerMobile(shopBookingCustomerMobile);
+    if (!isValidCustomerMobile(cleanCustomerMobile)) {
+      setShopBookingError(
+        isHi
+          ? 'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती।'
+          : 'A valid 10-digit mobile number is required to make a booking. Please enter your mobile number first.'
+      );
+      return;
+    }
 
     const cleanUtr = normalizeUtrValue(shopBookingUtr);
     if (shopBookingPayment === 'upi_on_delivery' && !isValidUtr12(cleanUtr)) {
@@ -390,6 +407,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             notes: combinedNotes,
             paymentMethod: shopBookingPayment,
             quotedFee: shopBookingQuotedFee ?? undefined,
+            customerMobile: cleanCustomerMobile,
           },
         }
       );
@@ -499,6 +517,24 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 value={shopBookingSummary}
                 onChange={(e) => setShopBookingSummary(e.target.value)}
                 className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {isHi ? 'कस्टमर मोबाइल नंबर * (अनिवार्य)' : 'Customer Mobile Number * (Required)'}
+              </label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                value={shopBookingCustomerMobile}
+                onChange={(e) => {
+                  setShopBookingCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
+                  if (shopBookingError) setShopBookingError(null);
+                }}
+                placeholder={isHi ? '10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter 10-digit mobile number'}
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
               />
             </div>
 

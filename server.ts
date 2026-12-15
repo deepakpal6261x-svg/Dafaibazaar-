@@ -694,6 +694,17 @@ function mergeAddressWithFallback(
   };
 }
 
+function normalizeOrderMobile(m: unknown): string {
+  if (typeof m !== 'string') return '';
+  let digits = m.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  return /^\d{10}$/.test(digits) ? digits : '';
+}
+
 function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
   const isAuthorizedParticipant =
     viewer.role === 'master_admin' ||
@@ -709,8 +720,9 @@ function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
 
   const cleanOrderName = (o.customerName || '').trim().toLowerCase();
   const excludeShopId = o.customerId !== o.shopkeeperId ? o.shopkeeperId : undefined;
+  const exactCustomerAccount = db.users.find((u) => u.id === o.customerId);
   const customerAccount =
-    db.users.find((u) => u.id === o.customerId) ||
+    exactCustomerAccount ||
     (cleanOrderName
       ? db.users.find(
           (u) =>
@@ -719,9 +731,17 @@ function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
             Boolean(u.mobile)
         )
       : undefined);
+  const shopAccount = o.customerId !== o.shopkeeperId ? db.users.find((u) => u.id === o.shopkeeperId) : undefined;
+  const storedMob = normalizeOrderMobile(o.customerMobile);
+  const exactMob = normalizeOrderMobile(exactCustomerAccount?.mobile);
+  const shopMob = normalizeOrderMobile(shopAccount?.mobile);
+  const resolvedMobile =
+    storedMob && shopMob && storedMob === shopMob && exactMob && exactMob !== shopMob
+      ? exactMob
+      : storedMob || exactMob || normalizeOrderMobile(customerAccount?.mobile) || '';
   return {
     ...o,
-    customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerMobile: resolvedMobile,
     deliveryAddress: mergeAddressWithFallback(o.deliveryAddress, customerAccount?.address),
   };
 }
@@ -739,8 +759,9 @@ function sanitizeBookingForViewer(b: ServiceBooking, viewer: StoredUser): Servic
 
   const cleanBookingName = (b.customerName || '').trim().toLowerCase();
   const excludeProviderId = b.customerId !== b.providerId ? b.providerId : undefined;
+  const exactCustomerAccount = db.users.find((u) => u.id === b.customerId);
   const customerAccount =
-    db.users.find((u) => u.id === b.customerId) ||
+    exactCustomerAccount ||
     (cleanBookingName
       ? db.users.find(
           (u) =>
@@ -749,9 +770,17 @@ function sanitizeBookingForViewer(b: ServiceBooking, viewer: StoredUser): Servic
             Boolean(u.mobile)
         )
       : undefined);
+  const providerAccount = b.customerId !== b.providerId ? db.users.find((u) => u.id === b.providerId) : undefined;
+  const storedMob = normalizeOrderMobile(b.customerMobile);
+  const exactMob = normalizeOrderMobile(exactCustomerAccount?.mobile);
+  const provMob = normalizeOrderMobile(providerAccount?.mobile);
+  const resolvedMobile =
+    storedMob && provMob && storedMob === provMob && exactMob && exactMob !== provMob
+      ? exactMob
+      : storedMob || exactMob || normalizeOrderMobile(customerAccount?.mobile) || '';
   return {
     ...b,
-    customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerMobile: resolvedMobile,
     customerAddress: mergeAddressWithFallback(b.customerAddress, customerAccount?.address),
   };
 }
@@ -2270,10 +2299,20 @@ app.get('/api/orders', requireAuth, (req: AuthedRequest, res) => {
 
 app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference } = req.body || {};
+  const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference, customerMobile } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) {
     res.status(400).json({ error: 'कार्ट खाली है / Cart is empty' });
     return;
+  }
+  const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
+  if (!requestedMob) {
+    res.status(400).json({
+      error: 'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता / A valid 10-digit mobile number is required to place an order.',
+    });
+    return;
+  }
+  if (!normalizeOrderMobile(user.mobile)) {
+    user.mobile = requestedMob;
   }
 
   // Group items by shopkeeper so each shop gets its own clean order with 0% commission
@@ -2345,7 +2384,7 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
       receiptNo,
       customerId: user.id,
       customerName: user.name,
-      customerMobile: user.mobile,
+      customerMobile: requestedMob,
       deliveryAddress: deliveryAddress || user.address,
       shopkeeperId,
       shopName: sellerDisplayName,
@@ -2573,7 +2612,17 @@ app.get('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
 
 app.post('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { providerId, serviceSummary, scheduledDate, notes, paymentMethod } = req.body || {};
+  const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, customerMobile } = req.body || {};
+  const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
+  if (!requestedMob) {
+    res.status(400).json({
+      error: 'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती / A valid 10-digit mobile number is required to make a booking.',
+    });
+    return;
+  }
+  if (!normalizeOrderMobile(user.mobile)) {
+    user.mobile = requestedMob;
+  }
   const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
   if (!provider || !provider.employeeCategory) {
     res.status(404).json({ error: 'सेवा प्रदाता उपलब्ध नहीं है / Provider not found' });
@@ -2585,7 +2634,7 @@ app.post('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
     bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
     customerId: user.id,
     customerName: user.name,
-    customerMobile: user.mobile,
+    customerMobile: requestedMob,
     customerAddress: user.address,
     providerId: provider.id,
     providerName: provider.name,

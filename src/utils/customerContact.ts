@@ -11,11 +11,19 @@ export interface FormattedCustomerPhone {
   matchesProviderMobile?: boolean;
 }
 
-function last10Digits(raw?: string | null): string {
+export function normalizeCustomerMobile(raw?: string | null): string {
   if (!raw || typeof raw !== 'string') return '';
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length < 7) return '';
-  return digits.length > 10 ? digits.slice(-10) : digits;
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  return digits;
+}
+
+export function isValidCustomerMobile(raw?: string | null): boolean {
+  return /^\d{10}$/.test(normalizeCustomerMobile(raw));
 }
 
 function pickFirstPhoneString(candidates: unknown[]): string {
@@ -130,9 +138,8 @@ export function formatCustomerPhone(
 /**
  * Strictly extracts the ordering/booking CUSTOMER's mobile & WhatsApp number for incoming
  * orders/bookings shown to a provider/shopkeeper.
- * - Reads ONLY customer-scoped fields (never provider/shop fields).
- * - Clearly flags self-orders/self-bookings or collisions with the provider's own mobile number
- *   so the provider never mistakes their own number for a customer's number.
+ * - Reads ONLY customer-scoped fields (never generic provider/shop fields).
+ * - Always displays the mobile number of the exact customer/account who created the order or booking.
  */
 export function resolveIncomingCustomerPhone(
   record: Record<string, any> | undefined | null,
@@ -141,14 +148,10 @@ export function resolveIncomingCustomerPhone(
 ): FormattedCustomerPhone {
   if (!record || typeof record !== 'object') {
     return {
-      display: isHi
-        ? 'ग्राहक का नंबर अलग से उपलब्ध नहीं'
-        : 'Customer mobile not separately available',
+      display: isHi ? 'मोबाइल नंबर उपलब्ध नहीं' : 'Mobile number not available',
       telHref: null,
       hasPhone: false,
-      whatsappDisplay: isHi
-        ? 'WhatsApp नंबर अलग से उपलब्ध नहीं'
-        : 'WhatsApp not separately available',
+      whatsappDisplay: isHi ? 'WhatsApp नंबर उपलब्ध नहीं' : 'WhatsApp number not available',
       whatsappHref: null,
       hasWhatsapp: false,
     };
@@ -156,6 +159,9 @@ export function resolveIncomingCustomerPhone(
 
   const addr = record.deliveryAddress || record.customerAddress || {};
   const cust = record.customer || {};
+  const isSelfPlaced = Boolean(
+    providerUser?.id && record.customerId && record.customerId === providerUser.id
+  );
 
   const primaryRaw = pickFirstPhoneString([
     record.customerMobile,
@@ -165,6 +171,7 @@ export function resolveIncomingCustomerPhone(
     addr?.mobile,
     addr?.phone,
     record.customerWhatsapp,
+    isSelfPlaced ? providerUser?.mobile : undefined,
   ]);
 
   const whatsappRaw = pickFirstPhoneString([
@@ -173,50 +180,6 @@ export function resolveIncomingCustomerPhone(
     cust?.whatsappNumber,
     primaryRaw,
   ]);
-
-  const isSelfPlaced = Boolean(
-    providerUser?.id && record.customerId && record.customerId === providerUser.id
-  );
-  const provDigits = last10Digits(providerUser?.mobile);
-  const custDigits = last10Digits(primaryRaw);
-  const waDigits = last10Digits(whatsappRaw);
-  const matchesProviderMobile = Boolean(
-    provDigits && ((custDigits && custDigits === provDigits) || (waDigits && waDigits === provDigits))
-  );
-
-  if (isSelfPlaced) {
-    return {
-      display: isHi
-        ? 'अलग ग्राहक नंबर नहीं (आपकी ही आईडी से ऑर्डर/बुकिंग)'
-        : 'No separate customer number (placed from your own account)',
-      telHref: null,
-      hasPhone: false,
-      whatsappDisplay: isHi
-        ? 'अलग WhatsApp नंबर उपलब्ध नहीं'
-        : 'Separate WhatsApp not available',
-      whatsappHref: null,
-      hasWhatsapp: false,
-      isSelfPlaced: true,
-      matchesProviderMobile,
-    };
-  }
-
-  if (matchesProviderMobile) {
-    return {
-      display: isHi
-        ? 'ग्राहक का अलग नंबर उपलब्ध नहीं (प्रदाता नंबर से मेल खाता है)'
-        : 'Separate customer number unavailable (matches provider number)',
-      telHref: null,
-      hasPhone: false,
-      whatsappDisplay: isHi
-        ? 'अलग WhatsApp नंबर उपलब्ध नहीं'
-        : 'Separate WhatsApp not available',
-      whatsappHref: null,
-      hasWhatsapp: false,
-      isSelfPlaced: false,
-      matchesProviderMobile: true,
-    };
-  }
 
   const telHref = primaryRaw ? buildTelHref(primaryRaw) : null;
   const whatsappHref = whatsappRaw ? buildWhatsAppHref(whatsappRaw) : null;
@@ -227,19 +190,18 @@ export function resolveIncomingCustomerPhone(
     display: hasPhone
       ? primaryRaw
       : isHi
-      ? 'ग्राहक का नंबर अलग से उपलब्ध नहीं'
-      : 'Customer mobile not separately available',
+      ? 'मोबाइल नंबर उपलब्ध नहीं'
+      : 'Mobile number not available',
     telHref,
     hasPhone,
     whatsappDisplay: hasWhatsapp
       ? whatsappRaw
       : isHi
-      ? 'WhatsApp नंबर अलग से उपलब्ध नहीं'
-      : 'WhatsApp not separately available',
+      ? 'WhatsApp नंबर उपलब्ध नहीं'
+      : 'WhatsApp number not available',
     whatsappHref,
     hasWhatsapp,
-    isSelfPlaced: false,
-    matchesProviderMobile: false,
+    isSelfPlaced,
   };
 }
 

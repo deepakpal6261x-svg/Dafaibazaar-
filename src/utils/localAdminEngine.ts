@@ -675,15 +675,26 @@ function sanitizeOrderForViewer(
     return { ...o, customerMobile: '' };
   }
 
-  const customerAccount = findLocalCustomerAccount(
-    users,
-    o.customerId,
-    o.customerName,
-    o.customerId !== o.shopkeeperId ? o.shopkeeperId : undefined
-  );
+  const exactCustomerAccount = users.find((u) => u.id === o.customerId);
+  const customerAccount =
+    exactCustomerAccount ||
+    findLocalCustomerAccount(
+      users,
+      o.customerId,
+      o.customerName,
+      o.customerId !== o.shopkeeperId ? o.shopkeeperId : undefined
+    );
+  const shopAccount = o.customerId !== o.shopkeeperId ? users.find((u) => u.id === o.shopkeeperId) : undefined;
+  const storedMob = normalizeOrderMobile(o.customerMobile);
+  const exactMob = normalizeOrderMobile(exactCustomerAccount?.mobile);
+  const shopMob = normalizeOrderMobile(shopAccount?.mobile);
+  const resolvedMobile =
+    storedMob && shopMob && storedMob === shopMob && exactMob && exactMob !== shopMob
+      ? exactMob
+      : storedMob || exactMob || normalizeOrderMobile(customerAccount?.mobile) || '';
   return {
     ...o,
-    customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerMobile: resolvedMobile,
     deliveryAddress: mergeLocalAddressWithFallback(o.deliveryAddress, customerAccount?.address),
   };
 }
@@ -703,17 +714,39 @@ function sanitizeBookingForViewer(
     return { ...b, customerMobile: '' };
   }
 
-  const customerAccount = findLocalCustomerAccount(
-    users,
-    b.customerId,
-    b.customerName,
-    b.customerId !== b.providerId ? b.providerId : undefined
-  );
+  const exactCustomerAccount = users.find((u) => u.id === b.customerId);
+  const customerAccount =
+    exactCustomerAccount ||
+    findLocalCustomerAccount(
+      users,
+      b.customerId,
+      b.customerName,
+      b.customerId !== b.providerId ? b.providerId : undefined
+    );
+  const providerAccount = b.customerId !== b.providerId ? users.find((u) => u.id === b.providerId) : undefined;
+  const storedMob = normalizeOrderMobile(b.customerMobile);
+  const exactMob = normalizeOrderMobile(exactCustomerAccount?.mobile);
+  const provMob = normalizeOrderMobile(providerAccount?.mobile);
+  const resolvedMobile =
+    storedMob && provMob && storedMob === provMob && exactMob && exactMob !== provMob
+      ? exactMob
+      : storedMob || exactMob || normalizeOrderMobile(customerAccount?.mobile) || '';
   return {
     ...b,
-    customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',
+    customerMobile: resolvedMobile,
     customerAddress: mergeLocalAddressWithFallback(b.customerAddress, customerAccount?.address),
   };
+}
+
+function normalizeOrderMobile(m: unknown): string {
+  if (typeof m !== 'string') return '';
+  let digits = m.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  return /^\d{10}$/.test(digits) ? digits : '';
 }
 
 function isValidMobile(m: unknown): m is string {
@@ -2169,9 +2202,18 @@ async function executeLocalApiRequest<T = any>(
 
   if (pathname === '/api/orders' && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference } = body || {};
+    const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference, customerMobile } = body || {};
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('कार्ट खाली है / Cart is empty');
+    }
+    const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
+    if (!requestedMob) {
+      throw new Error(
+        'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता / A valid 10-digit mobile number is required to place an order.'
+      );
+    }
+    if (!normalizeOrderMobile(user.mobile)) {
+      user.mobile = requestedMob;
     }
 
     const byShop = new Map<string, { prod: Product; qty: number }[]>();
@@ -2236,7 +2278,7 @@ async function executeLocalApiRequest<T = any>(
         receiptNo,
         customerId: user.id,
         customerName: user.name,
-        customerMobile: user.mobile,
+        customerMobile: requestedMob,
         deliveryAddress: deliveryAddress || user.address,
         shopkeeperId,
         shopName: sellerDisplayName,
@@ -2443,7 +2485,16 @@ async function executeLocalApiRequest<T = any>(
 
   if (pathname === '/api/bookings' && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, quotedFee } = body || {};
+    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, quotedFee, customerMobile } = body || {};
+    const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
+    if (!requestedMob) {
+      throw new Error(
+        'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती / A valid 10-digit mobile number is required to make a booking.'
+      );
+    }
+    if (!normalizeOrderMobile(user.mobile)) {
+      user.mobile = requestedMob;
+    }
     const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
     if (!provider || !provider.employeeCategory) {
       throw new Error('सेवा प्रदाता उपलब्ध नहीं है / Provider not found');
@@ -2460,7 +2511,7 @@ async function executeLocalApiRequest<T = any>(
       bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
       customerId: user.id,
       customerName: user.name,
-      customerMobile: user.mobile,
+      customerMobile: requestedMob,
       customerAddress: user.address,
       providerId: provider.id,
       providerName: provider.shopProfile?.shopName || provider.name,

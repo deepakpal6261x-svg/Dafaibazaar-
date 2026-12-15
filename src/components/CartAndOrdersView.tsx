@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -28,6 +28,8 @@ import {
   buildOrderDeliveryShareText,
   formatCustomerPhone,
   formatFullCustomerAddress,
+  isValidCustomerMobile,
+  normalizeCustomerMobile,
   resolveIncomingCustomerPhone,
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
@@ -96,10 +98,15 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery_partner');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [upiReference, setUpiReference] = useState('');
+  const [orderCustomerMobile, setOrderCustomerMobile] = useState(user?.mobile || '');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
+
+  useEffect(() => {
+    setOrderCustomerMobile(user?.mobile || '');
+  }, [user?.id, user?.mobile]);
 
   // Unique shopkeepers represented in the current cart (for direct shopkeeper UPI/QR display)
   const cartShops = useMemo(() => {
@@ -211,6 +218,16 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
     setOrderError(null);
     setOrderMessage(null);
 
+    const cleanCustomerMobile = normalizeCustomerMobile(orderCustomerMobile);
+    if (!isValidCustomerMobile(cleanCustomerMobile)) {
+      setOrderError(
+        isHi
+          ? 'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता।'
+          : 'A valid 10-digit mobile number is required to place an order. Please enter your mobile number first.'
+      );
+      return;
+    }
+
     const cleanUtr = normalizeUtrValue(upiReference);
     if (paymentMethod === 'upi_direct' && !isValidUtr12(cleanUtr)) {
       setOrderError(
@@ -231,6 +248,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
           paymentMethod,
           upiReference: paymentMethod === 'upi_direct' ? cleanUtr : undefined,
           deliveryAddress: user.address,
+          customerMobile: cleanCustomerMobile,
         },
       });
       onClearCart();
@@ -615,15 +633,36 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
             </div>
 
             {user && (
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
-                <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold text-slate-800">
-                    {isHi ? 'डिलीवरी पता: ' : 'Delivery Address: '}
-                  </span>
-                  {user.address.village}
-                  {user.address.city ? `, ${user.address.city}` : ''}, {user.address.district}
-                  {user.address.pincode ? ` - ${user.address.pincode}` : ''}
+              <div className="space-y-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>{isHi ? 'कस्टमर मोबाइल नंबर * (अनिवार्य)' : 'Customer Mobile Number * (Required)'}</span>
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={orderCustomerMobile}
+                    onChange={(e) => {
+                      setOrderCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
+                      if (orderError) setOrderError(null);
+                    }}
+                    placeholder={isHi ? '10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter 10-digit mobile number'}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-mono tabular-nums text-slate-900"
+                  />
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
+                  <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-slate-800">
+                      {isHi ? 'डिलीवरी पता: ' : 'Delivery Address: '}
+                    </span>
+                    {user.address.village}
+                    {user.address.city ? `, ${user.address.city}` : ''}, {user.address.district}
+                    {user.address.pincode ? ` - ${user.address.pincode}` : ''}
+                  </div>
                 </div>
               </div>
             )}
@@ -1337,7 +1376,13 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
               {isHi ? 'अभी कोई सेवा या वाहन बुकिंग नहीं है।' : 'No service or vehicle bookings yet.'}
             </div>
           ) : (
-            myPlacedBookings.map((bk) => (
+            myPlacedBookings.map((bk) => {
+              const bkCustomerPhone = formatCustomerPhone(
+                bk,
+                isHi,
+                bk.customerId === user.id ? user.mobile : undefined
+              );
+              return (
               <div
                 key={bk.id}
                 className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -1357,6 +1402,15 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       ? 'काम पर भुगतान'
                       : 'Pay on Service'}
                   </p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 mt-1.5">
+                    <span className="inline-flex items-center gap-1">
+                      <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span className="font-semibold text-slate-600">
+                        {isHi ? 'कस्टमर मोबाइल:' : 'Customer Mobile:'}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900">{bkCustomerPhone.display}</span>
+                    </span>
+                  </div>
                 </div>
                 <div className="flex flex-col items-end gap-2 font-mono tabular-nums">
                   <div className="text-lg font-bold text-slate-900">₹{bk.quotedFee}</div>
@@ -1386,7 +1440,8 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
