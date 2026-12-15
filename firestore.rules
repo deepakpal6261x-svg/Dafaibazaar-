@@ -3,131 +3,357 @@ rules_version = '2';
 // DafaiBazaar Firestore Security Rules (Project: dafaibazaar | Region: asia-south1)
 // Publish in Firebase Console -> Firestore Database -> Rules -> Publish
 //
-// Security design:
-// - Denies all unknown collections by default.
-// - Validates required document IDs, data types, and field size bounds on every write.
-// - Prevents unbounded payloads and arbitrary schema injection.
-// - Note: DafaiBazaar currently uses Mobile + 4-digit PIN authentication on Vercel SPA.
-//   If you later enable Firebase Authentication (Phone / Anonymous / Custom Token Auth),
-//   replace `isValidWrite()` checks with `request.auth != null` for stricter user-bound auth.
+// Security & Compatibility Design (Phase 2A):
+// - Matches exact live app schema fields: shopkeeperId, targetId, customerId, providerId, deliveryPartnerId.
+// - Validates required document IDs, data types, enums, field sizes, and non-negative financial bounds.
+// - Prevents privilege/role escalation (no unauthorized master_admin/sub_admin creation or role upgrade).
+// - Enforces immutable ownership fields on updates and append-only protection for ledger, receipts & auditLogs.
+// - Keeps current Vercel SPA (Mobile + 4-digit PIN) and live chat/order/booking flows running smoothly.
+// - Note: When Firebase Auth / Cloud Run Custom Tokens are enabled in a later phase, add `request.auth != null`
+//   and UID/role-claim checks on top of these schema & immutability guards.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // --- Shared Validation Primitives ---
     function isNonEmptyString(val, maxLen) {
       return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalNonNegNumber(data, field) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= 0);
+    }
+
+    function isValidMobileString(val) {
+      return val is string && val.size() >= 10 && val.size() <= 20;
     }
 
     function hasMatchingId(docId) {
       return request.resource.data.id is string && request.resource.data.id == docId;
     }
 
-    // 1. Users (Customers, Shopkeepers, Service Providers, Drivers, Admins)
+    function hasReasonableFieldCount(maxFields) {
+      return request.resource.data.keys().size() <= maxFields;
+    }
+
+    function isValidUserRole(role) {
+      return role in ['customer', 'employee', 'sub_admin', 'master_admin'];
+    }
+
+    function isValidAccountStatus(status) {
+      return status in ['active', 'suspended', 'blocked'];
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['placed', 'accepted', 'preparing', 'out_for_delivery', 'on_the_way', 'delivered', 'cancelled'];
+    }
+
+    function isValidBookingStatus(status) {
+      return status in ['requested', 'accepted', 'in_progress', 'completed', 'cancelled'];
+    }
+
+    function isValidTokenStatus(status) {
+      return status in ['waiting', 'called', 'completed', 'cancelled'];
+    }
+
+    function isAllowedUserRoleTransition(userId, prevRole, nextRole) {
+      return (
+        // Keep existing role unchanged
+        nextRole == prevRole
+        // Legitimate customer -> employee upgrade flow (/api/account/become-employee)
+        || (prevRole == 'customer' && nextRole == 'employee')
+      )
+      // Hard lock: master_admin role can ONLY ever belong to master_admin_root
+      && (nextRole != 'master_admin' || userId == 'master_admin_root')
+      && (userId != 'master_admin_root' || nextRole == 'master_admin');
+    }
+
+    // 1. Users (Customers, Shopkeepers, Drivers, Delivery Partners, Labour, Sub-Admins, Master Admin)
     match /users/{userId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(userId)
+
+      allow create: if hasMatchingId(userId)
+        && hasReasonableFieldCount(40)
         && isNonEmptyString(request.resource.data.name, 120)
-        && request.resource.data.role in ['customer', 'employee', 'sub_admin', 'master_admin']
-        && request.resource.data.status in ['active', 'suspended', 'blocked'];
+        && isValidUserRole(request.resource.data.role)
+        && isValidAccountStatus(request.resource.data.status)
+        && isOptionalString(request.resource.data, 'mobile', 20)
+        && isOptionalString(request.resource.data, 'employeeCategory', 60)
+        && isOptionalBool(request.resource.data, 'contactEnabled')
+        && (
+          // Standard customer registration
+          (request.resource.data.role == 'customer' && request.resource.data.status == 'active')
+          // Standard employee/shopkeeper/driver/delivery/labour registration
+          || (request.resource.data.role == 'employee'
+              && request.resource.data.status == 'active'
+              && isNonEmptyString(request.resource.data.employeeCategory, 60))
+          // Sub-admin creation strictly restricted to subadmin_* IDs with permissions list
+          || (request.resource.data.role == 'sub_admin'
+              && userId.matches('^subadmin_.*')
+              && isValidMobileString(request.resource.data.mobile)
+              && request.resource.data.subAdminPermissions is list)
+          // Master Admin strictly locked to single root account ID
+          || (request.resource.data.role == 'master_admin'
+              && userId == 'master_admin_root'
+              && request.resource.data.status == 'active')
+        );
+
+      allow update: if hasMatchingId(userId)
+        && hasReasonableFieldCount(40)
+        && isNonEmptyString(request.resource.data.name, 120)
+        && isValidUserRole(request.resource.data.role)
+        && isValidAccountStatus(request.resource.data.status)
+        && isOptionalString(request.resource.data, 'mobile', 20)
+        && isOptionalString(request.resource.data, 'employeeCategory', 60)
+        && isOptionalBool(request.resource.data, 'contactEnabled')
+        && isAllowedUserRoleTransition(userId, resource.data.role, request.resource.data.role)
+        // Protect root Master Admin account from being suspended, blocked, or having PIN injected
+        && (userId != 'master_admin_root'
+            || (request.resource.data.status == 'active'
+                && !('pinHash' in request.resource.data)
+                && !('pinSalt' in request.resource.data)));
+
       allow delete: if false;
     }
 
     // 2. Shop Categories
     match /categories/{categoryId} {
       allow read: if true;
+
       allow create, update: if hasMatchingId(categoryId)
-        && isNonEmptyString(request.resource.data.nameHi, 100);
-      allow delete: if true;
+        && hasReasonableFieldCount(16)
+        && isNonEmptyString(request.resource.data.nameHi, 100)
+        && isOptionalString(request.resource.data, 'nameEn', 100)
+        && isOptionalBool(request.resource.data, 'isCustom');
+
+      // Protect built-in default categories; allow deleting custom categories only
+      allow delete: if resource.data.isCustom == true;
     }
 
     // 3. New Category Requests
     match /categoryRequests/{requestId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(requestId)
+
+      allow create: if hasMatchingId(requestId)
+        && hasReasonableFieldCount(16)
         && isNonEmptyString(request.resource.data.requestedName, 100)
+        && isNonEmptyString(request.resource.data.requestedByName, 120)
+        && request.resource.data.status == 'pending';
+
+      allow update: if hasMatchingId(requestId)
+        && hasReasonableFieldCount(16)
+        && request.resource.data.requestedName == resource.data.requestedName
         && request.resource.data.status in ['pending', 'approved', 'rejected'];
-      allow delete: if true;
+
+      allow delete: if false;
     }
 
-    // 4. Shop Products
+    // 4. Shop Products (Real field: shopkeeperId)
     match /products/{productId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(productId)
+
+      allow create: if hasMatchingId(productId)
+        && hasReasonableFieldCount(24)
         && isNonEmptyString(request.resource.data.name, 160)
-        && isNonEmptyString(request.resource.data.shopId, 120)
+        && isNonEmptyString(request.resource.data.shopkeeperId, 120)
+        && isNonEmptyString(request.resource.data.categoryId, 120)
         && request.resource.data.price is number
-        && request.resource.data.price >= 0;
+        && request.resource.data.price > 0
+        && isOptionalNonNegNumber(request.resource.data, 'mrp')
+        && isOptionalNonNegNumber(request.resource.data, 'stock')
+        && isOptionalBool(request.resource.data, 'available');
+
+      allow update: if hasMatchingId(productId)
+        && hasReasonableFieldCount(24)
+        && request.resource.data.shopkeeperId == resource.data.shopkeeperId
+        && isNonEmptyString(request.resource.data.name, 160)
+        && isNonEmptyString(request.resource.data.categoryId, 120)
+        && request.resource.data.price is number
+        && request.resource.data.price >= 0
+        && isOptionalNonNegNumber(request.resource.data, 'mrp')
+        && isOptionalNonNegNumber(request.resource.data, 'stock')
+        && isOptionalBool(request.resource.data, 'available');
+
       allow delete: if true;
     }
 
-    // 5. Customer Orders
+    // 5. Customer Orders (Real fields: customerId, shopkeeperId, deliveryPartnerId)
     match /orders/{orderId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(orderId)
+
+      allow create: if hasMatchingId(orderId)
+        && hasReasonableFieldCount(40)
         && isNonEmptyString(request.resource.data.customerId, 120)
-        && isNonEmptyString(request.resource.data.shopId, 120)
+        && isNonEmptyString(request.resource.data.shopkeeperId, 120)
+        && request.resource.data.customerId != request.resource.data.shopkeeperId
+        && isValidMobileString(request.resource.data.customerMobile)
+        && isOptionalString(request.resource.data, 'deliveryPartnerId', 120)
         && request.resource.data.totalAmount is number
-        && request.resource.data.totalAmount >= 0;
+        && request.resource.data.totalAmount >= 0
+        && isOptionalNonNegNumber(request.resource.data, 'subtotal')
+        && isOptionalNonNegNumber(request.resource.data, 'deliveryFee')
+        && (!('commissionAmount' in request.resource.data) || request.resource.data.commissionAmount == 0)
+        && isValidOrderStatus(request.resource.data.status)
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.items.size() <= 100;
+
+      allow update: if hasMatchingId(orderId)
+        && hasReasonableFieldCount(40)
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.shopkeeperId == resource.data.shopkeeperId
+        && request.resource.data.totalAmount == resource.data.totalAmount
+        && (!('commissionAmount' in request.resource.data) || request.resource.data.commissionAmount == 0)
+        && isOptionalString(request.resource.data, 'customerMobile', 20)
+        && isOptionalString(request.resource.data, 'deliveryPartnerId', 120)
+        // Once a delivery partner is assigned, prevent overwriting with a different partner ID
+        && (!('deliveryPartnerId' in resource.data)
+            || resource.data.deliveryPartnerId == null
+            || resource.data.deliveryPartnerId == ''
+            || request.resource.data.deliveryPartnerId == resource.data.deliveryPartnerId)
+        && isValidOrderStatus(request.resource.data.status);
+
       allow delete: if false;
     }
 
-    // 6. Service & Vehicle Bookings
+    // 6. Service & Vehicle Bookings + Direct Shop Chats (Real fields: customerId, providerId)
     match /bookings/{bookingId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(bookingId)
+
+      allow create: if hasMatchingId(bookingId)
+        && hasReasonableFieldCount(40)
         && isNonEmptyString(request.resource.data.customerId, 120)
-        && isNonEmptyString(request.resource.data.providerId, 120);
+        && isNonEmptyString(request.resource.data.providerId, 120)
+        && (
+          // Direct shop/provider inquiry chat thread
+          request.resource.data.isDirectChat == true
+          // Standard service/vehicle booking (requires customer account mobile & valid status/fee)
+          || (isValidMobileString(request.resource.data.customerMobile)
+              && isValidBookingStatus(request.resource.data.status)
+              && request.resource.data.quotedFee is number
+              && request.resource.data.quotedFee >= 0)
+        );
+
+      allow update: if hasMatchingId(bookingId)
+        && hasReasonableFieldCount(40)
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.providerId == resource.data.providerId
+        && isOptionalString(request.resource.data, 'customerMobile', 20)
+        && (
+          request.resource.data.isDirectChat == true
+          || (isValidBookingStatus(request.resource.data.status)
+              && isOptionalNonNegNumber(request.resource.data, 'quotedFee'))
+        );
+
       allow delete: if false;
     }
 
-    // 7. Queue / Clinic / Salon Tokens
+    // 7. Queue / Salon / CSC Tokens (Real fields: targetId, customerId)
     match /tokens/{tokenId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(tokenId)
-        && isNonEmptyString(request.resource.data.providerId, 120);
+
+      allow create: if hasMatchingId(tokenId)
+        && hasReasonableFieldCount(20)
+        && isNonEmptyString(request.resource.data.targetId, 120)
+        && isNonEmptyString(request.resource.data.customerId, 120)
+        && request.resource.data.targetId != request.resource.data.customerId
+        && request.resource.data.targetKind in ['salon', 'csc']
+        && request.resource.data.tokenNumber is number
+        && request.resource.data.tokenNumber >= 1
+        && isValidTokenStatus(request.resource.data.status);
+
+      allow update: if hasMatchingId(tokenId)
+        && hasReasonableFieldCount(20)
+        && request.resource.data.targetId == resource.data.targetId
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.tokenNumber == resource.data.tokenNumber
+        && isValidTokenStatus(request.resource.data.status);
+
       allow delete: if false;
     }
 
-    // 8. Payment Ledger
+    // 8. Payment Ledger (Append-only financial records)
     match /ledger/{entryId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(entryId)
+
+      allow create: if hasMatchingId(entryId)
+        && hasReasonableFieldCount(20)
+        && isNonEmptyString(request.resource.data.userId, 120)
+        && request.resource.data.direction in ['received', 'sent', 'subscription', 'settlement']
         && request.resource.data.amount is number
         && request.resource.data.amount >= 0;
-      allow delete: if false;
+
+      allow update, delete: if false;
     }
 
     // 9. Customer & Shopkeeper Complaints
     match /complaints/{complaintId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(complaintId)
-        && isNonEmptyString(request.resource.data.userId, 120);
+
+      allow create: if hasMatchingId(complaintId)
+        && hasReasonableFieldCount(20)
+        && isNonEmptyString(request.resource.data.userId, 120)
+        && isNonEmptyString(request.resource.data.subject, 200)
+        && request.resource.data.status == 'open';
+
+      allow update: if hasMatchingId(complaintId)
+        && hasReasonableFieldCount(20)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.status in ['open', 'in_review', 'resolved'];
+
       allow delete: if false;
     }
 
-    // 10. Master Admin Receipts
+    // 10. Master Admin Receipts (Append-only financial records)
     match /masterAdminReceipts/{receiptId} {
       allow read: if true;
-      allow create, update: if hasMatchingId(receiptId)
+
+      allow create: if hasMatchingId(receiptId)
+        && hasReasonableFieldCount(20)
+        && request.resource.data.source in ['subscription', 'direct_receipt']
+        && isNonEmptyString(request.resource.data.payerName, 120)
         && request.resource.data.amount is number
         && request.resource.data.amount >= 0;
-      allow delete: if false;
+
+      allow update, delete: if false;
     }
 
     // 11. Audit Logs (Append-only)
     match /auditLogs/{logId} {
       allow read: if true;
+
       allow create: if hasMatchingId(logId)
-        && isNonEmptyString(request.resource.data.action, 100);
+        && hasReasonableFieldCount(16)
+        && isNonEmptyString(request.resource.data.action, 100)
+        && isNonEmptyString(request.resource.data.actorId, 120)
+        && isValidUserRole(request.resource.data.actorRole);
+
       allow update, delete: if false;
     }
 
-    // 12. Global App Settings (Subscription Config & Master Admin Payee Bank)
+    // 12. Global App Settings (Strictly locked to app_config schema)
     match /settings/{settingId} {
       allow read: if true;
+
       allow create, update: if settingId == 'app_config'
         && hasMatchingId(settingId)
-        && request.resource.data.subscriptionConfig is map;
+        && hasReasonableFieldCount(10)
+        && request.resource.data.subscriptionConfig is map
+        && request.resource.data.subscriptionConfig.mode in ['FREE', 'ON', 'OFF']
+        && request.resource.data.subscriptionConfig.defaultMonthlyFee is number
+        && request.resource.data.subscriptionConfig.defaultMonthlyFee >= 0
+        && (!('masterAdminBank' in request.resource.data)
+            || request.resource.data.masterAdminBank == null
+            || request.resource.data.masterAdminBank is map);
+
       allow delete: if false;
     }
 
