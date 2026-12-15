@@ -76,6 +76,11 @@ const DB_FILE = path.join(DATA_DIR, 'dafaibazaar-db.json');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'apnabazaar-db.json');
 const SESSION_COOKIE = 'dafaibazaar_sid';
 const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const MAX_CONCURRENT_API_REQUESTS = Math.max(
+  50,
+  Number(process.env.MAX_CONCURRENT_API_REQUESTS) || 500
+);
+let inFlightApiRequests = 0;
 let isShuttingDown = false;
 
 // Free-mode environment helpers: empty or free/test values NEVER block startup or preview
@@ -1042,6 +1047,7 @@ app.get('/healthz', (_req: Request, res: Response) => {
     region: FIRESTORE_REGION,
     runtime: IS_CLOUD_RUN ? 'cloud-run' : 'node',
     stateless: IS_STATELESS_RUNTIME,
+    inFlightApiRequests,
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
   });
@@ -1054,6 +1060,41 @@ app.get('/readyz', (_req: Request, res: Response) => {
     return;
   }
   res.status(200).json({ ready: true, service: 'dafaibazaar', region: FIRESTORE_REGION });
+});
+
+// --- Live Data Freshness & Traffic-Peak Concurrency Guard on /api/* ---
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  // Never cache live orders, bookings, chat, shop ON/OFF, or auth responses on CDN/proxies
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+
+  if (isShuttingDown) {
+    res.setHeader('Retry-After', '5');
+    res.status(503).json({
+      error: 'सर्वर रीस्टार्ट हो रहा है — कृपया कुछ सेकंड बाद पुनः प्रयास करें / Server is restarting — please retry shortly',
+    });
+    return;
+  }
+
+  if (inFlightApiRequests >= MAX_CONCURRENT_API_REQUESTS) {
+    res.setHeader('Retry-After', '3');
+    res.status(503).json({
+      error: 'अभी अत्यधिक ट्रैफ़िक है — कृपया 3 सेकंड बाद पुनः प्रयास करें / High traffic peak — please retry in 3 seconds',
+    });
+    return;
+  }
+
+  inFlightApiRequests += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    inFlightApiRequests = Math.max(0, inFlightApiRequests - 1);
+  };
+  res.on('finish', release);
+  res.on('close', release);
+  next();
 });
 
 // --- Sliding-Window Memory-Bounded Rate Limiter for High-Traffic Protection ---
@@ -3741,8 +3782,31 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        etag: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (normalized.endsWith('/sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (normalized.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+          } else if (
+            normalized.includes('/shop-photos/') ||
+            /\.(png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(normalized)
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400'
+            );
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
@@ -3754,6 +3818,9 @@ async function startServer() {
       } | stateless=${IS_STATELESS_RUNTIME}]`
     );
   });
+  // Align keep-alive timeout above Google Cloud Load Balancer's 60s idle timeout to prevent peak 502s
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
 
   // Cloud Run graceful shutdown (SIGTERM / SIGINT drain window)
   const gracefulShutdown = (signal: string) => {
