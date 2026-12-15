@@ -1037,9 +1037,64 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// --- Lightweight Structured Cloud Logging & Peak-Traffic Metrics (Zero PII / Zero Secrets) ---
+type CloudLogSeverity = 'INFO' | 'WARNING' | 'ERROR';
+
+const SLOW_REQUEST_MS = Math.max(250, Number(process.env.SLOW_REQUEST_MS) || 1500);
+
+const serverMetrics = {
+  startedAt: new Date().toISOString(),
+  totalApiRequests: 0,
+  peakConcurrentApiRequests: 0,
+  rateLimited429: 0,
+  loadShed503: 0,
+  serverErrors5xx: 0,
+  slowRequests: 0,
+  lastErrorAt: null as string | null,
+};
+
+function logCloudEvent(
+  severity: CloudLogSeverity,
+  event: string,
+  details: Record<string, string | number | boolean | null | undefined> = {}
+): void {
+  const payload = JSON.stringify({
+    severity,
+    event,
+    service: 'dafaibazaar',
+    region: FIRESTORE_REGION,
+    timestamp: new Date().toISOString(),
+    ...details,
+  });
+  if (severity === 'ERROR') {
+    console.error(payload);
+  } else if (severity === 'WARNING') {
+    console.warn(payload);
+  } else {
+    console.log(payload);
+  }
+}
+
+function resolveRequestId(req: Request): string {
+  const traceHeader = req.headers['x-cloud-trace-context'];
+  if (typeof traceHeader === 'string' && traceHeader.trim()) {
+    return traceHeader.split('/')[0].slice(0, 32);
+  }
+  const incoming = req.headers['x-request-id'];
+  if (typeof incoming === 'string' && /^[a-zA-Z0-9_-]{6,48}$/.test(incoming.trim())) {
+    return incoming.trim();
+  }
+  return crypto.randomBytes(6).toString('hex');
+}
+
+function getSafeRoutePath(req: Request): string {
+  return (req.originalUrl || req.url || '/').split('?')[0].slice(0, 120);
+}
+
 // --- Cloud Run Liveness & Readiness Probes (excluded from rate limiting & auth) ---
 app.get('/healthz', (_req: Request, res: Response) => {
   const statusCode = isShuttingDown ? 503 : 200;
+  const mem = process.memoryUsage();
   res.setHeader('Cache-Control', 'no-store');
   res.status(statusCode).json({
     status: isShuttingDown ? 'draining' : 'ok',
@@ -1047,8 +1102,23 @@ app.get('/healthz', (_req: Request, res: Response) => {
     region: FIRESTORE_REGION,
     runtime: IS_CLOUD_RUN ? 'cloud-run' : 'node',
     stateless: IS_STATELESS_RUNTIME,
-    inFlightApiRequests,
     uptimeSec: Math.round(process.uptime()),
+    memoryMb: {
+      rss: Math.round(mem.rss / (1024 * 1024)),
+      heapUsed: Math.round(mem.heapUsed / (1024 * 1024)),
+    },
+    traffic: {
+      inFlightApiRequests,
+      maxConcurrentApiRequests: MAX_CONCURRENT_API_REQUESTS,
+      peakConcurrentApiRequests: serverMetrics.peakConcurrentApiRequests,
+      totalApiRequests: serverMetrics.totalApiRequests,
+      rateLimited429: serverMetrics.rateLimited429,
+      loadShed503: serverMetrics.loadShed503,
+      serverErrors5xx: serverMetrics.serverErrors5xx,
+      slowRequests: serverMetrics.slowRequests,
+      activeRateBuckets: rateBuckets.size,
+    },
+    lastErrorAt: serverMetrics.lastErrorAt,
     timestamp: new Date().toISOString(),
   });
 });
@@ -1059,38 +1129,86 @@ app.get('/readyz', (_req: Request, res: Response) => {
     res.status(503).json({ ready: false, reason: 'shutting_down' });
     return;
   }
-  res.status(200).json({ ready: true, service: 'dafaibazaar', region: FIRESTORE_REGION });
+  res.status(200).json({
+    ready: true,
+    service: 'dafaibazaar',
+    region: FIRESTORE_REGION,
+    inFlightApiRequests,
+  });
 });
 
-// --- Live Data Freshness & Traffic-Peak Concurrency Guard on /api/* ---
+// --- Live Data Freshness, Request Tracing & Traffic-Peak Concurrency Guard on /api/* ---
 app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const requestId = resolveRequestId(req);
+  const startMs = Date.now();
+  res.setHeader('X-Request-Id', requestId);
+
   // Never cache live orders, bookings, chat, shop ON/OFF, or auth responses on CDN/proxies
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Pragma', 'no-cache');
 
   if (isShuttingDown) {
+    serverMetrics.loadShed503 += 1;
     res.setHeader('Retry-After', '5');
     res.status(503).json({
       error: 'सर्वर रीस्टार्ट हो रहा है — कृपया कुछ सेकंड बाद पुनः प्रयास करें / Server is restarting — please retry shortly',
+      requestId,
     });
     return;
   }
 
   if (inFlightApiRequests >= MAX_CONCURRENT_API_REQUESTS) {
+    serverMetrics.loadShed503 += 1;
+    logCloudEvent('WARNING', 'peak_load_shed', {
+      requestId,
+      method: req.method,
+      path: getSafeRoutePath(req),
+      inFlightApiRequests,
+      maxConcurrentApiRequests: MAX_CONCURRENT_API_REQUESTS,
+    });
     res.setHeader('Retry-After', '3');
     res.status(503).json({
       error: 'अभी अत्यधिक ट्रैफ़िक है — कृपया 3 सेकंड बाद पुनः प्रयास करें / High traffic peak — please retry in 3 seconds',
+      requestId,
     });
     return;
   }
 
+  serverMetrics.totalApiRequests += 1;
   inFlightApiRequests += 1;
+  if (inFlightApiRequests > serverMetrics.peakConcurrentApiRequests) {
+    serverMetrics.peakConcurrentApiRequests = inFlightApiRequests;
+  }
+
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     inFlightApiRequests = Math.max(0, inFlightApiRequests - 1);
+    const durationMs = Date.now() - startMs;
+    const statusCode = res.statusCode;
+
+    if (statusCode >= 500) {
+      serverMetrics.serverErrors5xx += 1;
+      serverMetrics.lastErrorAt = new Date().toISOString();
+      logCloudEvent('ERROR', 'api_server_error', {
+        requestId,
+        method: req.method,
+        path: getSafeRoutePath(req),
+        statusCode,
+        durationMs,
+      });
+    } else if (durationMs >= SLOW_REQUEST_MS) {
+      serverMetrics.slowRequests += 1;
+      logCloudEvent('WARNING', 'slow_api_request', {
+        requestId,
+        method: req.method,
+        path: getSafeRoutePath(req),
+        statusCode,
+        durationMs,
+      });
+    }
   };
   res.on('finish', release);
   res.on('close', release);
@@ -1156,6 +1274,13 @@ function createRateLimiter(tier: string, maxRequests: number, windowMs = RATE_LI
     res.setHeader('RateLimit-Reset', String(retryAfterSec));
 
     if (bucket.count > maxRequests) {
+      serverMetrics.rateLimited429 += 1;
+      logCloudEvent('WARNING', 'rate_limit_exceeded', {
+        tier,
+        method: req.method,
+        path: getSafeRoutePath(req),
+        retryAfterSec,
+      });
       res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({
         error: `बहुत अधिक अनुरोध प्राप्त हुए हैं — कृपया ${retryAfterSec} सेकंड बाद पुनः प्रयास करें / Too many requests — please retry in ${retryAfterSec}s`,
@@ -3811,12 +3936,33 @@ async function startServer() {
     });
   }
 
+  // Global Express error middleware (structured Cloud Logging, zero stack/PII leakage to clients)
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const requestId = String(res.getHeader('X-Request-Id') || resolveRequestId(req));
+    serverMetrics.serverErrors5xx += 1;
+    serverMetrics.lastErrorAt = new Date().toISOString();
+    const safeMsg = err instanceof Error ? err.message.slice(0, 200) : 'Unexpected server error';
+    logCloudEvent('ERROR', 'unhandled_express_error', {
+      requestId,
+      method: req.method,
+      path: getSafeRoutePath(req),
+      errorMessage: safeMsg,
+    });
+    if (res.headersSent) return;
+    res.status(500).json({
+      error: 'सर्वर में अस्थायी त्रुटि हुई — कृपया पुनः प्रयास करें / Temporary server error — please try again',
+      requestId,
+    });
+  });
+
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(
-      `DafaiBazaar (दफाई बाज़ार) server running on http://0.0.0.0:${PORT} [${
-        IS_CLOUD_RUN ? 'Cloud Run' : 'Node'
-      } | stateless=${IS_STATELESS_RUNTIME}]`
-    );
+    logCloudEvent('INFO', 'server_started', {
+      port: PORT,
+      runtime: IS_CLOUD_RUN ? 'cloud-run' : 'node',
+      stateless: IS_STATELESS_RUNTIME,
+      maxConcurrentApiRequests: MAX_CONCURRENT_API_REQUESTS,
+      slowRequestMs: SLOW_REQUEST_MS,
+    });
   });
   // Align keep-alive timeout above Google Cloud Load Balancer's 60s idle timeout to prevent peak 502s
   server.keepAliveTimeout = 65_000;
@@ -3826,7 +3972,7 @@ async function startServer() {
   const gracefulShutdown = (signal: string) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    console.log(`Received ${signal}: draining connections for graceful shutdown...`);
+    logCloudEvent('WARNING', 'server_draining', { signal, inFlightApiRequests });
     server.close(() => {
       process.exit(0);
     });
@@ -3837,6 +3983,20 @@ async function startServer() {
 
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    serverMetrics.serverErrors5xx += 1;
+    serverMetrics.lastErrorAt = new Date().toISOString();
+    logCloudEvent('ERROR', 'unhandled_promise_rejection', {
+      errorMessage: reason instanceof Error ? reason.message.slice(0, 200) : String(reason).slice(0, 200),
+    });
+  });
+  process.on('uncaughtException', (err) => {
+    serverMetrics.serverErrors5xx += 1;
+    serverMetrics.lastErrorAt = new Date().toISOString();
+    logCloudEvent('ERROR', 'uncaught_exception', {
+      errorMessage: err.message.slice(0, 200),
+    });
+  });
 }
 
 startServer();
