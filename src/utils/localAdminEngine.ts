@@ -2202,18 +2202,15 @@ async function executeLocalApiRequest<T = any>(
 
   if (pathname === '/api/orders' && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference, customerMobile } = body || {};
+    const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference } = body || {};
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('कार्ट खाली है / Cart is empty');
     }
-    const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
-    if (!requestedMob) {
+    const accountMob = normalizeOrderMobile(user.mobile);
+    if (!accountMob) {
       throw new Error(
-        'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता / A valid 10-digit mobile number is required to place an order.'
+        'ऑर्डर करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से ऑर्डर नहीं किया जा सकता / Your account must have a valid 10-digit mobile number to place an order.'
       );
-    }
-    if (!normalizeOrderMobile(user.mobile)) {
-      user.mobile = requestedMob;
     }
 
     const byShop = new Map<string, { prod: Product; qty: number }[]>();
@@ -2278,7 +2275,7 @@ async function executeLocalApiRequest<T = any>(
         receiptNo,
         customerId: user.id,
         customerName: user.name,
-        customerMobile: requestedMob,
+        customerMobile: accountMob,
         deliveryAddress: deliveryAddress || user.address,
         shopkeeperId,
         shopName: sellerDisplayName,
@@ -2485,15 +2482,12 @@ async function executeLocalApiRequest<T = any>(
 
   if (pathname === '/api/bookings' && upperMethod === 'POST') {
     const user = requireLocalAuth(db);
-    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, quotedFee, customerMobile } = body || {};
-    const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
-    if (!requestedMob) {
+    const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, quotedFee } = body || {};
+    const accountMob = normalizeOrderMobile(user.mobile);
+    if (!accountMob) {
       throw new Error(
-        'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती / A valid 10-digit mobile number is required to make a booking.'
+        'बुकिंग करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से बुकिंग नहीं हो सकती / Your account must have a valid 10-digit mobile number to make a booking.'
       );
-    }
-    if (!normalizeOrderMobile(user.mobile)) {
-      user.mobile = requestedMob;
     }
     const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
     if (!provider || !provider.employeeCategory) {
@@ -2511,7 +2505,7 @@ async function executeLocalApiRequest<T = any>(
       bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
       customerId: user.id,
       customerName: user.name,
-      customerMobile: requestedMob,
+      customerMobile: accountMob,
       customerAddress: user.address,
       providerId: provider.id,
       providerName: provider.shopProfile?.shopName || provider.name,

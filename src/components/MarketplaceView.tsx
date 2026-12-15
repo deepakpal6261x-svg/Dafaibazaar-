@@ -44,7 +44,6 @@ import {
   formatCustomerPhone,
   formatFullCustomerAddress,
   isValidCustomerMobile,
-  normalizeCustomerMobile,
 } from '../utils/customerContact';
 import { type BookingPopupData } from './BookingTopBannerPopup';
 import { CategoryArtwork } from './CategoryArtwork';
@@ -240,7 +239,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   // Shop / Service Item Booking Modal State
   const [shopBookingTarget, setShopBookingTarget] = useState<UserAccount | null>(null);
   const [shopBookingSummary, setShopBookingSummary] = useState('');
-  const [shopBookingCustomerMobile, setShopBookingCustomerMobile] = useState(user?.mobile || '');
   const [shopBookingQuotedFee, setShopBookingQuotedFee] = useState<number | null>(null);
   const [shopBookingDate, setShopBookingDate] = useState(new Date().toISOString().slice(0, 10));
   const [shopBookingNotes, setShopBookingNotes] = useState('');
@@ -358,7 +356,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       item ? item.price : shop.serviceProfile?.rateAmount ?? 0
     );
     setShopBookingDate(new Date().toISOString().slice(0, 10));
-    setShopBookingCustomerMobile(user?.mobile || '');
     setShopBookingNotes('');
     setShopBookingPayment('cod');
     setShopBookingUtr('');
@@ -370,12 +367,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     if (!shopBookingTarget) return;
     setShopBookingError(null);
 
-    const cleanCustomerMobile = normalizeCustomerMobile(shopBookingCustomerMobile);
-    if (!isValidCustomerMobile(cleanCustomerMobile)) {
+    if (!isValidCustomerMobile(user?.mobile)) {
       setShopBookingError(
         isHi
-          ? 'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती।'
-          : 'A valid 10-digit mobile number is required to make a booking. Please enter your mobile number first.'
+          ? 'बुकिंग करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से बुकिंग नहीं हो सकती।'
+          : 'Your account must have a valid 10-digit mobile number to make a booking. Cannot proceed without a mobile number.'
       );
       return;
     }
@@ -407,7 +403,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             notes: combinedNotes,
             paymentMethod: shopBookingPayment,
             quotedFee: shopBookingQuotedFee ?? undefined,
-            customerMobile: cleanCustomerMobile,
           },
         }
       );
@@ -517,24 +512,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 value={shopBookingSummary}
                 onChange={(e) => setShopBookingSummary(e.target.value)}
                 className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                {isHi ? 'कस्टमर मोबाइल नंबर * (अनिवार्य)' : 'Customer Mobile Number * (Required)'}
-              </label>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                value={shopBookingCustomerMobile}
-                onChange={(e) => {
-                  setShopBookingCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
-                  if (shopBookingError) setShopBookingError(null);
-                }}
-                placeholder={isHi ? '10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter 10-digit mobile number'}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
               />
             </div>
 

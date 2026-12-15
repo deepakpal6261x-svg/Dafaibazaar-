@@ -53,7 +53,6 @@ import {
   formatCustomerPhone,
   formatFullCustomerAddress,
   isValidCustomerMobile,
-  normalizeCustomerMobile,
 } from '../utils/customerContact';
 import { isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
@@ -374,7 +373,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
   const [bookingProvider, setBookingProvider] = useState<UserAccount | null>(null);
   const [serviceSummary, setServiceSummary] = useState('');
-  const [bookingCustomerMobile, setBookingCustomerMobile] = useState(user?.mobile || '');
   const [bookingQuotedFee, setBookingQuotedFee] = useState<number | null>(null);
   const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
@@ -849,7 +847,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         : provider.serviceProfile?.rateAmount ?? 100
     );
     setNotes('');
-    setBookingCustomerMobile(user?.mobile || '');
     setBookingUtr('');
     setBookingDone(null);
     setBookingError(null);
@@ -860,14 +857,13 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     if (!bookingProvider) return;
     setBookingError(null);
 
-    const cleanCustomerMobile = normalizeCustomerMobile(bookingCustomerMobile);
-    if (!isValidCustomerMobile(cleanCustomerMobile)) {
+    if (!isValidCustomerMobile(user?.mobile)) {
       setBookingError(
         isBho
-          ? 'बुकिंग खातिर 10 अंक के मान्य मोबाइल नंबर जरूरी बा। बिना मोबाइल नंबर के बुकिंग नइखे हो सकत।'
+          ? 'बुकिंग खातिर आपके खाता में 10 अंक के मान्य मोबाइल नंबर दर्ज होखल जरूरी बा। बिना मोबाइल नंबर वाला खाता से बुकिंग नइखे हो सकत।'
           : isHi
-          ? 'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती।'
-          : 'A valid 10-digit mobile number is required to make a booking. Please enter your mobile number first.'
+          ? 'बुकिंग करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से बुकिंग नहीं हो सकती।'
+          : 'Your account must have a valid 10-digit mobile number to make a booking. Cannot proceed without a mobile number.'
       );
       return;
     }
@@ -899,7 +895,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
           notes: combinedNotes,
           paymentMethod,
           quotedFee: bookingQuotedFee ?? undefined,
-          customerMobile: cleanCustomerMobile,
         },
       });
       const provPhone = formatCustomerPhone(bookingProvider, isHi);
@@ -1076,28 +1071,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   value={serviceSummary}
                   onChange={(e) => setServiceSummary(e.target.value)}
                   className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  {isBho
-                    ? 'कस्टमर मोबाइल नंबर * (जरूरी)'
-                    : isHi
-                    ? 'कस्टमर मोबाइल नंबर * (अनिवार्य)'
-                    : 'Customer Mobile Number * (Required)'}
-                </label>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={bookingCustomerMobile}
-                  onChange={(e) => {
-                    setBookingCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
-                    if (bookingError) setBookingError(null);
-                  }}
-                  placeholder={isHi ? '10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter 10-digit mobile number'}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm font-mono tabular-nums"
                 />
               </div>
 

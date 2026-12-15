@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -29,7 +29,6 @@ import {
   formatCustomerPhone,
   formatFullCustomerAddress,
   isValidCustomerMobile,
-  normalizeCustomerMobile,
   resolveIncomingCustomerPhone,
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
@@ -98,15 +97,10 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery_partner');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [upiReference, setUpiReference] = useState('');
-  const [orderCustomerMobile, setOrderCustomerMobile] = useState(user?.mobile || '');
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
-
-  useEffect(() => {
-    setOrderCustomerMobile(user?.mobile || '');
-  }, [user?.id, user?.mobile]);
 
   // Unique shopkeepers represented in the current cart (for direct shopkeeper UPI/QR display)
   const cartShops = useMemo(() => {
@@ -218,12 +212,11 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
     setOrderError(null);
     setOrderMessage(null);
 
-    const cleanCustomerMobile = normalizeCustomerMobile(orderCustomerMobile);
-    if (!isValidCustomerMobile(cleanCustomerMobile)) {
+    if (!isValidCustomerMobile(user.mobile)) {
       setOrderError(
         isHi
-          ? 'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता।'
-          : 'A valid 10-digit mobile number is required to place an order. Please enter your mobile number first.'
+          ? 'ऑर्डर करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से ऑर्डर नहीं किया जा सकता।'
+          : 'Your account must have a valid 10-digit mobile number to place an order. Cannot proceed without a mobile number.'
       );
       return;
     }
@@ -248,7 +241,6 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
           paymentMethod,
           upiReference: paymentMethod === 'upi_direct' ? cleanUtr : undefined,
           deliveryAddress: user.address,
-          customerMobile: cleanCustomerMobile,
         },
       });
       onClearCart();
@@ -633,36 +625,15 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
             </div>
 
             {user && (
-              <div className="space-y-2.5">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                    <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    <span>{isHi ? 'कस्टमर मोबाइल नंबर * (अनिवार्य)' : 'Customer Mobile Number * (Required)'}</span>
-                  </label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    maxLength={10}
-                    required
-                    value={orderCustomerMobile}
-                    onChange={(e) => {
-                      setOrderCustomerMobile(e.target.value.replace(/\D/g, '').slice(0, 10));
-                      if (orderError) setOrderError(null);
-                    }}
-                    placeholder={isHi ? '10 अंकों का मोबाइल नंबर दर्ज करें' : 'Enter 10-digit mobile number'}
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-mono tabular-nums text-slate-900"
-                  />
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
-                  <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-slate-800">
-                      {isHi ? 'डिलीवरी पता: ' : 'Delivery Address: '}
-                    </span>
-                    {user.address.village}
-                    {user.address.city ? `, ${user.address.city}` : ''}, {user.address.district}
-                    {user.address.pincode ? ` - ${user.address.pincode}` : ''}
-                  </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-start gap-2">
+                <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-slate-800">
+                    {isHi ? 'डिलीवरी पता: ' : 'Delivery Address: '}
+                  </span>
+                  {user.address.village}
+                  {user.address.city ? `, ${user.address.city}` : ''}, {user.address.district}
+                  {user.address.pincode ? ` - ${user.address.pincode}` : ''}
                 </div>
               </div>
             )}

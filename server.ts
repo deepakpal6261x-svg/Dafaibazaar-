@@ -2299,20 +2299,17 @@ app.get('/api/orders', requireAuth, (req: AuthedRequest, res) => {
 
 app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference, customerMobile } = req.body || {};
+  const { items, deliveryMethod, paymentMethod, deliveryAddress, upiReference } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) {
     res.status(400).json({ error: 'कार्ट खाली है / Cart is empty' });
     return;
   }
-  const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
-  if (!requestedMob) {
+  const accountMob = normalizeOrderMobile(user.mobile);
+  if (!accountMob) {
     res.status(400).json({
-      error: 'ऑर्डर करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के ऑर्डर नहीं किया जा सकता / A valid 10-digit mobile number is required to place an order.',
+      error: 'ऑर्डर करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से ऑर्डर नहीं किया जा सकता / Your account must have a valid 10-digit mobile number to place an order.',
     });
     return;
-  }
-  if (!normalizeOrderMobile(user.mobile)) {
-    user.mobile = requestedMob;
   }
 
   // Group items by shopkeeper so each shop gets its own clean order with 0% commission
@@ -2384,7 +2381,7 @@ app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
       receiptNo,
       customerId: user.id,
       customerName: user.name,
-      customerMobile: requestedMob,
+      customerMobile: accountMob,
       deliveryAddress: deliveryAddress || user.address,
       shopkeeperId,
       shopName: sellerDisplayName,
@@ -2612,16 +2609,13 @@ app.get('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
 
 app.post('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
-  const { providerId, serviceSummary, scheduledDate, notes, paymentMethod, customerMobile } = req.body || {};
-  const requestedMob = customerMobile !== undefined ? normalizeOrderMobile(customerMobile) : normalizeOrderMobile(user.mobile);
-  if (!requestedMob) {
+  const { providerId, serviceSummary, scheduledDate, notes, paymentMethod } = req.body || {};
+  const accountMob = normalizeOrderMobile(user.mobile);
+  if (!accountMob) {
     res.status(400).json({
-      error: 'बुकिंग करने के लिए 10 अंकों का मान्य मोबाइल नंबर अनिवार्य है। बिना मोबाइल नंबर के बुकिंग नहीं हो सकती / A valid 10-digit mobile number is required to make a booking.',
+      error: 'बुकिंग करने के लिए आपके खाते में 10 अंकों का मान्य मोबाइल नंबर दर्ज होना अनिवार्य है। बिना मोबाइल नंबर वाले खाते से बुकिंग नहीं हो सकती / Your account must have a valid 10-digit mobile number to make a booking.',
     });
     return;
-  }
-  if (!normalizeOrderMobile(user.mobile)) {
-    user.mobile = requestedMob;
   }
   const provider = db.users.find((u) => u.id === providerId && u.role === 'employee' && u.status === 'active');
   if (!provider || !provider.employeeCategory) {
@@ -2634,7 +2628,7 @@ app.post('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
     bookingNo: `BK-${Math.floor(10000 + Math.random() * 89999)}`,
     customerId: user.id,
     customerName: user.name,
-    customerMobile: requestedMob,
+    customerMobile: accountMob,
     customerAddress: user.address,
     providerId: provider.id,
     providerName: provider.name,
