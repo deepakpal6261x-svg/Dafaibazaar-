@@ -2,6 +2,7 @@ import {
   arrayUnion,
   collection,
   doc,
+  limit,
   onSnapshot,
   query,
   setDoc,
@@ -12,6 +13,8 @@ import { db } from '../firebase';
 import type { ChatMessage, Order, ServiceBooking, UserAccount } from '../types';
 import { apiRequest } from '../utils/api';
 import { FIRESTORE_COLLECTIONS, stripUndefinedDeep } from './firestoreService';
+
+const CHAT_THREAD_QUERY_LIMIT = 100;
 
 export type ChatThreadKind = 'order' | 'booking' | 'shop';
 
@@ -322,7 +325,11 @@ export function subscribeToUserChatThreads(
 
   const attachOrderQuery = (bucketKey: string, field: 'customerId' | 'shopkeeperId' | 'deliveryPartnerId') => {
     try {
-      const q = query(collection(db, FIRESTORE_COLLECTIONS.orders), where(field, '==', user.id));
+      const q = query(
+        collection(db, FIRESTORE_COLLECTIONS.orders),
+        where(field, '==', user.id),
+        limit(CHAT_THREAD_QUERY_LIMIT)
+      );
       const unsub = onSnapshot(
         q,
         (snap) => {
@@ -373,7 +380,11 @@ export function subscribeToUserChatThreads(
 
   const attachBookingQuery = (bucketKey: string, field: 'customerId' | 'providerId') => {
     try {
-      const q = query(collection(db, FIRESTORE_COLLECTIONS.bookings), where(field, '==', user.id));
+      const q = query(
+        collection(db, FIRESTORE_COLLECTIONS.bookings),
+        where(field, '==', user.id),
+        limit(CHAT_THREAD_QUERY_LIMIT)
+      );
       const unsub = onSnapshot(
         q,
         (snap) => {

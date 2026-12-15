@@ -1,6 +1,7 @@
 import { INITIAL_SHOP_CATEGORIES } from '../data/constants';
 import { computeRegisteredCategoryCounts } from './categoryCounts';
 import {
+  FIRESTORE_HYDRATE_TTL_MS,
   hydrateDatabaseFromFirestore,
   syncDatabaseDiffToFirestore,
   type CloudDatabaseShape,
@@ -270,7 +271,6 @@ let lastFirestoreHydrateAt = 0;
 let firestoreHydrateInFlight: Promise<void> | null = null;
 let pendingCloudSync: Promise<void> = Promise.resolve();
 let cloudSyncDirty = false;
-const FIRESTORE_HYDRATE_TTL_MS = 8000;
 
 function cloneLocalDb(db: LocalAdminDatabase): LocalAdminDatabase {
   return JSON.parse(JSON.stringify(db)) as LocalAdminDatabase;
@@ -368,7 +368,10 @@ export async function ensureFirestoreHydrated(force = false): Promise<void> {
 
   firestoreHydrateInFlight = (async () => {
     try {
-      const { snapshot, hasCloudData } = await hydrateDatabaseFromFirestore();
+      if (cloudSyncDirty) {
+        await flushPendingCloudSync();
+      }
+      const { snapshot, hasCloudData } = await hydrateDatabaseFromFirestore({ force });
       const base = createDefaultLocalDb();
       if (hasCloudData) {
         const hydrated = mergeSnapshotIntoDb(base, snapshot);
@@ -985,11 +988,7 @@ export async function handleLocalApiRequest<T = any>(
   body?: any
 ): Promise<T> {
   const upperMethod = method.toUpperCase();
-  const [pathname] = rawUrl.split('?');
-  const forceHydrate =
-    upperMethod !== 'GET' ||
-    pathname === '/api/bootstrap' ||
-    pathname === '/api/admin/overview';
+  const forceHydrate = !lastSyncedCloudSnapshot && upperMethod !== 'GET';
   await ensureFirestoreHydrated(forceHydrate);
   const result = await executeLocalApiRequest<T>(rawUrl, method, body);
   if (upperMethod !== 'GET') {

@@ -3,15 +3,20 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   setDoc,
+  startAfter,
   updateDoc,
   writeBatch,
   type DocumentData,
   type QueryConstraint,
+  type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { classifyFirestoreError, db, type FirestoreErrorDetails } from '../firebase';
@@ -33,6 +38,67 @@ export const FIRESTORE_COLLECTIONS = {
 
 export type FirestoreCollectionName =
   (typeof FIRESTORE_COLLECTIONS)[keyof typeof FIRESTORE_COLLECTIONS];
+
+// Phase 2 Firestore Query Optimization constants (asia-south1)
+export const FIRESTORE_HYDRATE_TTL_MS = 8000;
+export const DEFAULT_FIRESTORE_LIST_LIMIT = 100;
+export const DEFAULT_FIRESTORE_PAGE_SIZE = 200;
+export const MAX_FIRESTORE_PAGE_SIZE = 500;
+
+export interface CollectionPaginationConfig {
+  pageSize: number;
+  maxDocs: number;
+}
+
+export const COLLECTION_HYDRATION_LIMITS: Record<
+  Exclude<FirestoreCollectionName, 'settings'>,
+  CollectionPaginationConfig
+> = {
+  users: { pageSize: 200, maxDocs: 1500 },
+  categories: { pageSize: 150, maxDocs: 300 },
+  categoryRequests: { pageSize: 100, maxDocs: 300 },
+  products: { pageSize: 200, maxDocs: 2000 },
+  orders: { pageSize: 200, maxDocs: 1500 },
+  bookings: { pageSize: 200, maxDocs: 1500 },
+  tokens: { pageSize: 150, maxDocs: 500 },
+  ledger: { pageSize: 200, maxDocs: 1000 },
+  complaints: { pageSize: 150, maxDocs: 500 },
+  masterAdminReceipts: { pageSize: 150, maxDocs: 500 },
+  auditLogs: { pageSize: 150, maxDocs: 300 },
+};
+
+export interface ListDocumentsPageOptions {
+  constraints?: QueryConstraint[];
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+}
+
+export interface PaginatedDocumentsResult<T> {
+  items: Array<T & { id: string }>;
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+  pageSize: number;
+}
+
+export interface ListDocumentsOptions {
+  limitCount?: number;
+  pageSize?: number;
+  maxDocs?: number;
+  paginate?: boolean;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+  forceRefresh?: boolean;
+  ttlMs?: number;
+}
+
+export interface HydrateDatabaseOptions {
+  force?: boolean;
+  ttlMs?: number;
+}
+
+export interface HydrateDatabaseResult {
+  snapshot: Partial<CloudDatabaseShape>;
+  hasCloudData: boolean;
+}
 
 export class FirestoreServiceError extends Error {
   readonly details: FirestoreErrorDetails;
@@ -71,6 +137,62 @@ export function getLastFirestoreError(): FirestoreErrorDetails | null {
 function notifyFirestoreError(details: FirestoreErrorDetails) {
   lastFirestoreError = details;
   errorListeners.forEach((fn) => fn(details));
+}
+
+// ---------------------------------------------------------------------------
+// Short-Lived TTL Read & Hydration Cache (FIRESTORE_HYDRATE_TTL_MS = 8000ms)
+// ---------------------------------------------------------------------------
+
+interface ListCacheEntry {
+  items: Array<Record<string, unknown> & { id: string }>;
+  fetchedAt: number;
+}
+
+const listQueryCache = new Map<string, ListCacheEntry>();
+const inFlightListQueries = new Map<string, Promise<Array<Record<string, unknown> & { id: string }>>>();
+
+let cachedHydrationResult: HydrateDatabaseResult | null = null;
+let lastHydratedAt = 0;
+let inFlightHydrationPromise: Promise<HydrateDatabaseResult> | null = null;
+
+function clampPositiveInt(value: number | undefined, fallback: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return fallback;
+  }
+  return Math.min(Math.max(1, Math.floor(value)), max);
+}
+
+function hasConstraintType(constraints: QueryConstraint[], types: ReadonlyArray<string>): boolean {
+  return constraints.some((c) => types.includes((c as { type?: string }).type || ''));
+}
+
+function buildListCacheKey(
+  collectionName: string,
+  paginate: boolean,
+  pageSize: number,
+  maxDocs: number,
+  limitCount: number
+): string {
+  return `${collectionName}|p:${paginate ? 1 : 0}|ps:${pageSize}|max:${maxDocs}|lim:${limitCount}`;
+}
+
+/**
+ * Invalidates cached collection reads and/or full database hydration state.
+ * Called automatically after Firestore writes to keep cache freshness exact.
+ */
+export function invalidateFirestoreHydrationCache(collectionName?: string): void {
+  cachedHydrationResult = null;
+  lastHydratedAt = 0;
+  if (!collectionName) {
+    listQueryCache.clear();
+    return;
+  }
+  const prefix = `${collectionName}|`;
+  for (const key of listQueryCache.keys()) {
+    if (key.startsWith(prefix)) {
+      listQueryCache.delete(key);
+    }
+  }
 }
 
 /**
@@ -132,6 +254,7 @@ export async function createDocument<T extends { id?: string }>(
         createdAt: (data as Record<string, unknown>).createdAt || now,
       });
       await setDoc(ref, payload as DocumentData);
+      invalidateFirestoreHydrationCache(collectionName);
       clearLastFirestoreError();
       return payload as T & { id: string };
     }
@@ -143,6 +266,7 @@ export async function createDocument<T extends { id?: string }>(
     });
     const createdRef = await addDoc(colRef, payload as DocumentData);
     await updateDoc(createdRef, { id: createdRef.id });
+    invalidateFirestoreHydrationCache(collectionName);
     clearLastFirestoreError();
     return { ...(payload as T), id: createdRef.id };
   } catch (err) {
@@ -168,21 +292,161 @@ export async function getDocumentById<T>(
 }
 
 /**
- * READ (list) documents from a Firestore collection with optional QueryConstraints.
+ * READ a single bounded page of documents from a Firestore collection using cursor pagination.
+ * Always enforces `limit(pageSize)` and deterministic `orderBy(documentId())` when paginating
+ * without an explicit `orderBy` constraint (no extra composite indexes needed).
  */
-export async function listDocuments<T>(
+export async function listDocumentsPage<T>(
   collectionName: string,
-  constraints: QueryConstraint[] = []
-): Promise<Array<T & { id: string }>> {
+  options: ListDocumentsPageOptions = {}
+): Promise<PaginatedDocumentsResult<T>> {
   try {
+    const baseConstraints = options.constraints ?? [];
+    const effectivePageSize = clampPositiveInt(
+      options.pageSize,
+      DEFAULT_FIRESTORE_PAGE_SIZE,
+      MAX_FIRESTORE_PAGE_SIZE
+    );
+    const hasLimit = hasConstraintType(baseConstraints, ['limit', 'limitToLast']);
+    const hasOrderBy = hasConstraintType(baseConstraints, ['orderBy']);
+    const hasWhere = hasConstraintType(baseConstraints, ['where']);
+
+    const finalConstraints: QueryConstraint[] = [...baseConstraints];
+    if (!hasOrderBy && (Boolean(options.cursor) || !hasWhere)) {
+      finalConstraints.push(orderBy(documentId()));
+    }
+    if (options.cursor) {
+      finalConstraints.push(startAfter(options.cursor));
+    }
+    if (!hasLimit) {
+      finalConstraints.push(limit(effectivePageSize));
+    }
+
     const colRef = collection(db, collectionName);
-    const q = constraints.length > 0 ? query(colRef, ...constraints) : colRef;
+    const q = query(colRef, ...finalConstraints);
     const snap = await getDocs(q);
     clearLastFirestoreError();
-    return snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+
+    const items = snap.docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    const hasMore = !hasLimit && snap.docs.length === effectivePageSize;
+
+    return {
+      items,
+      lastDoc,
+      hasMore,
+      pageSize: effectivePageSize,
+    };
   } catch (err) {
     handleError(err, 'list', collectionName);
   }
+}
+
+/**
+ * READ (list) documents from a Firestore collection with bounded `limit()`, optional cursor pagination,
+ * in-flight deduplication, and `FIRESTORE_HYDRATE_TTL_MS` (8000ms) TTL caching for default list reads.
+ */
+export async function listDocuments<T>(
+  collectionName: string,
+  constraints: QueryConstraint[] = [],
+  options: ListDocumentsOptions = {}
+): Promise<Array<T & { id: string }>> {
+  const paginate = Boolean(options.paginate);
+  const effectiveLimit = clampPositiveInt(
+    options.limitCount,
+    DEFAULT_FIRESTORE_LIST_LIMIT,
+    MAX_FIRESTORE_PAGE_SIZE
+  );
+  const effectivePageSize = clampPositiveInt(
+    options.pageSize,
+    DEFAULT_FIRESTORE_PAGE_SIZE,
+    MAX_FIRESTORE_PAGE_SIZE
+  );
+  const effectiveMaxDocs = clampPositiveInt(
+    options.maxDocs,
+    paginate ? Math.max(effectivePageSize, 1000) : effectiveLimit,
+    5000
+  );
+  const ttlMs =
+    typeof options.ttlMs === 'number' && options.ttlMs >= 0
+      ? options.ttlMs
+      : FIRESTORE_HYDRATE_TTL_MS;
+
+  const isCacheable = constraints.length === 0 && !options.cursor && ttlMs > 0;
+  const cacheKey = isCacheable
+    ? buildListCacheKey(collectionName, paginate, effectivePageSize, effectiveMaxDocs, effectiveLimit)
+    : '';
+
+  if (isCacheable && !options.forceRefresh) {
+    const cached = listQueryCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < ttlMs) {
+      return cached.items as unknown as Array<T & { id: string }>;
+    }
+    const inFlight = inFlightListQueries.get(cacheKey);
+    if (inFlight) {
+      return inFlight as unknown as Promise<Array<T & { id: string }>>;
+    }
+  }
+
+  const executeFetch = async (): Promise<Array<T & { id: string }>> => {
+    try {
+      if (!paginate) {
+        const page = await listDocumentsPage<T>(collectionName, {
+          constraints,
+          pageSize: effectiveLimit,
+          cursor: options.cursor ?? null,
+        });
+        if (isCacheable) {
+          listQueryCache.set(cacheKey, {
+            items: page.items as unknown as Array<Record<string, unknown> & { id: string }>,
+            fetchedAt: Date.now(),
+          });
+        }
+        return page.items;
+      }
+
+      const collected: Array<T & { id: string }> = [];
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = options.cursor ?? null;
+
+      while (collected.length < effectiveMaxDocs) {
+        const remaining = effectiveMaxDocs - collected.length;
+        const pageSize = Math.min(effectivePageSize, remaining);
+        const page = await listDocumentsPage<T>(collectionName, {
+          constraints,
+          pageSize,
+          cursor,
+        });
+        if (page.items.length === 0) break;
+        collected.push(...page.items);
+        if (!page.hasMore || !page.lastDoc) break;
+        cursor = page.lastDoc;
+      }
+
+      if (isCacheable) {
+        listQueryCache.set(cacheKey, {
+          items: collected as unknown as Array<Record<string, unknown> & { id: string }>,
+          fetchedAt: Date.now(),
+        });
+      }
+      return collected;
+    } catch (err) {
+      if (err instanceof FirestoreServiceError) throw err;
+      handleError(err, 'list', collectionName);
+    }
+  };
+
+  if (!isCacheable) {
+    return executeFetch();
+  }
+
+  const promise = executeFetch().finally(() => {
+    inFlightListQueries.delete(cacheKey);
+  });
+  inFlightListQueries.set(
+    cacheKey,
+    promise as unknown as Promise<Array<Record<string, unknown> & { id: string }>>
+  );
+  return promise;
 }
 
 /**
@@ -205,6 +469,7 @@ export async function updateDocument<T extends Record<string, unknown>>(
     } else {
       await updateDoc(ref, payload as DocumentData);
     }
+    invalidateFirestoreHydrationCache(collectionName);
     clearLastFirestoreError();
   } catch (err) {
     handleError(err, 'update', collectionName);
@@ -217,6 +482,7 @@ export async function updateDocument<T extends Record<string, unknown>>(
 export async function deleteDocument(collectionName: string, id: string): Promise<void> {
   try {
     await deleteDoc(doc(db, collectionName, id));
+    invalidateFirestoreHydrationCache(collectionName);
     clearLastFirestoreError();
   } catch (err) {
     handleError(err, 'delete', collectionName);
@@ -224,16 +490,21 @@ export async function deleteDocument(collectionName: string, id: string): Promis
 }
 
 /**
- * REALTIME SUBSCRIBE to a Firestore collection with clean security-rule error handling.
+ * REALTIME SUBSCRIBE to a Firestore collection with bounded `limit()` safeguard
+ * and clean security-rule error handling.
  */
 export function subscribeToCollection<T>(
   collectionName: string,
   onData: (items: Array<T & { id: string }>) => void,
   onError?: (details: FirestoreErrorDetails) => void,
-  constraints: QueryConstraint[] = []
+  constraints: QueryConstraint[] = [],
+  maxDocs = DEFAULT_FIRESTORE_LIST_LIMIT
 ): Unsubscribe {
   const colRef = collection(db, collectionName);
-  const q = constraints.length > 0 ? query(colRef, ...constraints) : colRef;
+  const hasLimit = hasConstraintType(constraints, ['limit', 'limitToLast']);
+  const boundedLimit = clampPositiveInt(maxDocs, DEFAULT_FIRESTORE_LIST_LIMIT, MAX_FIRESTORE_PAGE_SIZE);
+  const finalConstraints = hasLimit ? constraints : [...constraints, limit(boundedLimit)];
+  const q = query(colRef, ...finalConstraints);
   return onSnapshot(
     q,
     (snap) => {
@@ -258,15 +529,19 @@ function createCollectionCrud<T extends { id?: string }>(collectionName: Firesto
   return {
     create: (data: T, customId?: string) => createDocument<T>(collectionName, data, customId),
     getById: (id: string) => getDocumentById<T>(collectionName, id),
-    list: (constraints?: QueryConstraint[]) => listDocuments<T>(collectionName, constraints),
+    list: (constraints?: QueryConstraint[], options?: ListDocumentsOptions) =>
+      listDocuments<T>(collectionName, constraints, options),
+    listPage: (options?: ListDocumentsPageOptions) =>
+      listDocumentsPage<T>(collectionName, options),
     update: (id: string, updates: Partial<T>) =>
       updateDocument(collectionName, id, updates as Record<string, unknown>),
     remove: (id: string) => deleteDocument(collectionName, id),
     subscribe: (
       onData: (items: Array<T & { id: string }>) => void,
       onError?: (details: FirestoreErrorDetails) => void,
-      constraints?: QueryConstraint[]
-    ) => subscribeToCollection<T>(collectionName, onData, onError, constraints),
+      constraints?: QueryConstraint[],
+      maxDocs?: number
+    ) => subscribeToCollection<T>(collectionName, onData, onError, constraints, maxDocs),
   };
 }
 
@@ -326,62 +601,47 @@ const ARRAY_COLLECTIONS = [
 type ArrayCollectionKey = (typeof ARRAY_COLLECTIONS)[number];
 
 /**
- * Fetches all DafaiBazaar collections from Firebase Firestore in parallel.
- * Returns `{ snapshot, hasCloudData }` or throws a classified FirestoreServiceError.
+ * Fetches DafaiBazaar collections from Firebase Firestore (asia-south1) using bounded `limit()`
+ * and cursor pagination, protected by `FIRESTORE_HYDRATE_TTL_MS = 8000` TTL caching and
+ * in-flight request deduplication so repeated calls do not trigger redundant Firestore reads.
  */
-export async function hydrateDatabaseFromFirestore(): Promise<{
-  snapshot: Partial<CloudDatabaseShape>;
-  hasCloudData: boolean;
-}> {
-  try {
-    const [
-      users,
-      categories,
-      categoryRequests,
-      products,
-      orders,
-      bookings,
-      tokens,
-      ledger,
-      complaints,
-      masterAdminReceipts,
-      auditLogs,
-      appSettingsDoc,
-    ] = await Promise.all([
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.users),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.categories),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.categoryRequests),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.products),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.orders),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.bookings),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.tokens),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.ledger),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.complaints),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.masterAdminReceipts),
-      listDocuments<Record<string, unknown>>(FIRESTORE_COLLECTIONS.auditLogs),
-      getDocumentById<{
-        subscriptionConfig?: Record<string, unknown>;
-        masterAdminBank?: Record<string, unknown>;
-      }>(FIRESTORE_COLLECTIONS.settings, 'app_config'),
-    ]);
+export async function hydrateDatabaseFromFirestore(
+  options: HydrateDatabaseOptions = {}
+): Promise<HydrateDatabaseResult> {
+  const force = Boolean(options.force);
+  const ttlMs =
+    typeof options.ttlMs === 'number' && options.ttlMs >= 0
+      ? options.ttlMs
+      : FIRESTORE_HYDRATE_TTL_MS;
 
-    const hasCloudData =
-      users.length > 0 ||
-      categories.length > 0 ||
-      products.length > 0 ||
-      orders.length > 0 ||
-      bookings.length > 0 ||
-      tokens.length > 0 ||
-      ledger.length > 0 ||
-      complaints.length > 0 ||
-      masterAdminReceipts.length > 0 ||
-      Boolean(appSettingsDoc);
+  if (
+    !force &&
+    cachedHydrationResult &&
+    lastHydratedAt > 0 &&
+    Date.now() - lastHydratedAt < ttlMs
+  ) {
+    return cachedHydrationResult;
+  }
 
-    clearLastFirestoreError();
+  if (inFlightHydrationPromise) {
+    return inFlightHydrationPromise;
+  }
 
-    return {
-      hasCloudData,
-      snapshot: {
+  const loadCollectionPaginated = (key: ArrayCollectionKey) => {
+    const colName = FIRESTORE_COLLECTIONS[key];
+    const cfg = COLLECTION_HYDRATION_LIMITS[key];
+    return listDocuments<Record<string, unknown>>(colName, [], {
+      paginate: true,
+      pageSize: cfg.pageSize,
+      maxDocs: cfg.maxDocs,
+      forceRefresh: force,
+      ttlMs,
+    });
+  };
+
+  inFlightHydrationPromise = (async (): Promise<HydrateDatabaseResult> => {
+    try {
+      const [
         users,
         categories,
         categoryRequests,
@@ -393,14 +653,70 @@ export async function hydrateDatabaseFromFirestore(): Promise<{
         complaints,
         masterAdminReceipts,
         auditLogs,
-        subscriptionConfig: appSettingsDoc?.subscriptionConfig,
-        masterAdminBank: appSettingsDoc?.masterAdminBank,
-      },
-    };
-  } catch (err) {
-    if (err instanceof FirestoreServiceError) throw err;
-    handleError(err, 'hydrate', 'dafaibazaar');
-  }
+        appSettingsDoc,
+      ] = await Promise.all([
+        loadCollectionPaginated('users'),
+        loadCollectionPaginated('categories'),
+        loadCollectionPaginated('categoryRequests'),
+        loadCollectionPaginated('products'),
+        loadCollectionPaginated('orders'),
+        loadCollectionPaginated('bookings'),
+        loadCollectionPaginated('tokens'),
+        loadCollectionPaginated('ledger'),
+        loadCollectionPaginated('complaints'),
+        loadCollectionPaginated('masterAdminReceipts'),
+        loadCollectionPaginated('auditLogs'),
+        getDocumentById<{
+          subscriptionConfig?: Record<string, unknown>;
+          masterAdminBank?: Record<string, unknown>;
+        }>(FIRESTORE_COLLECTIONS.settings, 'app_config'),
+      ]);
+
+      const hasCloudData =
+        users.length > 0 ||
+        categories.length > 0 ||
+        products.length > 0 ||
+        orders.length > 0 ||
+        bookings.length > 0 ||
+        tokens.length > 0 ||
+        ledger.length > 0 ||
+        complaints.length > 0 ||
+        masterAdminReceipts.length > 0 ||
+        Boolean(appSettingsDoc);
+
+      clearLastFirestoreError();
+
+      const result: HydrateDatabaseResult = {
+        hasCloudData,
+        snapshot: {
+          users,
+          categories,
+          categoryRequests,
+          products,
+          orders,
+          bookings,
+          tokens,
+          ledger,
+          complaints,
+          masterAdminReceipts,
+          auditLogs,
+          subscriptionConfig: appSettingsDoc?.subscriptionConfig,
+          masterAdminBank: appSettingsDoc?.masterAdminBank,
+        },
+      };
+
+      cachedHydrationResult = result;
+      lastHydratedAt = Date.now();
+      return result;
+    } catch (err) {
+      if (err instanceof FirestoreServiceError) throw err;
+      handleError(err, 'hydrate', 'dafaibazaar');
+    } finally {
+      inFlightHydrationPromise = null;
+    }
+  })();
+
+  return inFlightHydrationPromise;
 }
 
 interface BatchOp {
@@ -503,6 +819,23 @@ export async function syncDatabaseDiffToFirestore(
       }
       await batch.commit();
     }
+
+    // Keep TTL cache fresh with the newly committed snapshot and clear stale per-collection lists
+    const touchedCollections = new Set(ops.map((op) => op.collectionName));
+    touchedCollections.forEach((colName) => {
+      const prefix = `${colName}|`;
+      for (const key of listQueryCache.keys()) {
+        if (key.startsWith(prefix)) {
+          listQueryCache.delete(key);
+        }
+      }
+    });
+    cachedHydrationResult = {
+      hasCloudData: true,
+      snapshot: nextDb,
+    };
+    lastHydratedAt = Date.now();
+
     clearLastFirestoreError();
     return ops.length;
   } catch (err) {
