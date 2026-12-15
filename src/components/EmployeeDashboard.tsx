@@ -43,6 +43,7 @@ import {
   buildOrderDeliveryShareText,
   formatCustomerPhone,
   formatFullCustomerAddress,
+  resolveIncomingCustomerPhone,
 } from '../utils/customerContact';
 import { BecomeEmployeeCard } from './BecomeEmployeeCard';
 import { DeliveryShareActions } from './DeliveryShareActions';
@@ -2240,7 +2241,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   {myIncomingOrders.map((order) => {
                     const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                     const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
-                    const phoneInfo = formatCustomerPhone(order, isHi);
+                    const phoneInfo = resolveIncomingCustomerPhone(order, isHi, user);
                     const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                     return (
                       <div
@@ -2345,7 +2346,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                               </div>
                               <DeliveryShareActions
                                 shareTitle={`${isHi ? 'ऑर्डर डिलीवरी' : 'Order Delivery'} · ${order.receiptNo}`}
-                                shareText={buildOrderDeliveryShareText(order, isHi)}
+                                shareText={buildOrderDeliveryShareText(order, isHi, user)}
                                 isHi={isHi}
                               />
                             </div>
@@ -2421,7 +2422,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   })}
 
                   {myIncomingBookings.map((bk) => {
-                    const bkPhone = formatCustomerPhone(bk, isHi);
+                    const bkPhone = resolveIncomingCustomerPhone(bk, isHi, user);
                     const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
                     return (
                       <div
@@ -2524,7 +2525,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                             </div>
                             <DeliveryShareActions
                               shareTitle={`${isHi ? 'बुकिंग विवरण' : 'Booking Details'} · ${bk.bookingNo}`}
-                              shareText={buildBookingDeliveryShareText(bk, isHi)}
+                              shareText={buildBookingDeliveryShareText(bk, isHi, user)}
                               isHi={isHi}
                             />
                           </div>
@@ -3506,7 +3507,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   {myIncomingOrders.map((order) => {
                     const idx = ORDER_TIMELINE_STEPS.findIndex((s) => s.status === order.status);
                     const nextStep = ORDER_TIMELINE_STEPS[idx + 1];
-                    const phoneInfo = formatCustomerPhone(order, isHi);
+                    const phoneInfo = resolveIncomingCustomerPhone(order, isHi, user);
                     const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
                     return (
                       <div
@@ -3623,7 +3624,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                           </div>
                           <DeliveryShareActions
                             shareTitle={`${isHi ? 'ऑर्डर डिलीवरी' : 'Order Delivery'} · ${order.receiptNo}`}
-                            shareText={buildOrderDeliveryShareText(order, isHi)}
+                            shareText={buildOrderDeliveryShareText(order, isHi, user)}
                             isHi={isHi}
                           />
                         </div>
@@ -3672,7 +3673,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   })}
 
                   {myIncomingBookings.map((bk) => {
-                    const bkPhone = formatCustomerPhone(bk, isHi);
+                    const bkPhone = resolveIncomingCustomerPhone(bk, isHi, user);
                     const bkFullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
                     return (
                       <div
@@ -3776,7 +3777,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                               </div>
                               <DeliveryShareActions
                                 shareTitle={`${isHi ? 'बुकिंग विवरण' : 'Booking Details'} · ${bk.bookingNo}`}
-                                shareText={buildBookingDeliveryShareText(bk, isHi)}
+                                shareText={buildBookingDeliveryShareText(bk, isHi, user)}
                                 isHi={isHi}
                               />
                             </div>

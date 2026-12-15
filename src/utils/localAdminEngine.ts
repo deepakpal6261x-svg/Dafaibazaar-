@@ -643,13 +643,19 @@ function mergeLocalAddressWithFallback(
 function findLocalCustomerAccount(
   users: LocalStoredUser[],
   customerId: string,
-  customerName?: string
+  customerName?: string,
+  excludeProviderId?: string
 ): LocalStoredUser | undefined {
   const byId = users.find((u) => u.id === customerId);
   if (byId) return byId;
   const cleanName = (customerName || '').trim().toLowerCase();
   if (!cleanName) return undefined;
-  return users.find((u) => u.name.trim().toLowerCase() === cleanName && Boolean(u.mobile));
+  return users.find(
+    (u) =>
+      u.id !== excludeProviderId &&
+      u.name.trim().toLowerCase() === cleanName &&
+      Boolean(u.mobile)
+  );
 }
 
 function sanitizeOrderForViewer(
@@ -669,7 +675,12 @@ function sanitizeOrderForViewer(
     return { ...o, customerMobile: '' };
   }
 
-  const customerAccount = findLocalCustomerAccount(users, o.customerId, o.customerName);
+  const customerAccount = findLocalCustomerAccount(
+    users,
+    o.customerId,
+    o.customerName,
+    o.customerId !== o.shopkeeperId ? o.shopkeeperId : undefined
+  );
   return {
     ...o,
     customerMobile: o.customerMobile?.trim() || customerAccount?.mobile || '',
@@ -692,7 +703,12 @@ function sanitizeBookingForViewer(
     return { ...b, customerMobile: '' };
   }
 
-  const customerAccount = findLocalCustomerAccount(users, b.customerId, b.customerName);
+  const customerAccount = findLocalCustomerAccount(
+    users,
+    b.customerId,
+    b.customerName,
+    b.customerId !== b.providerId ? b.providerId : undefined
+  );
   return {
     ...b,
     customerMobile: b.customerMobile?.trim() || customerAccount?.mobile || '',

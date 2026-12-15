@@ -7,6 +7,15 @@ export interface FormattedCustomerPhone {
   whatsappDisplay: string;
   whatsappHref: string | null;
   hasWhatsapp: boolean;
+  isSelfPlaced?: boolean;
+  matchesProviderMobile?: boolean;
+}
+
+function last10Digits(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7) return '';
+  return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
 function pickFirstPhoneString(candidates: unknown[]): string {
@@ -115,6 +124,122 @@ export function formatCustomerPhone(
       : 'WhatsApp number not available',
     whatsappHref,
     hasWhatsapp,
+  };
+}
+
+/**
+ * Strictly extracts the ordering/booking CUSTOMER's mobile & WhatsApp number for incoming
+ * orders/bookings shown to a provider/shopkeeper.
+ * - Reads ONLY customer-scoped fields (never provider/shop fields).
+ * - Clearly flags self-orders/self-bookings or collisions with the provider's own mobile number
+ *   so the provider never mistakes their own number for a customer's number.
+ */
+export function resolveIncomingCustomerPhone(
+  record: Record<string, any> | undefined | null,
+  isHi: boolean,
+  providerUser?: { id?: string; mobile?: string } | null
+): FormattedCustomerPhone {
+  if (!record || typeof record !== 'object') {
+    return {
+      display: isHi
+        ? 'ग्राहक का नंबर अलग से उपलब्ध नहीं'
+        : 'Customer mobile not separately available',
+      telHref: null,
+      hasPhone: false,
+      whatsappDisplay: isHi
+        ? 'WhatsApp नंबर अलग से उपलब्ध नहीं'
+        : 'WhatsApp not separately available',
+      whatsappHref: null,
+      hasWhatsapp: false,
+    };
+  }
+
+  const addr = record.deliveryAddress || record.customerAddress || {};
+  const cust = record.customer || {};
+
+  const primaryRaw = pickFirstPhoneString([
+    record.customerMobile,
+    record.customerPhone,
+    cust?.mobile,
+    cust?.phone,
+    addr?.mobile,
+    addr?.phone,
+    record.customerWhatsapp,
+  ]);
+
+  const whatsappRaw = pickFirstPhoneString([
+    record.customerWhatsapp,
+    cust?.whatsapp,
+    cust?.whatsappNumber,
+    primaryRaw,
+  ]);
+
+  const isSelfPlaced = Boolean(
+    providerUser?.id && record.customerId && record.customerId === providerUser.id
+  );
+  const provDigits = last10Digits(providerUser?.mobile);
+  const custDigits = last10Digits(primaryRaw);
+  const waDigits = last10Digits(whatsappRaw);
+  const matchesProviderMobile = Boolean(
+    provDigits && ((custDigits && custDigits === provDigits) || (waDigits && waDigits === provDigits))
+  );
+
+  if (isSelfPlaced) {
+    return {
+      display: isHi
+        ? 'अलग ग्राहक नंबर नहीं (आपकी ही आईडी से ऑर्डर/बुकिंग)'
+        : 'No separate customer number (placed from your own account)',
+      telHref: null,
+      hasPhone: false,
+      whatsappDisplay: isHi
+        ? 'अलग WhatsApp नंबर उपलब्ध नहीं'
+        : 'Separate WhatsApp not available',
+      whatsappHref: null,
+      hasWhatsapp: false,
+      isSelfPlaced: true,
+      matchesProviderMobile,
+    };
+  }
+
+  if (matchesProviderMobile) {
+    return {
+      display: isHi
+        ? 'ग्राहक का अलग नंबर उपलब्ध नहीं (प्रदाता नंबर से मेल खाता है)'
+        : 'Separate customer number unavailable (matches provider number)',
+      telHref: null,
+      hasPhone: false,
+      whatsappDisplay: isHi
+        ? 'अलग WhatsApp नंबर उपलब्ध नहीं'
+        : 'Separate WhatsApp not available',
+      whatsappHref: null,
+      hasWhatsapp: false,
+      isSelfPlaced: false,
+      matchesProviderMobile: true,
+    };
+  }
+
+  const telHref = primaryRaw ? buildTelHref(primaryRaw) : null;
+  const whatsappHref = whatsappRaw ? buildWhatsAppHref(whatsappRaw) : null;
+  const hasPhone = Boolean(telHref);
+  const hasWhatsapp = Boolean(whatsappHref);
+
+  return {
+    display: hasPhone
+      ? primaryRaw
+      : isHi
+      ? 'ग्राहक का नंबर अलग से उपलब्ध नहीं'
+      : 'Customer mobile not separately available',
+    telHref,
+    hasPhone,
+    whatsappDisplay: hasWhatsapp
+      ? whatsappRaw
+      : isHi
+      ? 'WhatsApp नंबर अलग से उपलब्ध नहीं'
+      : 'WhatsApp not separately available',
+    whatsappHref,
+    hasWhatsapp,
+    isSelfPlaced: false,
+    matchesProviderMobile: false,
   };
 }
 
@@ -238,8 +363,14 @@ export async function shareTextSafely(params: {
 /**
  * Builds a complete, ready-to-forward delivery summary for an incoming Order.
  */
-export function buildOrderDeliveryShareText(order: Order, isHi: boolean): string {
-  const phone = formatCustomerPhone(order, isHi);
+export function buildOrderDeliveryShareText(
+  order: Order,
+  isHi: boolean,
+  providerUser?: { id?: string; mobile?: string } | null
+): string {
+  const phone = providerUser
+    ? resolveIncomingCustomerPhone(order, isHi, providerUser)
+    : formatCustomerPhone(order, isHi);
   const fullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
   const itemsText = Array.isArray(order.items)
     ? order.items.map((it) => `${it.name} × ${it.qty}`).join(', ')
@@ -275,8 +406,14 @@ export function buildOrderDeliveryShareText(order: Order, isHi: boolean): string
 /**
  * Builds a complete, ready-to-forward customer contact & address summary for an incoming Booking.
  */
-export function buildBookingDeliveryShareText(bk: ServiceBooking, isHi: boolean): string {
-  const phone = formatCustomerPhone(bk, isHi);
+export function buildBookingDeliveryShareText(
+  bk: ServiceBooking,
+  isHi: boolean,
+  providerUser?: { id?: string; mobile?: string } | null
+): string {
+  const phone = providerUser
+    ? resolveIncomingCustomerPhone(bk, isHi, providerUser)
+    : formatCustomerPhone(bk, isHi);
   const fullAddress = formatFullCustomerAddress(bk.customerAddress, isHi);
 
   if (isHi) {

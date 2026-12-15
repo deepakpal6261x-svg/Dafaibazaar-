@@ -708,10 +708,16 @@ function sanitizeOrderForViewer(o: Order, viewer: StoredUser): Order {
   }
 
   const cleanOrderName = (o.customerName || '').trim().toLowerCase();
+  const excludeShopId = o.customerId !== o.shopkeeperId ? o.shopkeeperId : undefined;
   const customerAccount =
     db.users.find((u) => u.id === o.customerId) ||
     (cleanOrderName
-      ? db.users.find((u) => u.name.trim().toLowerCase() === cleanOrderName && Boolean(u.mobile))
+      ? db.users.find(
+          (u) =>
+            u.id !== excludeShopId &&
+            u.name.trim().toLowerCase() === cleanOrderName &&
+            Boolean(u.mobile)
+        )
       : undefined);
   return {
     ...o,
@@ -732,10 +738,16 @@ function sanitizeBookingForViewer(b: ServiceBooking, viewer: StoredUser): Servic
   }
 
   const cleanBookingName = (b.customerName || '').trim().toLowerCase();
+  const excludeProviderId = b.customerId !== b.providerId ? b.providerId : undefined;
   const customerAccount =
     db.users.find((u) => u.id === b.customerId) ||
     (cleanBookingName
-      ? db.users.find((u) => u.name.trim().toLowerCase() === cleanBookingName && Boolean(u.mobile))
+      ? db.users.find(
+          (u) =>
+            u.id !== excludeProviderId &&
+            u.name.trim().toLowerCase() === cleanBookingName &&
+            Boolean(u.mobile)
+        )
       : undefined);
   return {
     ...b,
