@@ -243,6 +243,28 @@ jobs:
               --skipVersionUpgrade < /dev/null
           fi
 
+          # Ensure AndroidManifest.xml always retains microphone, audio, and notification permissions
+          node - <<'NODE'
+          const fs = require('fs');
+          const manifestPath = 'android-twa/app/src/main/AndroidManifest.xml';
+          let xml = fs.readFileSync(manifestPath, 'utf8');
+          const requiredTags = [
+            '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+            '<uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+            '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>',
+            '<uses-feature android:name="android.hardware.microphone" android:required="false"/>',
+          ];
+          const missing = requiredTags.filter((tag) => {
+            const match = tag.match(/android:name="([^"]+)"/);
+            return match ? !xml.includes(match[1]) : !xml.includes(tag);
+          });
+          if (missing.length > 0) {
+            xml = xml.replace(/<application\b/, `    ${missing.join('\n    ')}\n\n    <application`);
+            fs.writeFileSync(manifestPath, xml, 'utf8');
+            console.log('Restored required Android permissions in AndroidManifest.xml:', missing.length);
+          }
+          NODE
+
       - name: Build signed release Android APK (non-interactive)
         working-directory: android-twa
         env:

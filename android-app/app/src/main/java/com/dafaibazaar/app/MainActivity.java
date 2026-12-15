@@ -17,9 +17,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
@@ -43,6 +45,8 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
@@ -69,10 +73,13 @@ public class MainActivity extends AppCompatActivity {
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
     private PermissionRequest pendingWebPermissionRequest;
+    private String pendingVoiceLocale = "hi-IN";
 
     private ActivityResultLauncher<Intent> fileChooserLauncher;
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
-    private ActivityResultLauncher<String> cameraPermissionLauncher;
+    private ActivityResultLauncher<String[]> webPermissionLauncher;
+    private ActivityResultLauncher<String> audioPermissionLauncher;
+    private ActivityResultLauncher<Intent> voiceSearchLauncher;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -197,16 +204,50 @@ public class MainActivity extends AppCompatActivity {
                 }
         );
 
-        cameraPermissionLauncher = registerForActivityResult(
-                new ActivityResultContracts.RequestPermission(),
-                granted -> {
+        webPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestMultiplePermissions(),
+                result -> {
                     if (pendingWebPermissionRequest != null) {
-                        if (granted) {
+                        boolean allGranted = !result.isEmpty();
+                        for (Boolean granted : result.values()) {
+                            if (!Boolean.TRUE.equals(granted)) {
+                                allGranted = false;
+                                break;
+                            }
+                        }
+                        if (allGranted) {
                             pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());
                         } else {
                             pendingWebPermissionRequest.deny();
                         }
                         pendingWebPermissionRequest = null;
+                    }
+                }
+        );
+
+        audioPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    if (Boolean.TRUE.equals(granted)) {
+                        launchNativeVoiceRecognizer(pendingVoiceLocale);
+                    } else {
+                        dispatchVoiceErrorToWeb("not-allowed");
+                    }
+                }
+        );
+
+        voiceSearchLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
+                        ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                        if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {
+                            dispatchVoiceResultToWeb(matches.get(0).trim());
+                            return;
+                        }
+                        dispatchVoiceErrorToWeb("no-speech");
+                    } else {
+                        dispatchVoiceErrorToWeb("cancelled");
                     }
                 }
         );
@@ -237,6 +278,8 @@ public class MainActivity extends AppCompatActivity {
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
+
+        webView.addJavascriptInterface(new VoiceSearchBridge(), "DafaiBazaarVoice");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -303,23 +346,28 @@ public class MainActivity extends AppCompatActivity {
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> {
                     String[] resources = request.getResources();
-                    boolean needsCamera = false;
+                    List<String> missingPermissions = new ArrayList<>();
                     for (String res : resources) {
                         if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
-                            needsCamera = true;
-                            break;
+                            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                                missingPermissions.add(Manifest.permission.CAMERA);
+                            }
+                        } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                            if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                                missingPermissions.add(Manifest.permission.RECORD_AUDIO);
+                            }
                         }
                     }
-                    if (!needsCamera) {
-                        request.grant(resources);
-                        return;
-                    }
-                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
-                            == PackageManager.PERMISSION_GRANTED) {
+                    if (missingPermissions.isEmpty()) {
                         request.grant(resources);
                     } else {
+                        if (pendingWebPermissionRequest != null) {
+                            pendingWebPermissionRequest.deny();
+                        }
                         pendingWebPermissionRequest = request;
-                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA);
+                        webPermissionLauncher.launch(missingPermissions.toArray(new String[0]));
                     }
                 });
             }
@@ -559,8 +607,59 @@ public class MainActivity extends AppCompatActivity {
         super.onPause();
     }
 
+    private void launchNativeVoiceRecognizer(String locale) {
+        String resolvedLocale = (locale != null && !locale.trim().isEmpty()) ? locale.trim() : "hi-IN";
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolvedLocale);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolvedLocale);
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "बोलकर खोजें / Speak to search");
+        try {
+            voiceSearchLauncher.launch(intent);
+        } catch (ActivityNotFoundException e) {
+            dispatchVoiceErrorToWeb("unavailable");
+        }
+    }
+
+    private void dispatchVoiceResultToWeb(String spokenText) {
+        if (webView == null) return;
+        String jsArg = JSONObject.quote(spokenText);
+        runOnUiThread(() -> webView.evaluateJavascript(
+                "if (typeof window.__onDafaiBazaarVoiceResult === 'function') { window.__onDafaiBazaarVoiceResult(" + jsArg + "); }",
+                null
+        ));
+    }
+
+    private void dispatchVoiceErrorToWeb(String errorCode) {
+        if (webView == null) return;
+        String jsArg = JSONObject.quote(errorCode);
+        runOnUiThread(() -> webView.evaluateJavascript(
+                "if (typeof window.__onDafaiBazaarVoiceError === 'function') { window.__onDafaiBazaarVoiceError(" + jsArg + "); }",
+                null
+        ));
+    }
+
+    private class VoiceSearchBridge {
+        @JavascriptInterface
+        public void startVoiceSearch(String locale) {
+            pendingVoiceLocale = (locale != null && !locale.trim().isEmpty()) ? locale.trim() : "hi-IN";
+            runOnUiThread(() -> {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    launchNativeVoiceRecognizer(pendingVoiceLocale);
+                } else {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+                }
+            });
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        if (pendingWebPermissionRequest != null) {
+            pendingWebPermissionRequest.deny();
+            pendingWebPermissionRequest = null;
+        }
         if (webView != null) {
             webView.destroy();
         }
