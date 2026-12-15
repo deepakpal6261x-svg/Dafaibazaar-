@@ -10,6 +10,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   startAfter,
   updateDoc,
@@ -34,16 +35,18 @@ export const FIRESTORE_COLLECTIONS = {
   masterAdminReceipts: 'masterAdminReceipts',
   auditLogs: 'auditLogs',
   settings: 'settings',
+  counters: 'counters',
 } as const;
 
 export type FirestoreCollectionName =
   (typeof FIRESTORE_COLLECTIONS)[keyof typeof FIRESTORE_COLLECTIONS];
 
-// Phase 2 Firestore Query Optimization constants (asia-south1)
+// Phase 2 & 3 Firestore Query & Concurrency Optimization constants (asia-south1)
 export const FIRESTORE_HYDRATE_TTL_MS = 8000;
 export const DEFAULT_FIRESTORE_LIST_LIMIT = 100;
 export const DEFAULT_FIRESTORE_PAGE_SIZE = 200;
 export const MAX_FIRESTORE_PAGE_SIZE = 500;
+export const ORDER_COUNTER_SHARD_COUNT = 10;
 
 export interface CollectionPaginationConfig {
   pageSize: number;
@@ -51,7 +54,7 @@ export interface CollectionPaginationConfig {
 }
 
 export const COLLECTION_HYDRATION_LIMITS: Record<
-  Exclude<FirestoreCollectionName, 'settings'>,
+  Exclude<FirestoreCollectionName, 'settings' | 'counters'>,
   CollectionPaginationConfig
 > = {
   users: { pageSize: 200, maxDocs: 1500 },
@@ -842,3 +845,284 @@ export async function syncDatabaseDiffToFirestore(
     handleError(err, 'batch-write', ops[0]?.collectionName || 'dafaibazaar');
   }
 }
+
+// ---------------------------------------------------------------------------
+// Phase 3: Atomic Transactions & Sharded Hotspot-Safe Counters (asia-south1)
+// ---------------------------------------------------------------------------
+
+export class StockConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StockConflictError';
+  }
+}
+
+function sanitizeCounterKey(raw: string): string {
+  return String(raw || 'default')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 64);
+}
+
+function getIstDateKey(): string {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+export interface OrderStockItemInput {
+  productId: string;
+  name: string;
+  qty: number;
+}
+
+export interface CommitOrderTransactionResult<TOrder> {
+  committedInCloud: boolean;
+  order: TOrder;
+  updatedStocks: Record<string, number>;
+}
+
+/**
+ * Atomically creates an order, deducts live product stock (preventing concurrent overselling),
+ * and increments a per-shop, per-day distributed shard counter (10 shards/shop/day) to eliminate
+ * single-document write hotspots and receipt-number collisions under heavy concurrent orders.
+ * Falls back cleanly if Firestore is temporarily offline so the existing app keeps running.
+ */
+export async function commitOrderWithStockTransaction<
+  TOrder extends { id: string; shopkeeperId: string; receiptNo: string; updatedAt: string }
+>(params: {
+  order: TOrder;
+  items: OrderStockItemInput[];
+}): Promise<CommitOrderTransactionResult<TOrder>> {
+  const { order, items } = params;
+  const qtyByProduct = new Map<string, { name: string; qty: number }>();
+  for (const item of items) {
+    if (!item?.productId || item.qty <= 0) continue;
+    const prev = qtyByProduct.get(item.productId);
+    qtyByProduct.set(item.productId, {
+      name: item.name || prev?.name || 'सामान',
+      qty: (prev?.qty || 0) + Math.floor(item.qty),
+    });
+  }
+
+  const productEntries = Array.from(qtyByProduct.entries());
+  const shard = Math.floor(Math.random() * ORDER_COUNTER_SHARD_COUNT);
+  const dateKey = getIstDateKey();
+  const compactDate = dateKey.slice(5).replace('-', '');
+  const year = dateKey.slice(0, 4);
+  const counterId = `ord_${sanitizeCounterKey(order.shopkeeperId)}_${dateKey}_s${shard}`;
+
+  const orderRef = doc(db, FIRESTORE_COLLECTIONS.orders, order.id);
+  const counterRef = doc(db, FIRESTORE_COLLECTIONS.counters, counterId);
+
+  try {
+    const txResult = await runTransaction(db, async (tx) => {
+      // Phase 1: All Firestore reads before any writes
+      const [existingOrderSnap, counterSnap, ...productSnaps] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(counterRef),
+        ...productEntries.map(([prodId]) => tx.get(doc(db, FIRESTORE_COLLECTIONS.products, prodId))),
+      ]);
+
+      // Idempotency guard: avoid duplicate deduction if the same order ID already committed
+      if (existingOrderSnap.exists()) {
+        return {
+          order: existingOrderSnap.data() as TOrder,
+          updatedStocks: {} as Record<string, number>,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const updatedStocks: Record<string, number> = {};
+      const productWrites: Array<{ ref: ReturnType<typeof doc>; nextStock: number }> = [];
+
+      // Phase 2: Verify live stock & compute deductions
+      for (let i = 0; i < productEntries.length; i += 1) {
+        const [prodId, req] = productEntries[i];
+        const snap = productSnaps[i];
+        if (!snap.exists()) continue;
+        const data = snap.data() as { stock?: unknown; available?: unknown; name?: unknown };
+        if (data.available === false) {
+          throw new StockConflictError(
+            `"${req.name}" अभी उपलब्ध नहीं है / "${req.name}" is currently unavailable`
+          );
+        }
+        if (typeof data.stock === 'number' && Number.isFinite(data.stock)) {
+          if (data.stock < req.qty) {
+            throw new StockConflictError(
+              `"${req.name}" का केवल ${Math.max(0, data.stock)} स्टॉक बचा है (माँगी गई मात्रा: ${req.qty}) / Only ${Math.max(0, data.stock)} left in stock for "${req.name}"`
+            );
+          }
+          const nextStock = Math.max(0, Math.floor(data.stock) - req.qty);
+          updatedStocks[prodId] = nextStock;
+          productWrites.push({
+            ref: doc(db, FIRESTORE_COLLECTIONS.products, prodId),
+            nextStock,
+          });
+        }
+      }
+
+      const prevCounterVal =
+        counterSnap.exists() && typeof counterSnap.data()?.value === 'number'
+          ? Math.floor(counterSnap.data().value as number)
+          : 0;
+      const nextSeq = prevCounterVal + 1;
+      const receiptNo = `DB-${year}-${compactDate}-${shard}${String(nextSeq).padStart(3, '0')}`;
+      const finalOrder: TOrder = {
+        ...order,
+        receiptNo,
+        updatedAt: now,
+      };
+
+      // Phase 3: Atomic writes (sharded counter + stock updates + order document)
+      tx.set(counterRef, {
+        id: counterId,
+        kind: 'order_shard',
+        scopeId: order.shopkeeperId,
+        dateKey,
+        shard,
+        value: nextSeq,
+        updatedAt: now,
+      });
+
+      for (const pw of productWrites) {
+        tx.update(pw.ref, {
+          stock: pw.nextStock,
+          updatedAt: now,
+        });
+      }
+
+      tx.set(orderRef, stripUndefinedDeep(finalOrder) as DocumentData);
+
+      return {
+        order: finalOrder,
+        updatedStocks,
+      };
+    });
+
+    invalidateFirestoreHydrationCache(FIRESTORE_COLLECTIONS.orders);
+    invalidateFirestoreHydrationCache(FIRESTORE_COLLECTIONS.products);
+    clearLastFirestoreError();
+
+    return {
+      committedInCloud: true,
+      order: txResult.order,
+      updatedStocks: txResult.updatedStocks,
+    };
+  } catch (err) {
+    if (err instanceof StockConflictError) {
+      throw err;
+    }
+    // Graceful fallback when offline or if updated rules are not yet published in Firebase Console
+    return {
+      committedInCloud: false,
+      order,
+      updatedStocks: {},
+    };
+  }
+}
+
+export interface AllocateTokenTransactionResult<TToken> {
+  committedInCloud: boolean;
+  token: TToken;
+}
+
+/**
+ * Atomically allocates the next daily queue token number for a Salon/CSC center
+ * using a per-target, per-day counter (`counters/tkn_{targetId}_{tokenDate}`) so
+ * concurrent token requests never receive duplicate token numbers or hit global hotspots.
+ */
+export async function allocateQueueTokenWithTransaction<
+  TToken extends { id: string; targetId: string; tokenDate: string; tokenNumber: number; updatedAt: string }
+>(params: {
+  token: TToken;
+  localMaxTokenNumber: number;
+}): Promise<AllocateTokenTransactionResult<TToken>> {
+  const { token, localMaxTokenNumber } = params;
+  const counterId = `tkn_${sanitizeCounterKey(token.targetId)}_${sanitizeCounterKey(token.tokenDate)}`;
+  const counterRef = doc(db, FIRESTORE_COLLECTIONS.counters, counterId);
+  const tokenRef = doc(db, FIRESTORE_COLLECTIONS.tokens, token.id);
+
+  try {
+    const committedToken = await runTransaction(db, async (tx) => {
+      const [existingTokenSnap, counterSnap] = await Promise.all([
+        tx.get(tokenRef),
+        tx.get(counterRef),
+      ]);
+
+      if (existingTokenSnap.exists()) {
+        return existingTokenSnap.data() as TToken;
+      }
+
+      const prevCounterVal =
+        counterSnap.exists() && typeof counterSnap.data()?.value === 'number'
+          ? Math.floor(counterSnap.data().value as number)
+          : 0;
+      const baseMax = Math.max(prevCounterVal, Math.max(0, Math.floor(localMaxTokenNumber)));
+      const nextTokenNumber = baseMax + 1;
+      const now = new Date().toISOString();
+
+      const finalToken: TToken = {
+        ...token,
+        tokenNumber: nextTokenNumber,
+        updatedAt: now,
+      };
+
+      tx.set(counterRef, {
+        id: counterId,
+        kind: 'token_daily',
+        scopeId: token.targetId,
+        dateKey: token.tokenDate,
+        value: nextTokenNumber,
+        updatedAt: now,
+      });
+      tx.set(tokenRef, stripUndefinedDeep(finalToken) as DocumentData);
+
+      return finalToken;
+    });
+
+    invalidateFirestoreHydrationCache(FIRESTORE_COLLECTIONS.tokens);
+    clearLastFirestoreError();
+
+    return {
+      committedInCloud: true,
+      token: committedToken,
+    };
+  } catch {
+    return {
+      committedInCloud: false,
+      token,
+    };
+  }
+}
+
+/**
+ * Atomically adjusts a product's stock in Firestore using `runTransaction`,
+ * preventing negative inventory or lost updates under concurrent writes.
+ */
+export async function adjustProductStockWithTransaction(
+  productId: string,
+  delta: number
+): Promise<{ committedInCloud: boolean; stock?: number }> {
+  if (!productId || !Number.isFinite(delta) || delta === 0) {
+    return { committedInCloud: false };
+  }
+  const prodRef = doc(db, FIRESTORE_COLLECTIONS.products, productId);
+  try {
+    const nextStock = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(prodRef);
+      if (!snap.exists()) return undefined;
+      const current = typeof snap.data()?.stock === 'number' ? Math.floor(snap.data().stock as number) : 0;
+      const updated = Math.max(0, current + Math.trunc(delta));
+      tx.update(prodRef, {
+        stock: updated,
+        updatedAt: new Date().toISOString(),
+      });
+      return updated;
+    });
+    invalidateFirestoreHydrationCache(FIRESTORE_COLLECTIONS.products);
+    clearLastFirestoreError();
+    return { committedInCloud: nextStock !== undefined, stock: nextStock };
+  } catch {
+    return { committedInCloud: false };
+  }
+}
+

@@ -2,6 +2,8 @@ import { INITIAL_SHOP_CATEGORIES } from '../data/constants';
 import { computeRegisteredCategoryCounts } from './categoryCounts';
 import {
   FIRESTORE_HYDRATE_TTL_MS,
+  allocateQueueTokenWithTransaction,
+  commitOrderWithStockTransaction,
   hydrateDatabaseFromFirestore,
   syncDatabaseDiffToFirestore,
   type CloudDatabaseShape,
@@ -2317,10 +2319,48 @@ async function executeLocalApiRequest<T = any>(
         createdAt: now,
         updatedAt: now,
       };
-      db.orders.unshift(order);
-      createdOrders.push(order);
       for (const r of shopItems) {
-        r.prod.stock = Math.max(0, r.prod.stock - r.qty);
+        if (typeof r.prod.stock === 'number' && r.prod.stock < r.qty) {
+          throw new Error(
+            `"${r.prod.name}" का केवल ${Math.max(0, r.prod.stock)} स्टॉक बचा है (माँगी गई मात्रा: ${r.qty}) / Only ${Math.max(0, r.prod.stock)} left in stock for "${r.prod.name}"`
+          );
+        }
+      }
+
+      const txResult = await commitOrderWithStockTransaction({
+        order,
+        items: shopItems.map((r) => ({
+          productId: r.prod.id,
+          name: r.prod.name,
+          qty: r.qty,
+        })),
+      });
+
+      const finalOrder = txResult.order;
+      db.orders.unshift(finalOrder);
+      createdOrders.push(finalOrder);
+      for (const r of shopItems) {
+        const cloudStock = txResult.updatedStocks[r.prod.id];
+        r.prod.stock =
+          typeof cloudStock === 'number' ? cloudStock : Math.max(0, r.prod.stock - r.qty);
+        if (txResult.committedInCloud) {
+          r.prod.updatedAt = finalOrder.updatedAt;
+        }
+      }
+
+      // Avoid redundant batch re-write when the order & product stock already committed atomically
+      if (txResult.committedInCloud && lastSyncedCloudSnapshot) {
+        const clonedOrder = JSON.parse(JSON.stringify(finalOrder)) as Order;
+        if (!lastSyncedCloudSnapshot.orders.some((o) => o.id === clonedOrder.id)) {
+          lastSyncedCloudSnapshot.orders.unshift(clonedOrder);
+        }
+        for (const r of shopItems) {
+          const syncedProd = lastSyncedCloudSnapshot.products.find((p) => p.id === r.prod.id);
+          if (syncedProd) {
+            syncedProd.stock = r.prod.stock;
+            syncedProd.updatedAt = r.prod.updatedAt;
+          }
+        }
       }
     }
 
@@ -2762,10 +2802,12 @@ async function executeLocalApiRequest<T = any>(
 
     const todayDate = getTodayIstDate();
     const todayTokens = db.tokens.filter((tk) => tk.targetId === target.id && tk.tokenDate === todayDate);
-    const nextNumber = todayTokens.length > 0 ? Math.max(...todayTokens.map((tk) => tk.tokenNumber)) + 1 : 1;
+    const localMaxTokenNumber =
+      todayTokens.length > 0 ? Math.max(...todayTokens.map((tk) => tk.tokenNumber)) : 0;
+    const nextNumber = localMaxTokenNumber + 1;
     const now = new Date().toISOString();
 
-    const token: QueueToken = {
+    const draftToken: QueueToken = {
       id: generateId('tkn'),
       tokenNumber: nextNumber,
       tokenDate: todayDate,
@@ -2779,7 +2821,19 @@ async function executeLocalApiRequest<T = any>(
       createdAt: now,
       updatedAt: now,
     };
+
+    const txTokenResult = await allocateQueueTokenWithTransaction({
+      token: draftToken,
+      localMaxTokenNumber,
+    });
+    const token = txTokenResult.token;
     db.tokens.unshift(token);
+    if (txTokenResult.committedInCloud && lastSyncedCloudSnapshot) {
+      const clonedToken = JSON.parse(JSON.stringify(token)) as QueueToken;
+      if (!lastSyncedCloudSnapshot.tokens.some((tk) => tk.id === clonedToken.id)) {
+        lastSyncedCloudSnapshot.tokens.unshift(clonedToken);
+      }
+    }
     saveLocalDb(db);
     return { token, queueSummary: buildTokenQueueSummary(db, target.id) } as T;
   }
