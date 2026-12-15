@@ -292,6 +292,11 @@ export interface Order {
   status: OrderStatus;
   timeline: OrderTimelineEntry[];
   chatMessages?: ChatMessage[];
+  chatReadBy?: Record<string, string>;
+  lastChatMessageAt?: string;
+  lastChatSenderId?: string;
+  lastChatSenderName?: string;
+  lastChatPreview?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -315,6 +320,11 @@ export interface ServiceBooking {
   transactionId?: string;
   status: 'requested' | 'accepted' | 'in_progress' | 'completed' | 'cancelled';
   chatMessages?: ChatMessage[];
+  chatReadBy?: Record<string, string>;
+  lastChatMessageAt?: string;
+  lastChatSenderId?: string;
+  lastChatSenderName?: string;
+  lastChatPreview?: string;
   isDirectChat?: boolean;
   shopName?: string;
   createdAt: string;

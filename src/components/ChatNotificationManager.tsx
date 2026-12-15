@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import type { ChatMessage, Language, Order, ServiceBooking, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
+import {
+  getNotificationPermissionState,
+  requestBrowserNotificationPermission,
+} from '../utils/orderNotifications';
 import {
   getActiveOpenChatKey,
   loadChatReadMap,
@@ -11,6 +15,7 @@ import {
   mergeAndSortMessages,
   subscribeChatReadState,
   subscribeToUserChatThreads,
+  triggerBrowserChatNotification,
   type ChatThreadTarget,
   type LiveChatThreadSnapshot,
 } from '../services/chatService';
@@ -29,7 +34,16 @@ interface IncomingBannerAlert {
   message: ChatMessage;
 }
 
-function playChatAlertPopSound(): void {
+function playWhatsAppChatAlertSound(): void {
+  try {
+    // Gentle Android/mobile vibration pulse when supported
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([100, 50, 100]);
+    }
+  } catch {
+    // ignore
+  }
+
   try {
     const AudioCtx =
       window.AudioContext ||
@@ -41,8 +55,8 @@ function playChatAlertPopSound(): void {
     }
     const now = ctx.currentTime;
 
-    // Pleasant two-note Facebook Messenger-style pop chime
-    const playNote = (freqStart: number, freqEnd: number, startOffset: number, dur: number) => {
+    // Crisp WhatsApp-style double-tone incoming message alert chime
+    const playTone = (freqStart: number, freqEnd: number, startOffset: number, dur: number) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -50,7 +64,7 @@ function playChatAlertPopSound(): void {
       osc.frequency.exponentialRampToValueAtTime(freqEnd, now + startOffset + dur);
 
       gain.gain.setValueAtTime(0.0001, now + startOffset);
-      gain.gain.linearRampToValueAtTime(0.075, now + startOffset + 0.012);
+      gain.gain.linearRampToValueAtTime(0.08, now + startOffset + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
 
       osc.connect(gain);
@@ -59,12 +73,12 @@ function playChatAlertPopSound(): void {
       osc.stop(now + startOffset + dur + 0.01);
     };
 
-    playNote(587.33, 659.25, 0, 0.085);
-    playNote(880, 987.77, 0.09, 0.13);
+    playTone(698.46, 783.99, 0, 0.09);
+    playTone(1046.5, 1174.66, 0.1, 0.14);
 
     window.setTimeout(() => {
       void ctx.close().catch(() => undefined);
-    }, 350);
+    }, 380);
   } catch {
     // Non-fatal if browser blocks autoplay sound before first tap
   }
@@ -93,11 +107,11 @@ function formatShortTime(iso: string, isHi: boolean): string {
 }
 
 /**
- * Facebook-style Live Chat Notification System:
+ * WhatsApp-Style Live Chat Notification System:
  * - Listens in real time to Firebase Firestore (asia-south1) across all orders, bookings, and direct shop chats.
- * - Shows a top floating Facebook-style chat notification banner + pop chime whenever a new message arrives.
- * - Shows a floating blue chat-head unread indicator with red badge ONLY while unread messages exist.
- * - Tapping the banner or unread indicator opens the exact chat immediately for instant reply.
+ * - Shows a WhatsApp-style floating live notification banner + chime + unread badge whenever a new message arrives.
+ * - Syncs chat read & notification status with Firestore (asia-south1) across devices/tabs.
+ * - Triggers Web/Browser/ServiceWorker/Android notifications when permission is granted.
  */
 export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = ({
   lang,
@@ -112,10 +126,14 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
   const [bannerAlert, setBannerAlert] = useState<IncomingBannerAlert | null>(null);
   const [showUnreadDrawer, setShowUnreadDrawer] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ChatThreadTarget | null>(null);
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<NotificationPermission | 'unsupported'>(
+    () => getNotificationPermissionState()
+  );
 
   const hydratedRef = useRef(false);
   const knownMsgIdsRef = useRef<Set<string>>(new Set());
   const bannerTimerRef = useRef<number | null>(null);
+  const allThreadsRef = useRef<LiveChatThreadSnapshot[]>([]);
 
   useBackHandler(showUnreadDrawer, () => setShowUnreadDrawer(false), BACK_PRIORITY.MODAL + 6);
 
@@ -173,6 +191,10 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
         partnerId: ord.shopkeeperId || '',
         chatMessages: msgs,
         updatedAt: ord.updatedAt || msgs[msgs.length - 1]?.createdAt || '',
+        serverReadAt:
+          ord.chatReadBy && typeof ord.chatReadBy[user.id] === 'string'
+            ? ord.chatReadBy[user.id]
+            : undefined,
       });
     }
 
@@ -196,17 +218,28 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
         partnerId: bk.providerId || '',
         chatMessages: msgs,
         updatedAt: bk.updatedAt || msgs[msgs.length - 1]?.createdAt || '',
+        serverReadAt:
+          bk.chatReadBy && typeof bk.chatReadBy[user.id] === 'string'
+            ? bk.chatReadBy[user.id]
+            : undefined,
       });
     }
 
-    // Firestore live threads take priority and merge messages cleanly
+    // Firestore live threads take priority and merge messages & serverReadAt cleanly
     for (const t of liveThreads) {
       const existing = byKey.get(t.key);
       if (existing) {
+        const mergedServerReadAt =
+          t.serverReadAt && existing.serverReadAt
+            ? t.serverReadAt > existing.serverReadAt
+              ? t.serverReadAt
+              : existing.serverReadAt
+            : t.serverReadAt || existing.serverReadAt;
         byKey.set(t.key, {
           ...existing,
           ...t,
           chatMessages: mergeAndSortMessages([existing.chatMessages, t.chatMessages]),
+          serverReadAt: mergedServerReadAt,
         });
       } else {
         byKey.set(t.key, t);
@@ -215,6 +248,47 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
 
     return Array.from(byKey.values());
   }, [user, orders, bookings, liveThreads]);
+
+  allThreadsRef.current = allThreads;
+
+  const openChatForThread = useCallback(
+    (thread: LiveChatThreadSnapshot) => {
+      if (!user) return;
+      const latestAt = thread.chatMessages[thread.chatMessages.length - 1]?.createdAt;
+      markChatThreadRead(user.id, thread.kind, thread.id, latestAt);
+      setBannerAlert(null);
+      setShowUnreadDrawer(false);
+      setReplyTarget({
+        kind: thread.kind,
+        id: thread.id,
+        referenceNo: thread.referenceNo,
+        title: thread.title,
+        counterpartyName: thread.counterpartyName,
+        customerId: thread.customerId,
+        partnerId: thread.partnerId,
+        initialMessages: thread.chatMessages,
+      });
+    },
+    [user]
+  );
+
+  // Listen for ServiceWorker notification click events to jump directly into the clicked chat thread
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event?.data;
+      if (data?.type === 'OPEN_CHAT_THREAD' && typeof data.threadKey === 'string') {
+        const matched = allThreadsRef.current.find((t) => t.key === data.threadKey);
+        if (matched) {
+          openChatForThread(matched);
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [openChatForThread]);
 
   // Detect brand-new incoming messages and trigger Facebook-style top notification banner + chime
   useEffect(() => {
@@ -262,37 +336,28 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
     }
 
     if (newestIncoming) {
-      setBannerAlert(newestIncoming);
-      playChatAlertPopSound();
+      const incoming = newestIncoming;
+      setBannerAlert(incoming);
+      playWhatsAppChatAlertSound();
 
       if (bannerTimerRef.current) {
         window.clearTimeout(bannerTimerRef.current);
       }
       bannerTimerRef.current = window.setTimeout(() => {
         setBannerAlert(null);
-      }, 9000);
+      }, 10000);
 
-      // Browser notification when app tab is in background
-      try {
-        if (
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted' &&
-          document.visibilityState === 'hidden'
-        ) {
-          new Notification(
-            `${newestIncoming.message.senderName} · ${isHi ? 'नया चैट संदेश' : 'New Chat Message'}`,
-            {
-              body: formatMessagePreview(newestIncoming.message, isHi),
-              tag: newestIncoming.thread.key,
-            }
-          );
-        }
-      } catch {
-        // Non-fatal
-      }
+      // Trigger Web / ServiceWorker / Android bridge notification when permitted
+      const senderTitle =
+        incoming.message.senderName || incoming.thread.counterpartyName || 'DafaiBazaar';
+      void triggerBrowserChatNotification({
+        title: `${senderTitle} · ${isHi ? 'नया चैट संदेश' : 'New Chat Message'}`,
+        body: formatMessagePreview(incoming.message, isHi),
+        threadKey: incoming.thread.key,
+        onOpen: () => openChatForThread(incoming.thread),
+      });
     }
-  }, [allThreads, liveThreads.length, user, isHi]);
+  }, [allThreads, liveThreads.length, user, isHi, openChatForThread]);
 
   useEffect(() => {
     return () => {
@@ -314,7 +379,14 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
 
     for (const thread of allThreads) {
       if (activeKey === thread.key) continue;
-      const lastReadIso = readMap[thread.key] || '';
+      const localReadIso = readMap[thread.key] || '';
+      const serverReadIso = thread.serverReadAt || '';
+      const lastReadIso =
+        serverReadIso && localReadIso
+          ? serverReadIso > localReadIso
+            ? serverReadIso
+            : localReadIso
+          : serverReadIso || localReadIso;
       const unreadMsgs = thread.chatMessages.filter(
         (m) => m.senderId !== user.id && (!lastReadIso || String(m.createdAt || '') > lastReadIso)
       );
@@ -337,21 +409,9 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
 
   if (!user) return null;
 
-  const openChatForThread = (thread: LiveChatThreadSnapshot) => {
-    const latestAt = thread.chatMessages[thread.chatMessages.length - 1]?.createdAt;
-    markChatThreadRead(user.id, thread.kind, thread.id, latestAt);
-    setBannerAlert(null);
-    setShowUnreadDrawer(false);
-    setReplyTarget({
-      kind: thread.kind,
-      id: thread.id,
-      referenceNo: thread.referenceNo,
-      title: thread.title,
-      counterpartyName: thread.counterpartyName,
-      customerId: thread.customerId,
-      partnerId: thread.partnerId,
-      initialMessages: thread.chatMessages,
-    });
+  const handleEnableBrowserAlerts = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setBrowserNotifPerm(perm);
   };
 
   const handleMarkAllChatsRead = () => {
@@ -367,14 +427,14 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
 
   return (
     <>
-      {/* 1. Facebook-Style Top Floating Chat Notification Banner */}
+      {/* 1. WhatsApp-Style Top Floating Chat Notification Banner */}
       {bannerAlert && !replyTarget && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-[62] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl border-2 border-[#1877F2]/30 ring-4 ring-[#1877F2]/10 overflow-hidden"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[62] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl border-2 border-[#25D366]/45 ring-4 ring-[#25D366]/15 overflow-hidden"
         >
-          <div className="h-1 w-full bg-[#1877F2]" />
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#075E54] via-[#128C7E] to-[#25D366]" />
           <div className="p-3 flex items-start gap-3">
             <button
               type="button"
@@ -382,28 +442,33 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
               className="flex-1 min-w-0 text-left flex items-start gap-3 cursor-pointer"
             >
               <div className="relative shrink-0">
-                <div className="w-11 h-11 rounded-full bg-[#1877F2] text-white font-bold text-base flex items-center justify-center shadow-xs">
+                <div className="w-11 h-11 rounded-full bg-[#128C7E] text-white font-bold text-base flex items-center justify-center shadow-xs">
                   {(bannerAlert.message.senderName || bannerAlert.thread.counterpartyName || 'च')
                     .trim()
                     .slice(0, 1)
                     .toUpperCase()}
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#25D366] border-2 border-white" />
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold text-slate-900 truncate">
-                    {bannerAlert.message.senderName || bannerAlert.thread.counterpartyName}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#1877F2]/10 text-[#1877F2] text-[10px] font-bold shrink-0">
-                    {isHi ? 'नया संदेश' : 'New Message'}
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-bold text-slate-900 truncate">
+                      {bannerAlert.message.senderName || bannerAlert.thread.counterpartyName}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#25D366]/15 text-[#075E54] text-[10px] font-bold shrink-0">
+                      {isHi ? 'नया संदेश' : 'New Message'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {formatShortTime(bannerAlert.message.createdAt, isHi)}
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-700 line-clamp-2 mt-0.5 leading-snug">
                   {formatMessagePreview(bannerAlert.message, isHi)}
                 </p>
-                <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold text-[#1877F2]">
+                <div className="mt-1.5 flex items-center gap-2 text-[11px] font-bold text-[#075E54]">
                   <span>{isHi ? 'जवाब देने के लिए टैप करें' : 'Tap to reply'}</span>
                   <span aria-hidden="true">·</span>
                   <span className="text-slate-500 font-normal truncate">
@@ -422,15 +487,31 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
               <X className="w-4 h-4" />
             </button>
           </div>
+          {browserNotifPerm === 'default' && (
+            <div className="px-3 py-2 bg-[#E7F8EE] border-t border-[#25D366]/25 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[#075E54] font-medium">
+                {isHi
+                  ? 'ब्राउज़र/फ़ोन पर WhatsApp जैसी चैट सूचना चालू करें'
+                  : 'Enable WhatsApp-style browser/device chat alerts'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleEnableBrowserAlerts()}
+                className="px-2.5 py-1 rounded-lg bg-[#075E54] hover:bg-[#128C7E] text-white font-bold shrink-0 cursor-pointer"
+              >
+                {isHi ? 'चालू करें' : 'Enable'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* 2. Facebook-Style Floating Unread Chat Head & Quick Unread Drawer (ONLY visible when unread > 0) */}
+      {/* 2. WhatsApp-Style Floating Unread Chat Badge & Quick Drawer (ONLY visible when unread > 0) */}
       {totalUnreadCount > 0 && !activeChatOpen && (
         <div className="fixed bottom-20 md:bottom-6 right-4 z-[55] flex flex-col items-end gap-2.5">
           {showUnreadDrawer && (
             <div className="w-[calc(100vw-2rem)] max-w-sm rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
-              <div className="px-4 py-3 bg-[#1877F2] text-white flex items-center justify-between gap-2">
+              <div className="px-4 py-3 bg-[#075E54] text-white flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <MessageCircle className="w-4 h-4 shrink-0" />
                   <span className="text-sm font-bold truncate">
@@ -458,22 +539,39 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
                 </div>
               </div>
 
+              {browserNotifPerm === 'default' && (
+                <div className="px-3.5 py-2 bg-[#E7F8EE] border-b border-[#25D366]/25 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#075E54] font-medium">
+                    {isHi
+                      ? 'डिवाइस नोटिफ़िकेशन चालू रखें'
+                      : 'Enable device chat notifications'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleEnableBrowserAlerts()}
+                    className="px-2.5 py-1 rounded-lg bg-[#128C7E] hover:bg-[#075E54] text-white font-bold shrink-0 cursor-pointer"
+                  >
+                    {isHi ? 'चालू करें' : 'Enable'}
+                  </button>
+                </div>
+              )}
+
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
                 {unreadThreads.map(({ thread, unreadCount, lastIncoming }) => (
                   <button
                     key={thread.key}
                     type="button"
                     onClick={() => openChatForThread(thread)}
-                    className="w-full px-3.5 py-3 hover:bg-blue-50/70 text-left flex items-center gap-3 transition-colors cursor-pointer"
+                    className="w-full px-3.5 py-3 hover:bg-emerald-50/70 text-left flex items-center gap-3 transition-colors cursor-pointer"
                   >
                     <div className="relative shrink-0">
-                      <div className="w-10 h-10 rounded-full bg-[#1877F2]/15 text-[#1877F2] font-bold text-sm flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-full bg-[#25D366]/20 text-[#075E54] font-bold text-sm flex items-center justify-center">
                         {(lastIncoming.senderName || thread.counterpartyName || 'च')
                           .trim()
                           .slice(0, 1)
                           .toUpperCase()}
                       </div>
-                      <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold font-mono flex items-center justify-center border-2 border-white">
+                      <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-[#25D366] text-white text-[10px] font-bold font-mono flex items-center justify-center border-2 border-white">
                         {unreadCount > 9 ? '9+' : unreadCount}
                       </span>
                     </div>
@@ -511,7 +609,7 @@ export const ChatNotificationManager: React.FC<ChatNotificationManagerProps> = (
                 ? `${totalUnreadCount} नए अनरीड चैट संदेश देखें`
                 : `View ${totalUnreadCount} unread chat messages`
             }
-            className="relative w-14 h-14 rounded-full bg-[#1877F2] hover:bg-[#166FE5] text-white shadow-xl ring-4 ring-[#1877F2]/25 flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+            className="relative w-14 h-14 rounded-full bg-[#25D366] hover:bg-[#1EBE5D] text-white shadow-xl ring-4 ring-[#25D366]/25 flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
           >
             <MessageCircle className="w-6 h-6" />
             <span className="absolute -top-1 -right-1 min-w-[24px] h-6 px-1.5 rounded-full bg-red-600 text-white text-xs font-bold font-mono tabular-nums flex items-center justify-center border-2 border-white shadow-sm">

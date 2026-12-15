@@ -5,7 +5,6 @@ import {
   onSnapshot,
   query,
   setDoc,
-  updateDoc,
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -49,6 +48,7 @@ export interface LiveChatThreadSnapshot {
   partnerId: string;
   chatMessages: ChatMessage[];
   updatedAt: string;
+  serverReadAt?: string;
 }
 
 export function makeChatThreadKey(kind: ChatThreadKind, threadId: string): string {
@@ -87,6 +87,25 @@ export function loadChatReadMap(userId: string): Record<string, string> {
   }
 }
 
+export function syncLocalChatReadAt(
+  userId: string,
+  kind: ChatThreadKind,
+  threadId: string,
+  readAtIso?: string
+): void {
+  if (!userId || !threadId || !readAtIso) return;
+  try {
+    const key = makeChatThreadKey(kind, threadId);
+    const map = loadChatReadMap(userId);
+    if (!map[key] || readAtIso > map[key]) {
+      map[key] = readAtIso;
+      localStorage.setItem(`${READ_STORAGE_PREFIX}${userId}`, JSON.stringify(map));
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 export function markChatThreadRead(
   userId: string,
   kind: ChatThreadKind,
@@ -94,15 +113,33 @@ export function markChatThreadRead(
   readAtIso?: string
 ): void {
   if (!userId || !threadId) return;
+  const nextIso = readAtIso || new Date().toISOString();
   try {
     const key = makeChatThreadKey(kind, threadId);
     const map = loadChatReadMap(userId);
-    const nextIso = readAtIso || new Date().toISOString();
     if (!map[key] || nextIso > map[key]) {
       map[key] = nextIso;
       localStorage.setItem(`${READ_STORAGE_PREFIX}${userId}`, JSON.stringify(map));
     }
     readChangeListeners.forEach((fn) => fn());
+  } catch {
+    // Non-fatal
+  }
+
+  // Sync read/notification status to Firestore (asia-south1) so unread badges clear across all devices
+  try {
+    const ref = doc(db, getCollectionName(kind), threadId);
+    void setDoc(
+      ref,
+      {
+        chatReadBy: {
+          [userId]: nextIso,
+        },
+      },
+      { merge: true }
+    ).catch(() => {
+      // Non-fatal if offline or document not yet materialized in Firestore
+    });
   } catch {
     // Non-fatal
   }
@@ -113,6 +150,95 @@ export function subscribeChatReadState(listener: () => void): () => void {
   return () => {
     readChangeListeners.delete(listener);
   };
+}
+
+/**
+ * Triggers a WhatsApp-style Web / ServiceWorker / Android WebView bridge notification
+ * when browser/device notification permission is granted.
+ */
+export async function triggerBrowserChatNotification(params: {
+  title: string;
+  body: string;
+  threadKey: string;
+  onOpen?: () => void;
+}): Promise<boolean> {
+  const { title, body, threadKey, onOpen } = params;
+
+  // Broadcast window event for external listeners / native WebView wrappers
+  try {
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('dafaibazaar:new-chat-notification', {
+          detail: { title, body, threadKey },
+        })
+      );
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  // 1. Optional Native Android WebView bridge hook if app wrapper exposes one
+  try {
+    const w = window as unknown as Record<string, any>;
+    if (typeof w.DafaiBazaarPush?.showNotification === 'function') {
+      w.DafaiBazaarPush.showNotification(title, body, threadKey);
+      return true;
+    }
+    if (typeof w.AndroidNotification?.showNotification === 'function') {
+      w.AndroidNotification.showNotification(title, body, threadKey);
+      return true;
+    }
+  } catch {
+    // Fall through to Web Notification API
+  }
+
+  // 2. Standard Web Notification API / ServiceWorker showNotification (required on Android Chrome / PWA)
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return false;
+  }
+  if (Notification.permission !== 'granted') {
+    return false;
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: `chat-${threadKey}`,
+          data: { threadKey },
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to direct Notification constructor below
+  }
+
+  try {
+    const notif = new Notification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag: `chat-${threadKey}`,
+    });
+    if (onOpen) {
+      notif.onclick = () => {
+        try {
+          window.focus();
+          notif.close();
+        } catch {
+          // ignore
+        }
+        onOpen();
+      };
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getCollectionName(kind: ChatThreadKind): string {
@@ -211,6 +337,13 @@ export function subscribeToUserChatThreads(
                 ? ord.shopName || 'दुकानदार'
                 : ord.customerName || 'ग्राहक';
             const key = makeChatThreadKey('order', id);
+            const serverReadAt =
+              ord.chatReadBy && typeof ord.chatReadBy[user.id] === 'string'
+                ? ord.chatReadBy[user.id]
+                : undefined;
+            if (serverReadAt) {
+              syncLocalChatReadAt(user.id, 'order', id, serverReadAt);
+            }
             map.set(key, {
               key,
               kind: 'order',
@@ -222,6 +355,7 @@ export function subscribeToUserChatThreads(
               partnerId: ord.shopkeeperId || '',
               chatMessages: msgs,
               updatedAt: ord.updatedAt || msgs[msgs.length - 1]?.createdAt || '',
+              serverReadAt,
             });
           });
           buckets.set(bucketKey, map);
@@ -256,6 +390,13 @@ export function subscribeToUserChatThreads(
                 ? bk.shopName || bk.providerName || latestOther?.senderName || 'दुकानदार'
                 : bk.customerName || latestOther?.senderName || 'ग्राहक';
             const key = makeChatThreadKey(kind, id);
+            const serverReadAt =
+              bk.chatReadBy && typeof bk.chatReadBy[user.id] === 'string'
+                ? bk.chatReadBy[user.id]
+                : undefined;
+            if (serverReadAt) {
+              syncLocalChatReadAt(user.id, kind, id, serverReadAt);
+            }
             map.set(key, {
               key,
               kind,
@@ -267,6 +408,7 @@ export function subscribeToUserChatThreads(
               partnerId: bk.providerId || '',
               chatMessages: msgs,
               updatedAt: bk.updatedAt || msgs[msgs.length - 1]?.createdAt || '',
+              serverReadAt,
             });
           });
           buckets.set(bucketKey, map);
@@ -336,9 +478,25 @@ export async function sendThreadMessage(params: {
     }
   );
 
-  // Atomic Firestore write so simultaneous messages from customer & shopkeeper never overwrite
+  // Atomic Firestore write (asia-south1) so simultaneous messages & notification metadata sync in real time
   try {
     const ref = doc(db, getCollectionName(params.kind), params.threadId);
+    const preview = cleanImage
+      ? cleanText
+        ? `📷 ${cleanText.slice(0, 120)}`
+        : '📷 फ़ोटो'
+      : cleanText.slice(0, 140);
+    const baseSyncPayload = {
+      chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
+      updatedAt: res.message.createdAt,
+      lastChatMessageAt: res.message.createdAt,
+      lastChatSenderId: params.sender.id,
+      lastChatSenderName: res.message.senderName,
+      lastChatPreview: preview,
+      chatReadBy: {
+        [params.sender.id]: res.message.createdAt,
+      },
+    };
     if (params.kind === 'shop') {
       await setDoc(
         ref,
@@ -347,16 +505,20 @@ export async function sendThreadMessage(params: {
           customerId: params.customerId || params.sender.id,
           providerId: params.partnerId || '',
           isDirectChat: true,
-          chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
-          updatedAt: res.message.createdAt,
+          ...(params.sender.id === (params.customerId || params.sender.id)
+            ? {
+                customerName: params.sender.name,
+                ...(params.counterpartyName ? { shopName: params.counterpartyName } : {}),
+              }
+            : {
+                providerName: params.sender.name,
+              }),
+          ...baseSyncPayload,
         }),
         { merge: true }
       );
     } else {
-      await updateDoc(ref, {
-        chatMessages: arrayUnion(stripUndefinedDeep(res.message)),
-        updatedAt: res.message.createdAt,
-      });
+      await setDoc(ref, stripUndefinedDeep(baseSyncPayload), { merge: true });
     }
   } catch {
     // Primary persistence is already flushed via localAdminEngine -> Firestore batch sync

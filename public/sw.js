@@ -104,10 +104,14 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const threadKey = event.notification?.data?.threadKey || '';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
+          if (threadKey && typeof client.postMessage === 'function') {
+            client.postMessage({ type: 'OPEN_CHAT_THREAD', threadKey });
+          }
           return client.focus();
         }
       }
