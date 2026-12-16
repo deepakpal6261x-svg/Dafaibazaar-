@@ -32,6 +32,7 @@ import {
   resolveIncomingCustomerPhone,
 } from '../utils/customerContact';
 import { DeliveryShareActions } from './DeliveryShareActions';
+import { ContactActionButtons } from './ContactActionButtons';
 import { OrderBookingChatModal } from './OrderBookingChatModal';
 import { type ChatThreadTarget } from '../services/chatService';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
@@ -101,6 +102,13 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [chatTarget, setChatTarget] = useState<ChatThreadTarget | null>(null);
+
+  // Fast lookup map for shopkeepers & service/vehicle providers (zero extra Firestore calls)
+  const shopOrProviderById = useMemo(() => {
+    const map = new Map<string, UserAccount>();
+    for (const s of shops) map.set(s.id, s);
+    return map;
+  }, [shops]);
 
   // Unique shopkeepers represented in the current cart (for direct shopkeeper UPI/QR display)
   const cartShops = useMemo(() => {
@@ -1076,7 +1084,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                 order.customerId === user.id ? user.mobile : undefined
               );
               const placedFullAddress = formatFullCustomerAddress(order.deliveryAddress, isHi);
-                      const orderedShop = shops.find((s) => s.id === order.shopkeeperId);
+              const orderedShop = shopOrProviderById.get(order.shopkeeperId);
               const orderedShopPhone = orderedShop ? formatCustomerPhone(orderedShop, isHi) : null;
               return (
                 <article
@@ -1098,38 +1106,51 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       </div>
                       <h3 className="text-lg font-bold text-slate-900">{order.shopName}</h3>
                       {orderedShop && (
-                        <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/80 p-2.5 space-y-1 text-xs text-slate-700">
-                          <div className="flex items-start gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                            <span>
-                              <span className="font-semibold text-slate-800">{isHi ? 'दुकान का पूरा पता: ' : 'Shop Address: '}</span>
-                              {formatFullCustomerAddress(orderedShop.address, isHi)}
-                            </span>
-                          </div>
-                          {orderedShop.contactEnabled !== false && orderedShopPhone?.hasPhone && (
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums font-semibold">
-                              {orderedShopPhone.telHref && (
-                                <a
-                                  href={orderedShopPhone.telHref}
-                                  className="inline-flex items-center gap-1 text-slate-900 hover:text-emerald-800"
-                                >
-                                  <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                  <span>{isHi ? 'दुकान मोबाइल:' : 'Shop Mobile:'} {orderedShopPhone.display}</span>
-                                </a>
-                              )}
-                              {orderedShopPhone.hasWhatsapp && orderedShopPhone.whatsappHref && (
-                                <a
-                                  href={orderedShopPhone.whatsappHref}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-emerald-800 hover:underline"
-                                >
-                                  <MessageCircle className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                                  <span>WhatsApp: {orderedShopPhone.whatsappDisplay}</span>
-                                </a>
-                              )}
+                        <div className="space-y-2.5 pt-1">
+                          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm text-slate-800">
+                            <div className="flex items-start gap-2">
+                              <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                              <span>
+                                <span className="font-bold text-slate-900">
+                                  {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                                </span>
+                                {formatFullCustomerAddress(orderedShop.address, isHi)}
+                              </span>
                             </div>
-                          )}
+                            {orderedShop.contactEnabled !== false && orderedShopPhone?.hasPhone && (
+                              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1.5 border-t border-slate-200/80">
+                                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900">
+                                  <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                                  <span>
+                                    {isHi ? 'मोबाइल नंबर:' : 'Mobile:'} {orderedShopPhone.display}
+                                  </span>
+                                </span>
+                                {orderedShopPhone.hasWhatsapp && (
+                                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-emerald-800">
+                                    <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                                    <span>
+                                      {isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'}{' '}
+                                      {orderedShopPhone.whatsappDisplay}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <ContactActionButtons
+                            lang={lang}
+                            mobile={orderedShop.mobile}
+                            contactEnabled={orderedShop.contactEnabled}
+                            callingStartTime={orderedShop.callingStartTime}
+                            callingEndTime={orderedShop.callingEndTime}
+                            recipientName={
+                              orderedShop.shopProfile?.shopName ||
+                              orderedShop.name ||
+                              order.shopName
+                            }
+                            compact
+                          />
                         </div>
                       )}
                       <p className="text-xs text-slate-600">
@@ -1353,12 +1374,16 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                 isHi,
                 bk.customerId === user.id ? user.mobile : undefined
               );
+              const bookedProvider = shopOrProviderById.get(bk.providerId);
+              const bookedProviderPhone = bookedProvider
+                ? formatCustomerPhone(bookedProvider, isHi)
+                : null;
               return (
               <div
                 key={bk.id}
-                className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
               >
-                <div>
+                <div className="space-y-2 flex-1 min-w-[220px]">
                   <div className="text-xs font-mono tabular-nums text-slate-500">
                     {bk.bookingNo} · {bk.scheduledDate} · {bk.status.toUpperCase()}
                   </div>
@@ -1373,6 +1398,57 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                       ? 'काम पर भुगतान'
                       : 'Pay on Service'}
                   </p>
+                  {bookedProvider && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm text-slate-800">
+                        <div className="flex items-start gap-2">
+                          <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <span>
+                            <span className="font-bold text-slate-900">
+                              {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                            </span>
+                            {formatFullCustomerAddress(bookedProvider.address, isHi)}
+                          </span>
+                        </div>
+                        {bookedProvider.contactEnabled !== false &&
+                          bookedProviderPhone?.hasPhone && (
+                            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1.5 border-t border-slate-200/80">
+                              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900">
+                                <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                                <span>
+                                  {isHi ? 'मोबाइल नंबर:' : 'Mobile:'}{' '}
+                                  {bookedProviderPhone.display}
+                                </span>
+                              </span>
+                              {bookedProviderPhone.hasWhatsapp && (
+                                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-emerald-800">
+                                  <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                                  <span>
+                                    {isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'}{' '}
+                                    {bookedProviderPhone.whatsappDisplay}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+                      </div>
+
+                      <ContactActionButtons
+                        lang={lang}
+                        mobile={bookedProvider.mobile}
+                        contactEnabled={bookedProvider.contactEnabled}
+                        callingStartTime={bookedProvider.callingStartTime}
+                        callingEndTime={bookedProvider.callingEndTime}
+                        recipientName={
+                          bookedProvider.serviceProfile?.serviceTitle ||
+                          bookedProvider.shopProfile?.shopName ||
+                          bookedProvider.name ||
+                          bk.providerName
+                        }
+                        compact
+                      />
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 mt-1.5">
                     <span className="inline-flex items-center gap-1">
                       <Phone className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1383,7 +1459,7 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
                     </span>
                   </div>
                 </div>
-                <div className="flex flex-col items-end gap-2 font-mono tabular-nums">
+                <div className="flex flex-col items-end gap-2 font-mono tabular-nums shrink-0">
                   <div className="text-lg font-bold text-slate-900">₹{bk.quotedFee}</div>
                   <button
                     type="button"

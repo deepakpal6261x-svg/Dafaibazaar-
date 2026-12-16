@@ -72,6 +72,7 @@ export default function App() {
 
   // Search, location (100% free phone GPS + Haversine + pincode + OpenStreetMap) & category navigation
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchSubmitNonce, setSearchSubmitNonce] = useState(0);
   const [selectedDistrict, setSelectedDistrict] = useState('');
   const [selectedPincode, setSelectedPincode] = useState('');
   const [userPoint, setUserPoint] = useState<GeoPoint>(DEFAULT_INDIA_CENTER);
@@ -87,6 +88,7 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [allCatalogShops, setAllCatalogShops] = useState<UserAccount[]>([]);
   const [allCatalogProducts, setAllCatalogProducts] = useState<Product[]>([]);
+  const [allCatalogProviders, setAllCatalogProviders] = useState<UserAccount[]>([]);
   const [providers, setProviders] = useState<UserAccount[]>([]);
   const [myProducts, setMyProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -262,6 +264,7 @@ export default function App() {
       if (!selectedCategoryId && !searchQuery.trim() && !selectedDistrict.trim()) {
         setAllCatalogShops(shopRes.shops);
         setAllCatalogProducts(combinedProducts);
+        setAllCatalogProviders(provRes.providers);
       } else {
         setAllCatalogShops((prev) => {
           const map = new Map(prev.map((s) => [s.id, s]));
@@ -271,6 +274,11 @@ export default function App() {
         setAllCatalogProducts((prev) => {
           const map = new Map(prev.map((p) => [p.id, p]));
           for (const p of combinedProducts) map.set(p.id, p);
+          return Array.from(map.values());
+        });
+        setAllCatalogProviders((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          for (const p of provRes.providers) map.set(p.id, p);
           return Array.from(map.values());
         });
       }
@@ -749,8 +757,13 @@ export default function App() {
           onChangeSearch={setSearchQuery}
           onSubmitSearch={(q) => {
             setSearchQuery(q);
+            setSelectedCategoryId(null);
+            setSearchSubmitNonce((n) => n + 1);
             if (activeTab !== 'market' && activeTab !== 'services' && activeTab !== 'vehicles') {
               setActiveTab('market');
+            }
+            if (q.trim()) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }
           }}
           selectedDistrict={selectedDistrict}
@@ -827,6 +840,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             searchQuery={searchQuery}
+            searchSubmitNonce={searchSubmitNonce}
             onClearSearch={() => setSearchQuery('')}
             cart={cart}
             onAddToCart={handleAddToCart}
@@ -868,6 +882,7 @@ export default function App() {
             initialVehicleSubId={deepLinkVehicleSubId}
             cameFromHome={navigatedFromHome}
             searchQuery={searchQuery}
+            searchSubmitNonce={searchSubmitNonce}
             onOpenAuth={handleOpenInsideLogin}
             onBookingCreated={(popupData) => {
               refreshAll();
@@ -894,7 +909,14 @@ export default function App() {
           <CartAndOrdersView
             lang={lang}
             user={user}
-            shops={[...shops, ...providers.filter((p) => !shops.some((s) => s.id === p.id))]}
+            shops={Array.from(
+              new Map(
+                [...allCatalogShops, ...allCatalogProviders, ...shops, ...providers].map((item) => [
+                  item.id,
+                  item,
+                ])
+              ).values()
+            )}
             cart={cart}
             onUpdateCartQty={handleUpdateCartQty}
             onClearCart={() => setCart([])}

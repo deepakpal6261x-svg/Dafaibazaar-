@@ -75,6 +75,7 @@ interface ServicesAndVehiclesViewProps {
   initialVehicleSubId?: string | null;
   cameFromHome?: boolean;
   searchQuery?: string;
+  searchSubmitNonce?: number;
   onOpenAuth: () => void;
   onBookingCreated: (popupData?: BookingPopupData) => void;
   onSpeak: (text: string) => void;
@@ -338,6 +339,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   initialVehicleSubId = null,
   cameFromHome = false,
   searchQuery = '',
+  searchSubmitNonce = 0,
   onOpenAuth,
   onBookingCreated,
   onSpeak,
@@ -412,6 +414,19 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setShowModeLiveView(false);
     setShowMap(false);
   }, [mode, initialServiceCat, initialVehicleGroup, initialVehicleSubId]);
+
+  useEffect(() => {
+    if (!searchSubmitNonce) return;
+    setOpenedServiceCat(null);
+    setOpenedServiceSubId(null);
+    setOpenedVehicleGroup(null);
+    setOpenedVehicleSubId(null);
+    setSelectedSubOption(null);
+    setSelectedProvider(null);
+    setSelectedProviderProduct(null);
+    setShowModeLiveView(false);
+    setShowMap(false);
+  }, [searchSubmitNonce]);
 
   useBackHandler(Boolean(bookingProvider), () => setBookingProvider(null), BACK_PRIORITY.MODAL + 5);
   useBackHandler(Boolean(tokenModalTarget), () => setTokenModalTarget(null), BACK_PRIORITY.MODAL);
@@ -693,6 +708,34 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         )
     );
   }, [searchQuery]);
+
+  const matchedSearchModeProviders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return modeProviders.filter((p) => {
+      const roleMeta = p.employeeCategory
+        ? EMPLOYEE_ROLES.find((r) => r.id === p.employeeCategory)
+        : undefined;
+      const hay = [
+        p.name,
+        p.serviceProfile?.serviceTitle || '',
+        p.shopProfile?.shopName || '',
+        p.serviceProfile?.bio || '',
+        p.serviceProfile?.vehicleType || '',
+        ...(p.serviceProfile?.subTypes || []),
+        ...(p.serviceProfile?.subjects || []),
+        p.customCategoryName || '',
+        roleMeta?.labelHi || '',
+        roleMeta?.labelEn || '',
+        p.address.village,
+        p.address.city,
+        p.address.district,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [searchQuery, modeProviders]);
 
   const providerMapMarkers = useMemo<MapMarkerItem[]>(() => {
     return activeMapProviders
@@ -2848,6 +2891,19 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   : 'View on Map'}
               </span>
             </button>
+          </div>
+        )}
+
+        {searchQuery.trim() && matchedSearchModeProviders.length > 0 && (
+          <div className="space-y-3 pb-4 border-b border-slate-200">
+            <h2 className="text-lg font-bold text-slate-900">
+              {isHi
+                ? `"${searchQuery}" से जुड़े सेवा प्रदाता (${matchedSearchModeProviders.length})`
+                : `Matching Providers for "${searchQuery}" (${matchedSearchModeProviders.length})`}
+            </h2>
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+              {matchedSearchModeProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
+            </div>
           </div>
         )}
 

@@ -165,6 +165,7 @@ interface MarketplaceViewProps {
   onOpenHomeServiceCategory: (catId: EmployeeCategory) => void;
   onOpenHomeVehicleTarget: (groupId: VehicleMainGroupId, subId?: string | null) => void;
   searchQuery: string;
+  searchSubmitNonce?: number;
   onClearSearch?: () => void;
   cart: CartItem[];
   onAddToCart: (product: Product) => void;
@@ -199,6 +200,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onOpenHomeServiceCategory,
   onOpenHomeVehicleTarget,
   searchQuery,
+  searchSubmitNonce = 0,
   onClearSearch,
   cart,
   onAddToCart,
@@ -283,6 +285,15 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       setShowAllVillageLiveView(false);
     }
   }, [selectedCategoryId]);
+
+  useEffect(() => {
+    if (!searchSubmitNonce) return;
+    setSelectedShopSubId(null);
+    setSelectedShopId(null);
+    setSelectedProduct(null);
+    setShowAllVillageLiveView(false);
+    setShowCategoryMap(false);
+  }, [searchSubmitNonce]);
 
   useBackHandler(
     Boolean(shopBookingTarget),
@@ -1038,6 +1049,57 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       }))
       .sort((a, b) => a.orderGroup - b.orderGroup);
   }, [products, categoryByIdMap]);
+
+  const matchedSearchAccounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const seen = new Set<string>();
+    const result: UserAccount[] = [];
+    const productSellerIds = new Set(
+      products
+        .filter((p) =>
+          `${p.name} ${p.description || ''} ${p.shopName} ${p.unitWeight}`.toLowerCase().includes(q)
+        )
+        .map((p) => p.shopkeeperId)
+    );
+    for (const acc of [...shops, ...providers]) {
+      if (!acc || seen.has(acc.id)) continue;
+      if (acc.status === 'blocked' || acc.status === 'suspended') continue;
+      const roleMeta = acc.employeeCategory
+        ? EMPLOYEE_ROLES.find((r) => r.id === acc.employeeCategory)
+        : undefined;
+      const hay = [
+        acc.shopProfile?.shopName || '',
+        acc.serviceProfile?.serviceTitle || '',
+        acc.name,
+        acc.shopProfile?.description || '',
+        acc.serviceProfile?.bio || '',
+        ...(acc.shopProfile?.subTypes || []),
+        ...(acc.serviceProfile?.subTypes || []),
+        ...(acc.serviceProfile?.subjects || []),
+        acc.serviceProfile?.vehicleType || '',
+        acc.customCategoryName || '',
+        roleMeta?.labelHi || '',
+        roleMeta?.labelEn || '',
+        acc.address.village,
+        acc.address.city,
+        acc.address.district,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (hay.includes(q) || productSellerIds.has(acc.id)) {
+        seen.add(acc.id);
+        result.push(acc);
+      }
+    }
+    return result.sort((a, b) => {
+      const ptA = resolveAddressPoint(a.address);
+      const ptB = resolveAddressPoint(b.address);
+      const dA = ptA ? haversineDistanceKm(userPoint, ptA) : 9999;
+      const dB = ptB ? haversineDistanceKm(userPoint, ptB) : 9999;
+      return dA - dB;
+    });
+  }, [searchQuery, shops, providers, products, userPoint]);
 
   const getCartQty = (productId: string) => cart.find((c) => c.product.id === productId)?.qty || 0;
 
@@ -2505,7 +2567,50 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
         </section>
       )}
 
+      {/* Matching Shops & Services when searching */}
+      {searchQuery.trim() && matchedSearchAccounts.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold text-slate-900">
+              {isHi
+                ? `"${searchQuery}" से जुड़ी दुकानें व सेवाएं (${matchedSearchAccounts.length})`
+                : `Matching Shops & Services for "${searchQuery}" (${matchedSearchAccounts.length})`}
+            </h2>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            {matchedSearchAccounts.map((acc) => (
+              <CircularShopIconCard
+                key={acc.id}
+                shop={acc}
+                lang={lang}
+                onSelect={handleOpenShopFromIcon}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Empty Search Notice if nothing matched */}
+      {searchQuery.trim() &&
+        products.length === 0 &&
+        matchedSearchAccounts.length === 0 &&
+        orderedHomeCards.length === 0 && (
+          <div className="rounded-2xl bg-white border border-slate-200 p-8 text-center space-y-2">
+            <p className="text-base font-bold text-slate-800">
+              {isHi
+                ? `"${searchQuery}" के लिए कोई दुकान, सामान या सेवा नहीं मिली।`
+                : `No shop, product, or service found for "${searchQuery}".`}
+            </p>
+            <p className="text-xs text-slate-500">
+              {isHi
+                ? 'कृपया कोई दूसरा शब्द लिखकर खोजें या ऊपर वापस बटन दबाएं।'
+                : 'Try searching a different term or tap Back above.'}
+            </p>
+          </div>
+        )}
+
       {/* Home Screen Categories, Shops, Services & Vehicles in Strict 1-to-6 Order */}
+      {(!searchQuery.trim() || orderedHomeCards.length > 0) && (
       <section id="dukan-categories-section" className="space-y-5">
         <div>
           <h2 className="text-2xl font-bold text-slate-900">{t(lang, 'browseCategories')}</h2>
@@ -2799,6 +2904,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           })}
         </div>
       </section>
+      )}
 
       {renderShopBookingModal()}
       {renderTokenModal()}

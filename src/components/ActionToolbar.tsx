@@ -114,7 +114,9 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmitSearch(searchQuery);
+            const submitted = searchInputRef.current?.value ?? searchQuery;
+            searchInputRef.current?.blur();
+            onSubmitSearch(submitted);
           }}
           className="flex flex-col sm:flex-row items-stretch gap-2"
         >
@@ -122,13 +124,23 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
             <Search className="w-5 h-5 text-slate-400 absolute left-3.5 pointer-events-none" />
             <input
               ref={searchInputRef}
-              type="text"
+              type="search"
+              enterKeyHint="search"
+              inputMode="search"
               value={searchQuery}
               onChange={(e) => {
                 onChangeSearch(e.target.value);
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  const submitted = e.currentTarget.value;
+                  searchInputRef.current?.blur();
+                  onSubmitSearch(submitted);
+                }
+              }}
               placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full min-h-[48px] pl-11 pr-10 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 text-base text-slate-900 placeholder:text-slate-400"
+              className="w-full min-h-[48px] pl-11 pr-10 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 text-base text-slate-900 placeholder:text-slate-400 appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
             />
             {searchQuery && (
               <button
