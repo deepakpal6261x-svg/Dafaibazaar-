@@ -1,5 +1,6 @@
 import { INITIAL_SHOP_CATEGORIES } from '../data/constants';
 import { computeRegisteredCategoryCounts } from './categoryCounts';
+import { sortLatestFirst } from './sortByLatest';
 import {
   FIRESTORE_HYDRATE_TTL_MS,
   allocateQueueTokenWithTransaction,
@@ -2297,7 +2298,9 @@ async function executeLocalApiRequest<T = any>(
     } else {
       orders = db.orders.filter((o) => o.shopkeeperId === user.id || o.customerId === user.id);
     }
-    return { orders: orders.map((o) => sanitizeOrderForViewer(o, user, db.users)) } as T;
+    return {
+      orders: sortLatestFirst(orders).map((o) => sanitizeOrderForViewer(o, user, db.users)),
+    } as T;
   }
 
   if (pathname === '/api/orders' && upperMethod === 'POST') {
@@ -2615,7 +2618,9 @@ async function executeLocalApiRequest<T = any>(
         : user.role === 'customer'
         ? realBookings.filter((b) => b.customerId === user.id)
         : realBookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
-    return { bookings: visible.map((b) => sanitizeBookingForViewer(b, user, db.users)) } as T;
+    return {
+      bookings: sortLatestFirst(visible).map((b) => sanitizeBookingForViewer(b, user, db.users)),
+    } as T;
   }
 
   if (pathname === '/api/bookings' && upperMethod === 'POST') {

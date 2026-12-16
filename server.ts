@@ -2791,7 +2791,10 @@ app.get('/api/orders', requireAuth, (req: AuthedRequest, res) => {
     // All employees (shopkeepers & all other categories) see both orders received for their items AND orders they placed
     orders = db.orders.filter((o) => o.shopkeeperId === user.id || o.customerId === user.id);
   }
-  res.json({ orders: orders.map((o) => sanitizeOrderForViewer(o, user)) });
+  const sortedOrders = [...orders].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  res.json({ orders: sortedOrders.map((o) => sanitizeOrderForViewer(o, user)) });
 });
 
 app.post('/api/orders', requireAuth, (req: AuthedRequest, res) => {
@@ -3101,7 +3104,10 @@ app.get('/api/bookings', requireAuth, (req: AuthedRequest, res) => {
   } else {
     bookings = db.bookings.filter((b) => b.providerId === user.id || b.customerId === user.id);
   }
-  res.json({ bookings: bookings.map((b) => sanitizeBookingForViewer(b, user)) });
+  const sortedBookings = [...bookings].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+  res.json({ bookings: sortedBookings.map((b) => sanitizeBookingForViewer(b, user)) });
 });
 
 app.post('/api/bookings', requireAuth, (req: AuthedRequest, res) => {

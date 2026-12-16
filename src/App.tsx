@@ -19,6 +19,7 @@ import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
 import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
+import { sortLatestFirst } from './utils/sortByLatest';
 import {
   buildOrderNotification,
   dispatchOrderPushHook,
@@ -310,8 +311,8 @@ export default function App() {
         reqs.push(apiRequest<{ products: Product[] }>('/api/my-products'));
       }
       const results = await Promise.all(reqs);
-      setOrders(results[0].orders || []);
-      setBookings(results[1].bookings || []);
+      setOrders(sortLatestFirst(results[0].orders || []));
+      setBookings(sortLatestFirst(results[1].bookings || []));
       setLedger(results[2].ledger || []);
       setComplaints(results[3].complaints || []);
       setTokens(results[4].tokens || []);
