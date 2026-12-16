@@ -589,6 +589,10 @@ function sanitizeSelfOrAdminUser(u: LocalStoredUser): UserAccount {
     subAdminPermissions: u.subAdminPermissions,
     favoriteShopIds: Array.isArray(u.favoriteShopIds) ? u.favoriteShopIds : [],
     favoriteProductIds: Array.isArray(u.favoriteProductIds) ? u.favoriteProductIds : [],
+    ratingAvg: typeof u.ratingAvg === 'number' ? u.ratingAvg : undefined,
+    ratingCount: typeof u.ratingCount === 'number' ? u.ratingCount : undefined,
+    ratingSum: typeof u.ratingSum === 'number' ? u.ratingSum : undefined,
+    ratingsByUser: u.ratingsByUser && typeof u.ratingsByUser === 'object' ? u.ratingsByUser : undefined,
   };
 }
 
@@ -623,6 +627,10 @@ function sanitizePublicUser(u: LocalStoredUser): UserAccount {
           publicQrImage: u.bankUpi?.qrImage || undefined,
         }
       : undefined,
+    ratingAvg: typeof u.ratingAvg === 'number' ? u.ratingAvg : undefined,
+    ratingCount: typeof u.ratingCount === 'number' ? u.ratingCount : undefined,
+    ratingSum: typeof u.ratingSum === 'number' ? u.ratingSum : undefined,
+    ratingsByUser: u.ratingsByUser && typeof u.ratingsByUser === 'object' ? u.ratingsByUser : undefined,
   };
 }
 
@@ -2101,6 +2109,97 @@ async function executeLocalApiRequest<T = any>(
     db.products.splice(idx, 1);
     saveLocalDb(db);
     return { ok: true } as T;
+  }
+
+  // --- 1-5 Star Rating for Shops (/api/shops/:id/rate) ---
+  const shopRateMatch = pathname.match(/^\/api\/shops\/([^/]+)\/rate$/);
+  if (shopRateMatch && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const numRating = Math.round(Number(body?.rating));
+    if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+      throw new Error('कृपया 1 से 5 के बीच स्टार चुनें / Please select 1 to 5 stars');
+    }
+    const shop = db.users.find((u) => u.id === shopRateMatch[1]);
+    if (!shop) {
+      throw new Error('दुकान नहीं मिली / Shop not found');
+    }
+    if (shop.id === user.id) {
+      throw new Error('आप अपनी ही दुकान को रेटिंग नहीं दे सकते / Cannot rate your own shop');
+    }
+    const nextRatings: Record<string, number> =
+      shop.ratingsByUser && typeof shop.ratingsByUser === 'object' ? { ...shop.ratingsByUser } : {};
+    const prevRating = Number(nextRatings[user.id] || 0);
+    const hadPrev = prevRating >= 1 && prevRating <= 5;
+    const prevCount =
+      typeof shop.ratingCount === 'number' ? shop.ratingCount : Object.keys(nextRatings).length;
+    const prevSum =
+      typeof shop.ratingSum === 'number'
+        ? shop.ratingSum
+        : Object.values(nextRatings).reduce((acc, v) => acc + Number(v || 0), 0);
+
+    const nextCount = hadPrev ? prevCount : prevCount + 1;
+    const nextSum = hadPrev ? prevSum - prevRating + numRating : prevSum + numRating;
+    const nextAvg = nextCount > 0 ? Number((nextSum / nextCount).toFixed(1)) : 0;
+
+    nextRatings[user.id] = numRating;
+    shop.ratingsByUser = nextRatings;
+    shop.ratingCount = nextCount;
+    shop.ratingSum = nextSum;
+    shop.ratingAvg = nextAvg;
+    saveLocalDb(db);
+    await flushPendingCloudSync();
+    return {
+      shop: sanitizePublicUser(shop),
+      ratingAvg: nextAvg,
+      ratingCount: nextCount,
+      userRating: numRating,
+    } as T;
+  }
+
+  // --- 1-5 Star Rating for Products (/api/products/:id/rate) ---
+  const productRateMatch = pathname.match(/^\/api\/products\/([^/]+)\/rate$/);
+  if (productRateMatch && upperMethod === 'POST') {
+    const user = requireLocalAuth(db);
+    const numRating = Math.round(Number(body?.rating));
+    if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+      throw new Error('कृपया 1 से 5 के बीच स्टार चुनें / Please select 1 to 5 stars');
+    }
+    const prod = db.products.find((p) => p.id === productRateMatch[1]);
+    if (!prod) {
+      throw new Error('प्रोडक्ट नहीं मिला / Product not found');
+    }
+    if (prod.shopkeeperId === user.id) {
+      throw new Error('आप अपने ही प्रोडक्ट को रेटिंग नहीं दे सकते / Cannot rate your own product');
+    }
+    const nextRatings: Record<string, number> =
+      prod.ratingsByUser && typeof prod.ratingsByUser === 'object' ? { ...prod.ratingsByUser } : {};
+    const prevRating = Number(nextRatings[user.id] || 0);
+    const hadPrev = prevRating >= 1 && prevRating <= 5;
+    const prevCount =
+      typeof prod.ratingCount === 'number' ? prod.ratingCount : Object.keys(nextRatings).length;
+    const prevSum =
+      typeof prod.ratingSum === 'number'
+        ? prod.ratingSum
+        : Object.values(nextRatings).reduce((acc, v) => acc + Number(v || 0), 0);
+
+    const nextCount = hadPrev ? prevCount : prevCount + 1;
+    const nextSum = hadPrev ? prevSum - prevRating + numRating : prevSum + numRating;
+    const nextAvg = nextCount > 0 ? Number((nextSum / nextCount).toFixed(1)) : 0;
+
+    nextRatings[user.id] = numRating;
+    prod.ratingsByUser = nextRatings;
+    prod.ratingCount = nextCount;
+    prod.ratingSum = nextSum;
+    prod.ratingAvg = nextAvg;
+    prod.updatedAt = new Date().toISOString();
+    saveLocalDb(db);
+    await flushPendingCloudSync();
+    return {
+      product: prod,
+      ratingAvg: nextAvg,
+      ratingCount: nextCount,
+      userRating: numRating,
+    } as T;
   }
 
   // --- Providers (Services & Vehicles) ---

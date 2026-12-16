@@ -647,6 +647,10 @@ function sanitizePublicUser(u: StoredUser): UserAccount {
           publicQrImage: u.bankUpi?.qrImage || undefined,
         }
       : undefined,
+    ratingAvg: typeof u.ratingAvg === 'number' ? u.ratingAvg : undefined,
+    ratingCount: typeof u.ratingCount === 'number' ? u.ratingCount : undefined,
+    ratingSum: typeof u.ratingSum === 'number' ? u.ratingSum : undefined,
+    ratingsByUser: u.ratingsByUser && typeof u.ratingsByUser === 'object' ? u.ratingsByUser : undefined,
   };
 }
 
@@ -2594,6 +2598,97 @@ app.delete('/api/products/:id', requireAuth, (req: AuthedRequest, res) => {
   db.products.splice(idx, 1);
   saveDatabase(db);
   res.json({ ok: true });
+});
+
+app.post('/api/shops/:id/rate', requireAuth, (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  const numRating = Math.round(Number(req.body?.rating));
+  if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+    res.status(400).json({ error: 'कृपया 1 से 5 के बीच स्टार चुनें / Please select 1 to 5 stars' });
+    return;
+  }
+  const shop = db.users.find((u) => u.id === req.params.id);
+  if (!shop) {
+    res.status(404).json({ error: 'दुकान नहीं मिली / Shop not found' });
+    return;
+  }
+  if (shop.id === user.id) {
+    res.status(400).json({ error: 'आप अपनी ही दुकान को रेटिंग नहीं दे सकते / Cannot rate your own shop' });
+    return;
+  }
+  const nextRatings: Record<string, number> =
+    shop.ratingsByUser && typeof shop.ratingsByUser === 'object' ? { ...shop.ratingsByUser } : {};
+  const prevRating = Number(nextRatings[user.id] || 0);
+  const hadPrev = prevRating >= 1 && prevRating <= 5;
+  const prevCount =
+    typeof shop.ratingCount === 'number' ? shop.ratingCount : Object.keys(nextRatings).length;
+  const prevSum =
+    typeof shop.ratingSum === 'number'
+      ? shop.ratingSum
+      : Object.values(nextRatings).reduce((acc, v) => acc + Number(v || 0), 0);
+
+  const nextCount = hadPrev ? prevCount : prevCount + 1;
+  const nextSum = hadPrev ? prevSum - prevRating + numRating : prevSum + numRating;
+  const nextAvg = nextCount > 0 ? Number((nextSum / nextCount).toFixed(1)) : 0;
+
+  nextRatings[user.id] = numRating;
+  shop.ratingsByUser = nextRatings;
+  shop.ratingCount = nextCount;
+  shop.ratingSum = nextSum;
+  shop.ratingAvg = nextAvg;
+  saveDatabase(db);
+  res.json({
+    shop: sanitizePublicUser(shop),
+    ratingAvg: nextAvg,
+    ratingCount: nextCount,
+    userRating: numRating,
+  });
+});
+
+app.post('/api/products/:id/rate', requireAuth, (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  const numRating = Math.round(Number(req.body?.rating));
+  if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+    res.status(400).json({ error: 'कृपया 1 से 5 के बीच स्टार चुनें / Please select 1 to 5 stars' });
+    return;
+  }
+  const prod = db.products.find((p) => p.id === req.params.id);
+  if (!prod) {
+    res.status(404).json({ error: 'प्रोडक्ट नहीं मिला / Product not found' });
+    return;
+  }
+  if (prod.shopkeeperId === user.id) {
+    res.status(400).json({ error: 'आप अपने ही प्रोडक्ट को रेटिंग नहीं दे सकते / Cannot rate your own product' });
+    return;
+  }
+  const nextRatings: Record<string, number> =
+    prod.ratingsByUser && typeof prod.ratingsByUser === 'object' ? { ...prod.ratingsByUser } : {};
+  const prevRating = Number(nextRatings[user.id] || 0);
+  const hadPrev = prevRating >= 1 && prevRating <= 5;
+  const prevCount =
+    typeof prod.ratingCount === 'number' ? prod.ratingCount : Object.keys(nextRatings).length;
+  const prevSum =
+    typeof prod.ratingSum === 'number'
+      ? prod.ratingSum
+      : Object.values(prod.ratingsByUser || {}).reduce((acc, v) => acc + Number(v || 0), 0);
+
+  const nextCount = hadPrev ? prevCount : prevCount + 1;
+  const nextSum = hadPrev ? prevSum - prevRating + numRating : prevSum + numRating;
+  const nextAvg = nextCount > 0 ? Number((nextSum / nextCount).toFixed(1)) : 0;
+
+  nextRatings[user.id] = numRating;
+  prod.ratingsByUser = nextRatings;
+  prod.ratingCount = nextCount;
+  prod.ratingSum = nextSum;
+  prod.ratingAvg = nextAvg;
+  prod.updatedAt = new Date().toISOString();
+  saveDatabase(db);
+  res.json({
+    product: prod,
+    ratingAvg: nextAvg,
+    ratingCount: nextCount,
+    userRating: numRating,
+  });
 });
 
 // --- Services & Vehicles Providers (Sanitized: NEVER exposes privateDocs or bank details!) ---

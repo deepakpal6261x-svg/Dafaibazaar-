@@ -10,7 +10,6 @@ import {
   Map,
   MapPin,
   MessageCircle,
-  MessageSquare,
   Minus,
   Phone,
   Plus,
@@ -46,7 +45,7 @@ import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
 import { CategoryArtwork } from './CategoryArtwork';
 import { CircularShopIconCard } from './CircularShopIconCard';
 import { ContactActionButtons } from './ContactActionButtons';
-import { OrderBookingChatModal } from './OrderBookingChatModal';
+import { StarRatingBadge, StarRatingControl } from './StarRating';
 import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import {
@@ -58,7 +57,6 @@ import { isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { type BookingPopupData } from './BookingTopBannerPopup';
-import { makeDirectShopChatId, type ChatThreadTarget } from '../services/chatService';
 import { isBookingServiceItem } from '../utils/itemActionMode';
 import type { CartItem, EmployeeCategory, Language, Product, UserAccount } from '../types';
 
@@ -381,7 +379,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [bookingDone, setBookingDone] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
-  const [providerChatTarget, setProviderChatTarget] = useState<ChatThreadTarget | null>(null);
   const [tokenModalTarget, setTokenModalTarget] = useState<{
     provider: UserAccount;
     kind: 'salon' | 'csc';
@@ -805,27 +802,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openDirectProviderChat = (prov: UserAccount, itemContextTitle?: string) => {
-    if (!user) {
-      onOpenAuth();
-      return;
-    }
-    const label = prov.shopProfile?.shopName || prov.serviceProfile?.serviceTitle || prov.name;
-    setProviderChatTarget({
-      kind: 'shop',
-      id: makeDirectShopChatId(user.id, prov.id),
-      referenceNo: itemContextTitle
-        ? `${isHi ? 'आइटम चैट' : 'Item Chat'} · ${itemContextTitle}`
-        : isHi
-        ? 'सीधी चैट'
-        : 'Direct Chat',
-      title: itemContextTitle ? `${label} · ${itemContextTitle}` : label,
-      counterpartyName: label,
-      customerId: user.id,
-      partnerId: prov.id,
-    });
-  };
-
   const openBookModal = (
     provider: UserAccount,
     defaultSubOption?: string | null,
@@ -969,13 +945,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             }}
           />
         ) : null}
-        <OrderBookingChatModal
-          lang={lang}
-          user={user}
-          target={providerChatTarget}
-          onClose={() => setProviderChatTarget(null)}
-          onMessagesUpdated={() => onBookingCreated()}
-        />
       </>
     );
 
@@ -1390,7 +1359,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 </span>
               </div>
 
-              {/* Call / WhatsApp Contact Actions (independent of In-App Chat) */}
+              {/* Call / WhatsApp Contact Actions */}
               <div className="pt-2 border-t border-slate-100 space-y-2.5">
                 <ContactActionButtons
                   lang={lang}
@@ -1400,21 +1369,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   callingEndTime={selectedProvider.callingEndTime}
                   recipientName={selectedProvider.name}
                 />
-
-                {/* Always-Available Standalone In-App Chat — stays active even if Call or WhatsApp is disabled or hidden */}
-                {user?.id !== selectedProvider.id && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openDirectProviderChat(selectedProvider)}
-                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
-                      className="min-h-[42px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
-                    >
-                      <MessageSquare className="w-4 h-4 shrink-0" />
-                      <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
-                    </button>
-                  </div>
-                )}
               </div>
 
               {sp?.bio && (
@@ -1578,6 +1532,13 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                             <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors">
                               {prod.name}
                             </h3>
+                            <StarRatingBadge
+                              ratingAvg={prod.ratingAvg}
+                              ratingCount={prod.ratingCount}
+                              ratingsByUser={prod.ratingsByUser}
+                              lang={lang}
+                              compact
+                            />
                             {prod.description && (
                               <p className="text-xs text-slate-600 line-clamp-2">{prod.description}</p>
                             )}
@@ -1726,24 +1687,29 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   )}
                 </div>
 
-                {/* Standalone Always-Active In-App Chat Button (independent of Call / WhatsApp) */}
-                {user?.id !== selectedProvider.id && (
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const prodName = selectedProviderProduct.name;
-                        setSelectedProviderProduct(null);
-                        openDirectProviderChat(selectedProvider, prodName);
+                {/* Product 1-5 Star Rating */}
+                {(() => {
+                  const activeProd =
+                    providerProducts.find((p) => p.id === selectedProviderProduct.id) ||
+                    selectedProviderProduct;
+                  return (
+                    <StarRatingControl
+                      targetType="product"
+                      targetId={activeProd.id}
+                      ratingAvg={activeProd.ratingAvg}
+                      ratingCount={activeProd.ratingCount}
+                      ratingsByUser={activeProd.ratingsByUser}
+                      lang={lang}
+                      user={user}
+                      isOwner={user?.id === activeProd.shopkeeperId}
+                      onOpenAuth={onOpenAuth}
+                      onRated={(res) => {
+                        if (res.product) setSelectedProviderProduct(res.product);
+                        onBookingCreated();
                       }}
-                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
-                      className="w-full sm:w-auto min-h-[44px] px-5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border-2 border-emerald-700 text-emerald-900 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                    >
-                      <MessageSquare className="w-4 h-4 shrink-0" />
-                      <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
-                    </button>
-                  </div>
-                )}
+                    />
+                  );
+                })()}
 
                 <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
                   <div className="font-mono tabular-nums">

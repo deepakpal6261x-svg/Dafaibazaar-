@@ -4,7 +4,6 @@ import { ActionToolbar } from './components/ActionToolbar';
 import { AuthModal } from './components/AuthModal';
 import { BookingTopBannerPopup, type BookingPopupData } from './components/BookingTopBannerPopup';
 import { CartAndOrdersView } from './components/CartAndOrdersView';
-import { ChatNotificationManager } from './components/ChatNotificationManager';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { FavoritesModal } from './components/FavoritesModal';
 import { MarketplaceView } from './components/MarketplaceView';
@@ -174,15 +173,9 @@ export default function App() {
   const [deepLinkShopId, setDeepLinkShopId] = useState<string | null>(null);
   const [deepLinkProduct, setDeepLinkProduct] = useState<Product | null>(null);
 
-  // Voice Search & Fast 1-2s Text-to-Speech
+  // Fast 1-2s Text-to-Speech (Voice Search disabled)
   const {
-    isListening,
-    interimTranscript,
     isSpeaking,
-    voiceError,
-    setVoiceError,
-    startListening,
-    stopListening,
     speak,
     stopSpeaking,
   } = useVoice(lang);
@@ -766,22 +759,7 @@ export default function App() {
           onChangeUserPoint={setUserPoint}
           selectedPincode={selectedPincode}
           onChangePincode={setSelectedPincode}
-          isListening={isListening}
-          interimTranscript={interimTranscript}
           isSpeaking={isSpeaking}
-          voiceError={voiceError}
-          onClearVoiceError={() => setVoiceError(null)}
-          onStartVoice={() =>
-            startListening((spokenText) => {
-              const cleaned = spokenText.trim();
-              if (!cleaned) return;
-              setSearchQuery(cleaned);
-              if (activeTab !== 'market' && activeTab !== 'services' && activeTab !== 'vehicles') {
-                setActiveTab('market');
-              }
-            })
-          }
-          onStopVoice={stopListening}
           onSpeakSummary={handleSpeakSummary}
           onStopSpeaking={stopSpeaking}
           favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
@@ -1149,14 +1127,6 @@ export default function App() {
           setActiveTab('orders');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-      />
-
-      <ChatNotificationManager
-        lang={lang}
-        user={user}
-        orders={orders}
-        bookings={bookings}
-        onRefreshAll={refreshAll}
       />
 
       {authOpen && (

@@ -172,6 +172,11 @@ export interface UserAccount {
   activeBookingCount?: number;
   // Live Salon / CSC Center daily token queue summary
   tokenQueue?: TokenQueueSummary;
+  // 1-5 Star Ratings summary (Shop / Store)
+  ratingAvg?: number;
+  ratingCount?: number;
+  ratingSum?: number;
+  ratingsByUser?: Record<string, number>;
 }
 
 export type TokenStatus = 'waiting' | 'called' | 'completed' | 'cancelled';
@@ -237,6 +242,11 @@ export interface Product {
   photoData: string; // Mandatory shopkeeper-captured photo
   createdAt: string;
   updatedAt: string;
+  // 1-5 Star Ratings summary (Product)
+  ratingAvg?: number;
+  ratingCount?: number;
+  ratingSum?: number;
+  ratingsByUser?: Record<string, number>;
 }
 
 export interface OrderItem {

@@ -9,7 +9,6 @@ import {
   Map as MapIcon,
   MapPin,
   MessageCircle,
-  MessageSquare,
   Minus,
   Phone,
   Plus,
@@ -50,11 +49,10 @@ import { CategoryArtwork } from './CategoryArtwork';
 import { CircularShopIconCard } from './CircularShopIconCard';
 import { ContactActionButtons } from './ContactActionButtons';
 import { FreeOsmMap, type MapMarkerItem } from './FreeOsmMap';
-import { OrderBookingChatModal } from './OrderBookingChatModal';
 import { ShopShareButton } from './ShopShareButton';
+import { StarRatingBadge, StarRatingControl } from './StarRating';
 import { TokenModal } from './TokenModal';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
-import { makeDirectShopChatId, type ChatThreadTarget } from '../services/chatService';
 import { isBookingServiceItem, isBookingServiceShop } from '../utils/itemActionMode';
 import type {
   CartItem,
@@ -234,7 +232,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     shop: UserAccount;
     kind: 'salon' | 'csc';
   } | null>(null);
-  const [shopChatTarget, setShopChatTarget] = useState<ChatThreadTarget | null>(null);
 
   // Shop / Service Item Booking Modal State
   const [shopBookingTarget, setShopBookingTarget] = useState<UserAccount | null>(null);
@@ -275,32 +272,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           }}
         />
       ) : null}
-      <OrderBookingChatModal
-        lang={lang}
-        user={user}
-        target={shopChatTarget}
-        onClose={() => setShopChatTarget(null)}
-        onMessagesUpdated={() => onRefreshData?.()}
-      />
     </>
   );
-
-  const openDirectShopChat = (shop: UserAccount) => {
-    if (!user) {
-      onOpenAuth?.();
-      return;
-    }
-    const shopLabel = shop.shopProfile?.shopName || shop.name;
-    setShopChatTarget({
-      kind: 'shop',
-      id: makeDirectShopChatId(user.id, shop.id),
-      referenceNo: isHi ? 'सीधी चैट' : 'Direct Chat',
-      title: shopLabel,
-      counterpartyName: shopLabel,
-      customerId: user.id,
-      partnerId: shop.id,
-    });
-  };
 
   useEffect(() => {
     setSelectedShopSubId(null);
@@ -1172,13 +1145,17 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   // --- VIEW D: INSIDE A SPECIFIC PRODUCT / ITEM DETAIL ---
   if (selectedProduct) {
-    const qty = getCartQty(selectedProduct.id);
-    const sellerShop = shopById.get(selectedProduct.shopkeeperId);
+    const activeProduct =
+      products.find((p) => p.id === selectedProduct.id) ||
+      providerProducts.find((p) => p.id === selectedProduct.id) ||
+      selectedProduct;
+    const qty = getCartQty(activeProduct.id);
+    const sellerShop = shopById.get(activeProduct.shopkeeperId);
     const sellerPt = sellerShop ? resolveAddressPoint(sellerShop.address) : null;
     const distKm = sellerPt ? haversineDistanceKm(userPoint, sellerPt) : null;
-    const sameItemKey = normalizeProductNameKey(selectedProduct.name);
+    const sameItemKey = normalizeProductNameKey(activeProduct.name);
     const otherSellers = products
-      .filter((p) => p.id !== selectedProduct.id && normalizeProductNameKey(p.name) === sameItemKey)
+      .filter((p) => p.id !== activeProduct.id && normalizeProductNameKey(p.name) === sameItemKey)
       .sort((a, b) => a.price - b.price);
 
     return (
@@ -1303,6 +1280,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               <p className="text-sm text-slate-700 leading-relaxed">{selectedProduct.description}</p>
             )}
 
+            <StarRatingControl
+              targetType="product"
+              targetId={activeProduct.id}
+              ratingAvg={activeProduct.ratingAvg}
+              ratingCount={activeProduct.ratingCount}
+              ratingsByUser={activeProduct.ratingsByUser}
+              lang={lang}
+              user={user}
+              isOwner={user?.id === activeProduct.shopkeeperId}
+              onOpenAuth={onOpenAuth}
+              onRated={(res) => {
+                if (res.product) setSelectedProduct(res.product);
+                onRefreshData?.();
+              }}
+            />
+
             <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
               <div className="font-mono tabular-nums">
                 <span className="text-2xl font-bold text-slate-900">₹{selectedProduct.price}</span>
@@ -1367,20 +1360,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       recipientName={sellerShop.shopProfile?.shopName || sellerShop.name}
                       compact
                     />
-                    {/* Always-Available Standalone In-App Chat — stays active even if Call or WhatsApp is disabled or hidden */}
-                    {user?.id !== sellerShop.id && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openDirectShopChat(sellerShop)}
-                          aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
-                          className="min-h-[38px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        >
-                          <MessageSquare className="w-4 h-4 shrink-0" />
-                          <span>{isHi ? 'चैट करें' : 'Chat Now'}</span>
-                        </button>
-                      </div>
-                    )}
                   </div>
                   {distKm !== null && (
                     <div className="px-3.5 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 text-xs font-bold text-emerald-900 font-mono tabular-nums">
@@ -1639,7 +1618,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   )}
                 </div>
 
-                {/* Contact Action Buttons + In-App Chat Icon */}
+                {/* Contact Action Buttons */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <ContactActionButtons
                     lang={lang}
@@ -1650,18 +1629,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     recipientName={shopDisplayName}
                     compact
                   />
-
-                  {user?.id !== selectedShop.id && (
-                    <button
-                      type="button"
-                      onClick={() => openDirectShopChat(selectedShop)}
-                      aria-label={isHi ? 'ऐप के अंदर चैट करें' : 'In-App Chat'}
-                      className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
-                    >
-                      <MessageSquare className="w-4 h-4 shrink-0" />
-                      <span>{isHi ? 'चैट करें' : 'In-App Chat'}</span>
-                    </button>
-                  )}
 
                   {tokKind && (
                     <button
@@ -1693,6 +1660,19 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     </button>
                   )}
                 </div>
+
+                <StarRatingControl
+                  targetType="shop"
+                  targetId={selectedShop.id}
+                  ratingAvg={selectedShop.ratingAvg}
+                  ratingCount={selectedShop.ratingCount}
+                  ratingsByUser={selectedShop.ratingsByUser}
+                  lang={lang}
+                  user={user}
+                  isOwner={user?.id === selectedShop.id}
+                  onOpenAuth={onOpenAuth}
+                  onRated={() => onRefreshData?.()}
+                />
 
                 {selectedShop.shopProfile?.deliveryArea && (
                   <p className="text-xs text-slate-500">
@@ -1782,7 +1762,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     onClick={() => setSelectedProduct(prod)}
                     className="text-left cursor-pointer"
                   >
-                    <div className="text-xs text-slate-500">{prod.unitWeight}</div>
+                    <div className="text-xs text-slate-500 flex items-center gap-2">
+                      <span>{prod.unitWeight}</span>
+                      <StarRatingBadge
+                        ratingAvg={prod.ratingAvg}
+                        ratingCount={prod.ratingCount}
+                        ratingsByUser={prod.ratingsByUser}
+                        lang={lang}
+                        compact
+                      />
+                    </div>
                     <h3 className="text-base font-bold text-slate-900 mt-0.5 hover:text-emerald-800">
                       {prod.name}
                     </h3>
@@ -2218,6 +2207,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                                 </>
                               )}
                             </div>
+                            <StarRatingBadge
+                              ratingAvg={prod.ratingAvg}
+                              ratingCount={prod.ratingCount}
+                              ratingsByUser={prod.ratingsByUser}
+                              lang={lang}
+                              compact
+                            />
                           </div>
                           <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-2">
                             <div className="font-mono tabular-nums">
@@ -2475,7 +2471,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                             <div className="text-xs font-semibold text-emerald-800">
                               {prod.shopName}
                             </div>
-                            <div className="text-xs text-slate-500 mt-0.5">{prod.unitWeight}</div>
+                            <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                              <span>{prod.unitWeight}</span>
+                              <StarRatingBadge
+                                ratingAvg={prod.ratingAvg}
+                                ratingCount={prod.ratingCount}
+                                ratingsByUser={prod.ratingsByUser}
+                                lang={lang}
+                                compact
+                              />
+                            </div>
                           </button>
                           <div className="flex items-center justify-between pt-2 border-t border-slate-200/80">
                             <span className="text-lg font-bold font-mono tabular-nums text-slate-900">

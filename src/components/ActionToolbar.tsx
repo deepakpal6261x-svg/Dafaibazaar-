@@ -3,8 +3,6 @@ import {
   Crosshair,
   Heart,
   MapPin,
-  Mic,
-  MicOff,
   Search,
   Volume2,
   VolumeX,
@@ -31,13 +29,7 @@ interface ActionToolbarProps {
   onChangeUserPoint: (pt: GeoPoint) => void;
   selectedPincode: string;
   onChangePincode: (pin: string) => void;
-  isListening: boolean;
-  interimTranscript?: string;
   isSpeaking: boolean;
-  voiceError: string | null;
-  onClearVoiceError: () => void;
-  onStartVoice: () => void;
-  onStopVoice: () => void;
   onSpeakSummary: () => void;
   onStopSpeaking: () => void;
   favoritesCount: number;
@@ -55,13 +47,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   onChangeUserPoint,
   selectedPincode,
   onChangePincode,
-  isListening,
-  interimTranscript = '',
   isSpeaking,
-  voiceError,
-  onClearVoiceError,
-  onStartVoice,
-  onStopVoice,
   onSpeakSummary,
   onStopSpeaking,
   favoritesCount,
@@ -139,8 +125,6 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => {
-                if (isListening) onStopVoice();
-                if (voiceError) onClearVoiceError();
                 onChangeSearch(e.target.value);
               }}
               placeholder={t(lang, 'searchPlaceholder')}
@@ -159,19 +143,6 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={isListening ? onStopVoice : onStartVoice}
-              className={`min-h-[48px] px-3.5 py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none ${
-                isListening
-                  ? 'bg-red-600 hover:bg-red-700 text-white'
-                  : 'bg-orange-600 hover:bg-orange-700 text-white'
-              }`}
-            >
-              {isListening ? <MicOff className="w-4 h-4 shrink-0" /> : <Mic className="w-4 h-4 shrink-0" />}
-              <span>{isListening ? t(lang, 'stopListening') : t(lang, 'voiceSearch')}</span>
-            </button>
-
             {!isNativeApp && (
               <button
                 type="button"
@@ -239,79 +210,6 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
             {isHi ? 'दुकान, सामान या सेवा खोजें' : 'Search shops, items or services'}
           </span>
         </div>
-
-        {isListening && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-orange-50 border border-orange-200 text-sm text-orange-900">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse shrink-0" />
-              <span className="font-semibold">
-                {interimTranscript
-                  ? isHi
-                    ? `सुना गया: "${interimTranscript}"`
-                    : `Heard: "${interimTranscript}"`
-                  : isHi
-                  ? 'सुन रहा है... अब साफ़ बोलें (हिंदी या अंग्रेजी में)'
-                  : 'Listening... Speak clearly now'}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  onStopVoice();
-                  searchInputRef.current?.focus();
-                }}
-                className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-bold text-slate-800 cursor-pointer"
-              >
-                {isHi ? 'टाइप करें' : 'Type'}
-              </button>
-              <button
-                type="button"
-                onClick={onStopVoice}
-                className="px-2.5 py-1 rounded-lg bg-white border border-orange-300 hover:bg-orange-100 text-xs font-bold text-orange-900 cursor-pointer"
-              >
-                {t(lang, 'stopListening')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {voiceError && (
-          <div
-            role="alert"
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-sm text-amber-950"
-          >
-            <span className="leading-snug">{voiceError}</span>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  onClearVoiceError();
-                  searchInputRef.current?.focus();
-                  searchInputRef.current?.select();
-                }}
-                className="min-h-[36px] px-3.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-              >
-                {isHi ? 'टाइप करें' : 'Type Instead'}
-              </button>
-              <button
-                type="button"
-                onClick={onStartVoice}
-                className="min-h-[36px] px-3 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <Mic className="w-3.5 h-3.5 shrink-0" />
-                <span>{isHi ? 'दोबारा कोशिश करें' : 'Try Again'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClearVoiceError}
-                className="min-h-[36px] px-2 text-amber-800 hover:text-amber-950 text-xs font-semibold cursor-pointer"
-              >
-                {isHi ? 'बंद करें' : 'Dismiss'}
-              </button>
-            </div>
-          </div>
-        )}
 
         {!isOnline && (
           <div className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-100 border border-amber-300 text-sm font-medium text-amber-950">

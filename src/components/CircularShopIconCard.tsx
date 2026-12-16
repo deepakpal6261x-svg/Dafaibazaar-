@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Language, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
+import { StarRatingBadge } from './StarRating';
 
 interface CircularShopIconCardProps {
   shop: UserAccount;
@@ -100,6 +101,15 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
             {isHi ? 'बंद (Off)' : 'Closed (Off)'}
           </div>
         )}
+        <div className="flex items-center justify-center">
+          <StarRatingBadge
+            ratingAvg={shop.ratingAvg}
+            ratingCount={shop.ratingCount}
+            ratingsByUser={shop.ratingsByUser}
+            lang={lang}
+            compact
+          />
+        </div>
         {subtitle && (
           <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">
             {subtitle}
