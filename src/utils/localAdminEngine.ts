@@ -2563,6 +2563,7 @@ async function executeLocalApiRequest<T = any>(
     }
     order.updatedAt = now;
     saveLocalDb(db);
+    await flushPendingCloudSync();
     return { order: sanitizeOrderForViewer(order, user, db.users) } as T;
   }
 
@@ -2674,7 +2675,7 @@ async function executeLocalApiRequest<T = any>(
     return { booking } as T;
   }
 
-  const bookingMatch = pathname.match(/^\/api\/bookings\/([^/]+)$/);
+  const bookingMatch = pathname.match(/^\/api\/bookings\/([^/]+)(?:\/status)?$/);
   if (bookingMatch && upperMethod === 'PATCH') {
     const user = requireLocalAuth(db);
     const booking = db.bookings.find((b) => b.id === bookingMatch[1]);
@@ -2706,6 +2707,7 @@ async function executeLocalApiRequest<T = any>(
     }
     booking.updatedAt = now;
     saveLocalDb(db);
+    await flushPendingCloudSync();
     return { booking: sanitizeBookingForViewer(booking, user, db.users) } as T;
   }
 

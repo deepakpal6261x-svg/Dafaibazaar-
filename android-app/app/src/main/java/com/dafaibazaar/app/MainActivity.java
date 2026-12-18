@@ -4,6 +4,9 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +42,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -60,6 +65,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String APP_URL = "https://dafaibazaarhai.vercel.app/";
     private static final String APP_HOST = "dafaibazaarhai.vercel.app";
+    private static final String ORDER_NOTIFICATION_CHANNEL_ID = "dafaibazaar_orders";
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -79,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
     private ActivityResultLauncher<String[]> webPermissionLauncher;
     private ActivityResultLauncher<String> audioPermissionLauncher;
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
     private ActivityResultLauncher<Intent> voiceSearchLauncher;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -102,6 +109,7 @@ public class MainActivity extends AppCompatActivity {
         offlineOverlay = findViewById(R.id.offlineOverlay);
         Button retryButton = findViewById(R.id.retryButton);
 
+        createOrderNotificationChannel();
         registerActivityLaunchers();
         configureWebView();
 
@@ -251,6 +259,29 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
         );
+
+        notificationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                ignored -> {
+                    // Permission handled seamlessly by OS; WebView continues normally
+                }
+        );
+    }
+
+    private void createOrderNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                NotificationChannel channel = new NotificationChannel(
+                        ORDER_NOTIFICATION_CHANNEL_ID,
+                        "DafaiBazaar Orders & Bookings",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                channel.setDescription("New order and completed order/booking notifications");
+                channel.enableVibration(true);
+                manager.createNotificationChannel(channel);
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -280,6 +311,7 @@ public class MainActivity extends AppCompatActivity {
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
         webView.addJavascriptInterface(new VoiceSearchBridge(), "DafaiBazaarVoice");
+        webView.addJavascriptInterface(new NotificationBridge(), "DafaiBazaarPush");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -651,6 +683,60 @@ public class MainActivity extends AppCompatActivity {
                     audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
                 }
             });
+        }
+    }
+
+    private class NotificationBridge {
+        @JavascriptInterface
+        public boolean isNativeWebView() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread(() -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS));
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public void showNotification(String title, String body, String refId) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    return;
+                }
+            }
+            String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "दफ़ाई बाज़ार";
+            String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "ऑर्डर/बुकिंग का नया अपडेट";
+            int notifId = (refId != null && !refId.isEmpty()) ? Math.abs(refId.hashCode()) : (int) (System.currentTimeMillis() & 0x7fffffff);
+
+            Intent intent = new Intent(MainActivity.this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                    MainActivity.this,
+                    notifId,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, ORDER_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pendingIntent);
+
+            try {
+                NotificationManagerCompat.from(MainActivity.this).notify(notifId, builder.build());
+            } catch (SecurityException ignored) {
+                // Ignore if POST_NOTIFICATIONS is not granted
+            }
         }
     }
 

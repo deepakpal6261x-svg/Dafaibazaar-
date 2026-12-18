@@ -10,15 +10,14 @@ import {
   Package,
   X,
 } from 'lucide-react';
-import type { Language, Order, OrderNotification } from '../types';
+import type { Language, Order, OrderNotification, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
-import {
-  getNotificationPermissionState,
-  requestBrowserNotificationPermission,
-} from '../utils/orderNotifications';
+import { getNotificationPermissionState } from '../utils/orderNotifications';
+import { requestPushPermissionAndSync } from '../services/fcmService';
 
 interface NotificationsModalProps {
   lang: Language;
+  user?: UserAccount | null;
   notifications: OrderNotification[];
   orders: Order[];
   onClose: () => void;
@@ -44,6 +43,7 @@ function formatNotificationTime(iso: string, isHi: boolean): string {
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   lang,
+  user = null,
   notifications,
   orders,
   onClose,
@@ -60,7 +60,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleEnableBrowserAlerts = async () => {
-    const res = await requestBrowserNotificationPermission();
+    const res = await requestPushPermissionAndSync(user);
     setPermission(res);
   };
 

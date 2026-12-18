@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { INITIAL_SHOP_CATEGORIES, LEGACY_CATEGORY_MERGE_MAP } from './src/data/constants.ts';
 import { computeRegisteredCategoryCounts } from './src/utils/categoryCounts.ts';
+import { handlePushNotifyRequest } from './server/fcmServer.ts';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -3978,6 +3979,13 @@ app.get('/api/admin/backup', requireAdmin, (req: AuthedRequest, res) => {
     subscriptionConfig: db.subscriptionConfig,
     auditLogs: db.auditLogs,
   });
+});
+
+// --- Push Notification Dispatch (FCM HTTP v1 via Server Credentials Only) ---
+app.post('/api/push/notify', async (req, res) => {
+  const result = await handlePushNotifyRequest(req.body || {});
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.status(result.status).json(result.body);
 });
 
 // --- Direct Android Build Downloads (.apk & .aab) ---

@@ -67,6 +67,13 @@
       ]
     },
     {
+      "source": "/firebase-messaging-sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
+      ]
+    },
+    {
       "source": "/manifest.webmanifest",
       "headers": [
         { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
@@ -106,7 +113,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|src/assets/|shop-photos/|downloads/|\\.well-known/|sw\\.js|manifest\\.webmanifest|manifest\\.json|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
+      "source": "/((?!api/|assets/|src/assets/|shop-photos/|downloads/|\\.well-known/|sw\\.js|firebase-messaging-sw\\.js|manifest\\.webmanifest|manifest\\.json|favicon\\.ico|icon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

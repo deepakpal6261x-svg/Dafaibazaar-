@@ -21,6 +21,10 @@ import {
 } from 'lucide-react';
 import { ORDER_TIMELINE_STEPS, PAYMENT_METHOD_LABELS } from '../data/constants';
 import { apiRequest } from '../utils/api';
+import {
+  requestPushPermissionAndSync,
+  triggerServerPushNotification,
+} from '../services/fcmService';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import {
   buildBookingDeliveryShareText,
@@ -165,6 +169,13 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
         method: 'PATCH',
         body: { status: nextStatus, confirmPayment },
       });
+      if (nextStatus === 'delivered') {
+        void triggerServerPushNotification({
+          event: 'order_completed',
+          orderId: order.id,
+          actorId: user?.id,
+        });
+      }
       setOrderMessage(
         isHi
           ? `ऑर्डर ${order.receiptNo} की स्थिति अपडेट हो गई।`
@@ -187,6 +198,13 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
         method: 'PATCH',
         body: { status, confirmPayment },
       });
+      if (status === 'completed') {
+        void triggerServerPushNotification({
+          event: 'booking_completed',
+          bookingId,
+          actorId: user?.id,
+        });
+      }
       setOrderMessage(isHi ? 'बुकिंग की स्थिति अपडेट हो गई।' : 'Booking status updated.');
       onRefreshData();
     } catch (err: any) {
@@ -260,6 +278,14 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
       setUpiReference('');
       if (Array.isArray(res.orders) && res.orders.length > 0) {
         onOrderPlaced?.(res.orders);
+        void requestPushPermissionAndSync(user, { onlyOncePrompt: true });
+        for (const placedOrder of res.orders) {
+          void triggerServerPushNotification({
+            event: 'new_order',
+            orderId: placedOrder.id,
+            actorId: user.id,
+          });
+        }
       }
       onRefreshData();
       const first = res.orders[0];

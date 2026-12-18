@@ -21,6 +21,7 @@ import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
 import { sortLatestFirst } from './utils/sortByLatest';
 import {
+  buildForegroundPushNotification,
   buildOrderNotification,
   dispatchOrderPushHook,
   filterNotificationsForUser,
@@ -28,6 +29,12 @@ import {
   saveAllOrderNotifications,
   triggerBrowserOrderNotification,
 } from './utils/orderNotifications';
+import {
+  installAndroidNativeTokenListener,
+  subscribeToForegroundFcmMessages,
+  syncUserFcmToken,
+  unregisterCurrentDeviceFcmToken,
+} from './services/fcmService';
 import {
   clearLastFirestoreError,
   subscribeToFirestoreErrors,
@@ -57,6 +64,14 @@ export default function App() {
     const restored = getLocalAdminSessionUser();
     if (restored?.role === 'master_admin' || restored?.role === 'sub_admin') {
       return 'admin';
+    }
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'orders' || tabParam === 'dashboard') {
+        return tabParam;
+      }
+    } catch {
+      // ignore
     }
     return 'market';
   });
@@ -347,6 +362,13 @@ export default function App() {
 
   const allNotificationsRef = useRef<OrderNotification[]>(allNotifications);
   allNotificationsRef.current = allNotifications;
+  const userRef = useRef<UserAccount | null>(user);
+  userRef.current = user;
+
+  useEffect(() => {
+    if (!user) return;
+    void syncUserFcmToken(user);
+  }, [user]);
 
   useEffect(() => {
     return () => {
@@ -423,6 +445,64 @@ export default function App() {
       pushNewOrdersToNotifications(unseen, true);
     }
   }, [orders, user, pushNewOrdersToNotifications]);
+
+  // Listen for live foreground FCM push notifications & SW click navigation
+  useEffect(() => {
+    const unsubNative = installAndroidNativeTokenListener(() => userRef.current);
+    const unsubForeground = subscribeToForegroundFcmMessages((payload) => {
+      const currentUser = userRef.current;
+      const notif = buildForegroundPushNotification({
+        title: payload.title,
+        body: payload.body,
+        eventType: payload.eventType,
+        orderId: payload.orderId,
+        bookingId: payload.bookingId,
+        receiptNo: payload.receiptNo,
+        userId: currentUser?.id,
+        role: currentUser?.role,
+      });
+
+      const prev = allNotificationsRef.current;
+      if (!prev.some((n) => n.id === notif.id)) {
+        const nextList = [notif, ...prev];
+        allNotificationsRef.current = nextList;
+        saveAllOrderNotifications(nextList);
+        setAllNotifications(nextList);
+      }
+
+      showInAppOrderToast(notif);
+      void triggerBrowserOrderNotification(notif, lang);
+      if (currentUser) {
+        void fetchUserData(currentUser);
+      }
+    });
+
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event?.data;
+      if (!data || data.type !== 'FCM_NOTIFICATION_CLICK') return;
+      const currentUser = userRef.current;
+      if (typeof data.url === 'string' && data.url.includes('tab=dashboard') && currentUser?.role === 'employee') {
+        setActiveTab('dashboard');
+      } else if (currentUser) {
+        setActiveTab('orders');
+      }
+      if (currentUser) {
+        void fetchUserData(currentUser);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    }
+
+    return () => {
+      unsubNative();
+      unsubForeground();
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
+  }, [fetchUserData, lang, showInAppOrderToast]);
 
   const visibleNotifications = useMemo(
     () => filterNotificationsForUser(allNotifications, user?.id, user?.role),
@@ -591,6 +671,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    void unregisterCurrentDeviceFcmToken();
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -1086,6 +1167,7 @@ export default function App() {
       {showNotificationsModal && (
         <NotificationsModal
           lang={lang}
+          user={user}
           notifications={visibleNotifications}
           orders={orders}
           onClose={() => setShowNotificationsModal(false)}

@@ -380,6 +380,24 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 14. Push Notification Device Tokens (FCM Spark Free + Vercel Serverless API)
+    // Tokens are write-validated per device and NEVER publicly readable from client browsers.
+    // Server-side Vercel API reads them securely via Service Account credentials.
+    match /fcmTokens/{tokenDocId} {
+      allow read: if false;
+
+      allow create, update: if hasMatchingId(tokenDocId)
+        && hasReasonableFieldCount(12)
+        && isNonEmptyString(request.resource.data.userId, 120)
+        && isNonEmptyString(request.resource.data.token, 512)
+        && request.resource.data.platform in ['web', 'android', 'pwa']
+        && isOptionalString(request.resource.data, 'role', 40)
+        && isOptionalBool(request.resource.data, 'enabled')
+        && isOptionalString(request.resource.data, 'updatedAt', 60);
+
+      allow delete: if true;
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;

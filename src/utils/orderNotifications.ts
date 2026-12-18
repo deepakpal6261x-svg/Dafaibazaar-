@@ -93,6 +93,46 @@ export function buildOrderNotification(order: Order): OrderNotification {
   };
 }
 
+export function buildForegroundPushNotification(payload: {
+  title: string;
+  body: string;
+  eventType?: string;
+  orderId?: string;
+  bookingId?: string;
+  receiptNo?: string;
+  userId?: string;
+  role?: string;
+}): OrderNotification {
+  const refId = payload.orderId || payload.bookingId || `push_${Date.now()}`;
+  const isShopkeeper = payload.role === 'employee';
+  const eventType =
+    payload.eventType === 'new_order' ||
+    payload.eventType === 'order_completed' ||
+    payload.eventType === 'booking_completed'
+      ? payload.eventType
+      : 'new_order';
+  return {
+    id: `notif_fcm_${eventType}_${refId}`,
+    orderId: payload.orderId || payload.bookingId || refId,
+    receiptNo: payload.receiptNo || refId,
+    titleHi: payload.title,
+    titleEn: payload.title,
+    messageHi: payload.body,
+    messageEn: payload.body,
+    shopName: 'DafaiBazaar',
+    customerName: '',
+    totalAmount: 0,
+    itemCount: 1,
+    status: eventType === 'new_order' ? 'placed' : 'delivered',
+    createdAt: new Date().toISOString(),
+    read: false,
+    shopkeeperId: isShopkeeper ? payload.userId : undefined,
+    customerId: !isShopkeeper ? payload.userId : undefined,
+    eventType,
+    bookingId: payload.bookingId || undefined,
+  };
+}
+
 export function getNotificationPermissionState(): NotificationPermission | 'unsupported' {
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return 'unsupported';
@@ -103,6 +143,14 @@ export function getNotificationPermissionState(): NotificationPermission | 'unsu
 export async function requestBrowserNotificationPermission(): Promise<
   NotificationPermission | 'unsupported'
 > {
+  try {
+    const w = window as unknown as Record<string, any>;
+    if (typeof w.DafaiBazaarPush?.requestNotificationPermission === 'function') {
+      w.DafaiBazaarPush.requestNotificationPermission();
+    }
+  } catch {
+    // ignore
+  }
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
     return 'unsupported';
   }

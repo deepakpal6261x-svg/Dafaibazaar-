@@ -73,17 +73,40 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'दफ़ाई बाज़ार · नया ऑर्डर',
-    body: 'आपका नया ऑर्डर प्राप्त हुआ है।',
+    title: 'दफ़ाई बाज़ार · ऑर्डर अपडेट',
+    body: 'आपके ऑर्डर या बुकिंग का नया अपडेट आया है।',
+    url: '/',
+    tag: 'dafaibazaar-order',
     orderId: '',
+    bookingId: '',
+    eventType: '',
+    receiptNo: '',
   };
   try {
     if (event.data) {
       const parsed = event.data.json();
+      const notifBlock = parsed && typeof parsed.notification === 'object' ? parsed.notification : {};
+      const dataBlock = parsed && typeof parsed.data === 'object' ? parsed.data : {};
+      const fcmLink = parsed?.fcmOptions?.link || parsed?.fcm_options?.link || '';
+      const resolvedUrl = dataBlock.url || fcmLink || parsed.url || '/';
+      const orderId = dataBlock.orderId || parsed.orderId || '';
+      const bookingId = dataBlock.bookingId || parsed.bookingId || '';
+      const eventType = dataBlock.eventType || parsed.eventType || '';
+      const receiptNo = dataBlock.receiptNo || parsed.receiptNo || '';
+      const defaultTag = orderId
+        ? `${eventType || 'order'}-${orderId}`
+        : bookingId
+        ? `${eventType || 'booking'}-${bookingId}`
+        : payload.tag;
       payload = {
-        title: parsed.title || payload.title,
-        body: parsed.body || payload.body,
-        orderId: parsed.orderId || '',
+        title: notifBlock.title || dataBlock.title || parsed.title || payload.title,
+        body: notifBlock.body || dataBlock.body || parsed.body || payload.body,
+        url: resolvedUrl,
+        tag: dataBlock.tag || notifBlock.tag || parsed.tag || defaultTag,
+        orderId,
+        bookingId,
+        eventType,
+        receiptNo,
       };
     }
   } catch {
@@ -96,30 +119,45 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: payload.orderId ? `order-${payload.orderId}` : 'dafaibazaar-order',
-      data: { orderId: payload.orderId },
+      tag: payload.tag,
+      renotify: true,
+      data: {
+        url: payload.url,
+        orderId: payload.orderId,
+        bookingId: payload.bookingId,
+        eventType: payload.eventType,
+        receiptNo: payload.receiptNo,
+      },
     })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const threadKey = event.notification?.data?.threadKey || '';
+  const notifData = event.notification?.data || {};
+  const targetUrl = typeof notifData.url === 'string' && notifData.url.startsWith('/') ? notifData.url : '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
-          if (threadKey && typeof client.postMessage === 'function') {
-            client.postMessage({ type: 'OPEN_CHAT_THREAD', threadKey });
+          if (typeof client.postMessage === 'function') {
+            client.postMessage({
+              type: 'FCM_NOTIFICATION_CLICK',
+              url: targetUrl,
+              orderId: notifData.orderId || '',
+              bookingId: notifData.bookingId || '',
+              eventType: notifData.eventType || '',
+            });
           }
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
+        return self.clients.openWindow(targetUrl);
       }
       return undefined;
     })
   );
 });
+
 

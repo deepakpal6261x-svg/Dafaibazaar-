@@ -36,6 +36,7 @@ export const FIRESTORE_COLLECTIONS = {
   auditLogs: 'auditLogs',
   settings: 'settings',
   counters: 'counters',
+  fcmTokens: 'fcmTokens',
 } as const;
 
 export type FirestoreCollectionName =
@@ -54,7 +55,7 @@ export interface CollectionPaginationConfig {
 }
 
 export const COLLECTION_HYDRATION_LIMITS: Record<
-  Exclude<FirestoreCollectionName, 'settings' | 'counters'>,
+  Exclude<FirestoreCollectionName, 'settings' | 'counters' | 'fcmTokens'>,
   CollectionPaginationConfig
 > = {
   users: { pageSize: 200, maxDocs: 1500 },

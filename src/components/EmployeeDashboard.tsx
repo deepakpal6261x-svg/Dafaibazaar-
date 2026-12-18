@@ -34,6 +34,10 @@ import {
   SERVICE_SUB_OPTIONS_MAP,
   SHOP_SUB_OPTIONS_MAP,
 } from '../data/constants';
+import {
+  requestPushPermissionAndSync,
+  triggerServerPushNotification,
+} from '../services/fcmService';
 import { apiRequest } from '../utils/api';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
 import { isAadhaarPhotoAllowedCategory } from '../utils/contactWindow';
@@ -806,10 +810,18 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const handleAdvanceOrder = async (order: Order, nextStatus: OrderStatus, confirmPayment = false) => {
     try {
+      void requestPushPermissionAndSync(user, { onlyOncePrompt: true });
       await apiRequest(`/api/orders/${order.id}/status`, {
         method: 'PATCH',
         body: { status: nextStatus, confirmPayment },
       });
+      if (nextStatus === 'delivered') {
+        void triggerServerPushNotification({
+          event: 'order_completed',
+          orderId: order.id,
+          actorId: user?.id,
+        });
+      }
       setNotice(isHi ? `ऑर्डर ${order.receiptNo} अपडेट हो गया।` : `Order ${order.receiptNo} updated.`);
       onRefreshAll();
     } catch (err: any) {
@@ -829,10 +841,18 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const handleUpdateBooking = async (bookingId: string, status: string, confirmPayment = false) => {
     try {
+      void requestPushPermissionAndSync(user, { onlyOncePrompt: true });
       await apiRequest(`/api/bookings/${bookingId}`, {
         method: 'PATCH',
         body: { status, confirmPayment },
       });
+      if (status === 'completed') {
+        void triggerServerPushNotification({
+          event: 'booking_completed',
+          bookingId,
+          actorId: user?.id,
+        });
+      }
       onRefreshAll();
     } catch (err: any) {
       setError(err.message);
