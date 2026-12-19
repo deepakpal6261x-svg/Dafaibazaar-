@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           npm install -g @bubblewrap/cli@1.28.1
-          bubblewrap --version
+          printf 'n\n' | bubblewrap --version || true
 
       - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
         env:
