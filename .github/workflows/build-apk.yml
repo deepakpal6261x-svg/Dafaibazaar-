@@ -242,11 +242,13 @@ jobs:
           NODE
 
           if [ -f android-twa/.needs-update ]; then
-            rm -f android-twa/.needs-update
-            bubblewrap update \
-              --manifest=./android-twa/twa-manifest.json \
-              --directory=./android-twa \
-              --skipVersionUpgrade < /dev/null
+          rm -f android-twa/.needs-update
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_DIR="$SDK_DIR" node -e 'const fs=require("fs"); const p="./android-twa/twa-manifest.json"; const j=JSON.parse(fs.readFileSync(p,"utf8")); j.androidSdkPath=process.env.SDK_DIR; fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n");'
+          bubblewrap update \
+            --manifest=./android-twa/twa-manifest.json \
+            --directory=./android-twa \
+            --skipVersionUpgrade < /dev/null
           fi
 
           # Ensure AndroidManifest.xml always retains microphone, audio, and notification permissions
