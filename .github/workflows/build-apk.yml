@@ -153,13 +153,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p "$HOME/.bubblewrap"
-          cat <<EOF > "$HOME/.bubblewrap/config.json"
-          {
-            "jdkPath": "$JAVA_HOME",
-            "androidSdkPath": "$ANDROID_HOME"
-          }
-          EOF
+          RESOLVED_ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+RESOLVED_JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
+if [ ! -d "$RESOLVED_ANDROID_SDK/platform-tools" ]; then
+  echo "::error::Android SDK not found at $RESOLVED_ANDROID_SDK"
+  exit 1
+fi
+mkdir -p "$HOME/.bubblewrap"
+cat <<EOF > "$HOME/.bubblewrap/config.json"
+{
+  "jdkPath": "$RESOLVED_JAVA_HOME",
+  "androidSdkPath": "$RESOLVED_ANDROID_SDK"
+}
+EOF
 
           if [ "${USE_REPO_KEYSTORE:-false}" = "true" ]; then
             # Decode release keystore from GitHub Secret (never logged or committed)
