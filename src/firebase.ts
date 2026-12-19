@@ -129,7 +129,8 @@ export function classifyFirestoreError(
     rawMessage,
     messageHi: `Firestore डेटाबेस त्रुटि${target}: ${rawMessage}`,
     messageEn: `Firestore database error${target}: ${rawMessage}`,
-  };import { getMessaging, getToken, isSupported } from 'firebase/messaging';
+  };
+  import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
 export async function enableWebPushNotifications(): Promise<string | null> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
