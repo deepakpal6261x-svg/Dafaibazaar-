@@ -14,7 +14,7 @@ import { TopBar, type ActiveTab } from './components/TopBar';
 import { WelcomeGate } from './components/WelcomeGate';
 import { type VehicleMainGroupId } from './data/constants';
 import { useVoice } from './hooks/useVoice';
-import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';
+import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';, enableWebPushNotifications
 import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
 import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
