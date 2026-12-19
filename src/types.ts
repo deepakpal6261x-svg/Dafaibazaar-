@@ -432,6 +432,7 @@ export interface OrderNotification {
   readAt?: string;
   shopkeeperId?: string;
   customerId?: string;
+  deliveryPartnerId?: string;
   eventType?: 'new_order' | 'order_completed' | 'booking_completed';
   bookingId?: string;
 }

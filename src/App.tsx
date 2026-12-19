@@ -27,11 +27,13 @@ import {
   buildOrderNotification,
   dispatchOrderPushHook,
   filterNotificationsForUser,
+  getNotificationPermissionState,
   loadAllOrderNotifications,
   saveAllOrderNotifications,
   triggerBrowserOrderNotification,
 } from './utils/orderNotifications';
 import {
+  enablePushNotificationsWithStatus,
   installAndroidNativeTokenListener,
   subscribeToForegroundFcmMessages,
   syncUserFcmToken,
@@ -137,6 +139,10 @@ export default function App() {
     loadAllOrderNotifications()
   );
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => getNotificationPermissionState());
+  const [enablingNotifications, setEnablingNotifications] = useState(false);
   const [liveToastNotification, setLiveToastNotification] = useState<OrderNotification | null>(
     null
   );
@@ -368,9 +374,21 @@ export default function App() {
   userRef.current = user;
 
   useEffect(() => {
+    setNotificationPermission(getNotificationPermissionState());
     if (!user) return;
     void syncUserFcmToken(user);
   }, [user]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncPermissionState = () => {
+      setNotificationPermission(getNotificationPermissionState());
+    };
+    document.addEventListener('visibilitychange', syncPermissionState);
+    return () => {
+      document.removeEventListener('visibilitychange', syncPermissionState);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -510,6 +528,41 @@ export default function App() {
     () => filterNotificationsForUser(allNotifications, user?.id, user?.role),
     [allNotifications, user?.id, user?.role]
   );
+
+  const unreadNotificationCount = useMemo(
+    () => visibleNotifications.filter((n) => !n.read).length,
+    [visibleNotifications]
+  );
+
+  const handleEnableNotificationsDirect = useCallback(async () => {
+    setEnablingNotifications(true);
+    try {
+      const res = await enablePushNotificationsWithStatus(user);
+      setNotificationPermission(res.permission);
+      if (res.permission === 'granted' && res.tokenSaved) {
+        showInAppOrderToast({
+          id: `notif_perm_ok_${Date.now()}`,
+          orderId: '',
+          receiptNo: '',
+          titleHi: 'नोटिफ़िकेशन चालू हो गए',
+          titleEn: 'Notifications Enabled',
+          messageHi: 'अब आपको नए ऑर्डर और अपडेट की सूचना तुरंत मिलेगी।',
+          messageEn: 'You will now receive instant order and update alerts.',
+          shopName: 'DafaiBazaar',
+          customerName: '',
+          totalAmount: 0,
+          itemCount: 0,
+          status: 'placed',
+          createdAt: new Date().toISOString(),
+          read: true,
+        });
+      } else {
+        setShowNotificationsModal(true);
+      }
+    } finally {
+      setEnablingNotifications(false);
+    }
+  }, [showInAppOrderToast, user]);
 
   const handleMarkNotificationRead = useCallback((notifId: string) => {
     setAllNotifications((prev) => {
@@ -832,6 +885,9 @@ export default function App() {
         user={user}
         cartCount={totalCartCount}
         incomingOrderCount={incomingOrderCount}
+        unreadNotificationCount={unreadNotificationCount}
+        notificationPermission={notificationPermission}
+        onOpenNotifications={() => setShowNotificationsModal(true)}
       />
 
       {activeTab !== 'admin' && (
@@ -861,6 +917,11 @@ export default function App() {
           onStopSpeaking={stopSpeaking}
           favoritesCount={favoriteShopIds.length + favoriteProductIds.length}
           onOpenFavorites={() => setShowFavoritesModal(true)}
+          notificationPermission={notificationPermission}
+          enablingNotifications={enablingNotifications}
+          onEnableNotifications={() => {
+            void handleEnableNotificationsDirect();
+          }}
         />
       )}
 
@@ -1178,12 +1239,17 @@ export default function App() {
           onOpenOrderDetails={(orderId) => {
             setShowNotificationsModal(false);
             const matched = orders.find((o) => o.id === orderId);
-            if (matched && user && matched.shopkeeperId === user.id) {
+            if (
+              matched &&
+              user &&
+              (matched.shopkeeperId === user.id || matched.deliveryPartnerId === user.id)
+            ) {
               setActiveTab('dashboard');
             } else {
               setActiveTab('orders');
             }
           }}
+          onPermissionChanged={(perm) => setNotificationPermission(perm)}
         />
       )}
 

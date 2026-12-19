@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Bell,
   Briefcase,
   Download,
   Globe,
@@ -26,6 +27,9 @@ interface TopBarProps {
   user: UserAccount | null;
   cartCount: number;
   incomingOrderCount?: number;
+  unreadNotificationCount?: number;
+  notificationPermission?: NotificationPermission | 'unsupported';
+  onOpenNotifications?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -36,6 +40,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   user,
   cartCount,
   incomingOrderCount = 0,
+  unreadNotificationCount = 0,
+  notificationPermission,
+  onOpenNotifications,
 }) => {
   const isHi = isIndicLanguage(lang);
   const currentLangMeta = getLanguageMeta(lang);
@@ -111,8 +118,35 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Download App (Web mode only) & Language Selector */}
+          {/* Notifications, Download App (Web mode only) & Language Selector */}
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                aria-label={isHi ? 'नोटिफ़िकेशन' : 'Notifications'}
+                title={
+                  notificationPermission === 'default'
+                    ? isHi
+                      ? 'नोटिफ़िकेशन चालू करें'
+                      : 'Enable Notifications'
+                    : isHi
+                    ? 'नोटिफ़िकेशन'
+                    : 'Notifications'
+                }
+                className="relative min-h-[40px] min-w-[40px] rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 hover:text-emerald-800 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <Bell className="w-4 h-4 shrink-0" />
+                {unreadNotificationCount > 0 ? (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-700 text-white text-[10px] font-bold leading-[18px] text-center tabular-nums">
+                    {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
+                  </span>
+                ) : notificationPermission === 'default' ? (
+                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                ) : null}
+              </button>
+            )}
+
             {!isNativeApp && (
               <a
                 href={APK_DOWNLOAD_LINK}

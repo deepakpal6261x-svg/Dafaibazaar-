@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  BellRing,
   Crosshair,
   Heart,
   MapPin,
@@ -34,6 +35,9 @@ interface ActionToolbarProps {
   onStopSpeaking: () => void;
   favoritesCount: number;
   onOpenFavorites: () => void;
+  notificationPermission?: NotificationPermission | 'unsupported';
+  enablingNotifications?: boolean;
+  onEnableNotifications?: () => void;
 }
 
 export const ActionToolbar: React.FC<ActionToolbarProps> = ({
@@ -52,6 +56,9 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   onStopSpeaking,
   favoritesCount,
   onOpenFavorites,
+  notificationPermission,
+  enablingNotifications = false,
+  onEnableNotifications,
 }) => {
   const isHi = isIndicLanguage(lang);
   const isOnline = useOnlineStatus();
@@ -216,6 +223,26 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
                 {favoritesCount > 0 ? ` (${favoritesCount})` : ''}
               </span>
             </button>
+
+            {onEnableNotifications && notificationPermission === 'default' && (
+              <button
+                type="button"
+                disabled={enablingNotifications}
+                onClick={onEnableNotifications}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 border border-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {enablingNotifications
+                    ? isHi
+                      ? 'चालू हो रहा है...'
+                      : 'Enabling...'
+                    : isHi
+                    ? 'नोटिफ़िकेशन चालू करें'
+                    : 'Enable Notifications'}
+                </span>
+              </button>
+            )}
           </div>
 
           <span className="text-slate-500 hidden sm:inline">

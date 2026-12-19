@@ -17,6 +17,7 @@ export interface PushNotifyResult {
     configured: boolean;
     event?: PushNotificationEventType;
     recipientId?: string;
+    recipients?: string[];
     sentCount?: number;
     failedCount?: number;
     removedStaleCount?: number;
@@ -452,11 +453,13 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
 
   try {
     const accessToken = await getGoogleAccessToken(creds);
-    let recipientId = '';
-    let title = '';
-    let body = '';
-    let targetUrl = '/';
-    let tag = 'dafaibazaar-notif';
+    const deliveries: Array<{
+      recipientId: string;
+      title: string;
+      body: string;
+      targetUrl: string;
+      tag: string;
+    }> = [];
     let receiptNo = '';
 
     if (event === 'new_order' || event === 'order_completed') {
@@ -475,11 +478,32 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
       const itemCount = items.reduce((sum, item: any) => sum + (Number(item?.qty) || 1), 0) || 1;
 
       if (event === 'new_order') {
-        recipientId = String(order.shopkeeperId || '').trim();
-        title = `नया ऑर्डर प्राप्त · ${receiptNo}`;
-        body = `${shopName} पर ${customerName} का नया ऑर्डर (${itemCount} आइटम · ₹${totalAmount})`;
-        targetUrl = '/?tab=dashboard';
-        tag = `new-order-${orderId}`;
+        const shopkeeperId = String(order.shopkeeperId || '').trim();
+        if (shopkeeperId) {
+          deliveries.push({
+            recipientId: shopkeeperId,
+            title: `नया ऑर्डर प्राप्त · ${receiptNo}`,
+            body: `${shopName} पर ${customerName} का नया ऑर्डर (${itemCount} आइटम · ₹${totalAmount})`,
+            targetUrl: '/?tab=dashboard',
+            tag: `new-order-${orderId}`,
+          });
+        }
+
+        const deliveryMethod = String(order.deliveryMethod || '').trim();
+        const deliveryPartnerId = String(order.deliveryPartnerId || '').trim();
+        if (
+          deliveryMethod === 'delivery_partner' &&
+          deliveryPartnerId &&
+          deliveryPartnerId !== shopkeeperId
+        ) {
+          deliveries.push({
+            recipientId: deliveryPartnerId,
+            title: `नई डिलीवरी · ${receiptNo}`,
+            body: `${shopName} से ${customerName} के लिए ₹${totalAmount} का ऑर्डर डिलीवर करना है।`,
+            targetUrl: '/?tab=dashboard',
+            tag: `new-delivery-${orderId}`,
+          });
+        }
       } else {
         if (order.status !== 'delivered') {
           return {
@@ -492,11 +516,16 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
             },
           };
         }
-        recipientId = String(order.customerId || '').trim();
-        title = `ऑर्डर पूरा हो गया · ${receiptNo}`;
-        body = `${shopName} से आपका ₹${totalAmount} का ऑर्डर डिलीवर/पूरा हो गया है।`;
-        targetUrl = '/?tab=orders';
-        tag = `completed-order-${orderId}`;
+        const customerId = String(order.customerId || '').trim();
+        if (customerId) {
+          deliveries.push({
+            recipientId: customerId,
+            title: `ऑर्डर पूरा हो गया · ${receiptNo}`,
+            body: `${shopName} से आपका ₹${totalAmount} का ऑर्डर डिलीवर/पूरा हो गया है।`,
+            targetUrl: '/?tab=orders',
+            tag: `completed-order-${orderId}`,
+          });
+        }
       }
     } else {
       const booking = await fetchFirestoreDocument(creds.projectId, accessToken, 'bookings', bookingId);
@@ -517,32 +546,63 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
           },
         };
       }
-      recipientId = String(booking.customerId || '').trim();
+      const customerId = String(booking.customerId || '').trim();
       receiptNo = String(booking.bookingNo || bookingId);
       const providerName = String(booking.providerName || booking.shopName || 'सेवा प्रदाता');
       const summary = String(booking.serviceSummary || 'सेवा बुकिंग');
-      title = `बुकिंग पूरी हो गई · ${receiptNo}`;
-      body = `${providerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`;
-      targetUrl = '/?tab=orders';
-      tag = `completed-booking-${bookingId}`;
+      if (customerId) {
+        deliveries.push({
+          recipientId: customerId,
+          title: `बुकिंग पूरी हो गई · ${receiptNo}`,
+          body: `${providerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`,
+          targetUrl: '/?tab=orders',
+          tag: `completed-booking-${bookingId}`,
+        });
+      }
     }
 
-    if (!recipientId) {
+    if (deliveries.length === 0) {
       return {
         status: 200,
         body: { ok: false, configured: true, event, reason: 'missing_recipient' },
       };
     }
 
-    const tokens = await fetchUserFcmTokens(creds.projectId, accessToken, recipientId);
-    if (tokens.length === 0) {
+    const recipients = deliveries.map((d) => d.recipientId);
+    const seenTokens = new Set<string>();
+    const sendTasks: Array<
+      Promise<{ record: { docName: string; token: string }; result: { ok: boolean; unregistered: boolean } }>
+    > = [];
+
+    for (const delivery of deliveries) {
+      const tokens = await fetchUserFcmTokens(creds.projectId, accessToken, delivery.recipientId);
+      for (const record of tokens) {
+        if (seenTokens.has(record.token)) continue;
+        seenTokens.add(record.token);
+        sendTasks.push(
+          sendFcmV1Message(creds.projectId, accessToken, record.token, {
+            title: delivery.title,
+            body: delivery.body,
+            url: delivery.targetUrl,
+            tag: delivery.tag,
+            eventType: event,
+            orderId: orderId || undefined,
+            bookingId: bookingId || undefined,
+            receiptNo,
+          }).then((result) => ({ record, result }))
+        );
+      }
+    }
+
+    if (sendTasks.length === 0) {
       return {
         status: 200,
         body: {
           ok: true,
           configured: true,
           event,
-          recipientId,
+          recipientId: recipients[0],
+          recipients,
           sentCount: 0,
           failedCount: 0,
           reason: 'no_registered_tokens',
@@ -550,21 +610,7 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
       };
     }
 
-    const sendResults = await Promise.all(
-      tokens.map(async (record) => {
-        const result = await sendFcmV1Message(creds.projectId, accessToken, record.token, {
-          title,
-          body,
-          url: targetUrl,
-          tag,
-          eventType: event,
-          orderId: orderId || undefined,
-          bookingId: bookingId || undefined,
-          receiptNo,
-        });
-        return { record, result };
-      })
-    );
+    const sendResults = await Promise.all(sendTasks);
 
     let sentCount = 0;
     let failedCount = 0;
@@ -592,7 +638,8 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
         ok: true,
         configured: true,
         event,
-        recipientId,
+        recipientId: recipients[0],
+        recipients,
         sentCount,
         failedCount,
         removedStaleCount,

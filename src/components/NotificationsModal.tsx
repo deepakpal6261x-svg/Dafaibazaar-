@@ -1,19 +1,25 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   BellRing,
   CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   ExternalLink,
   Package,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import type { Language, Order, OrderNotification, UserAccount } from '../types';
 import { isIndicLanguage } from '../utils/i18n';
 import { getNotificationPermissionState } from '../utils/orderNotifications';
-import { requestPushPermissionAndSync } from '../services/fcmService';
+import {
+  enablePushNotificationsWithStatus,
+  syncUserFcmTokenWithStatus,
+} from '../services/fcmService';
 
 interface NotificationsModalProps {
   lang: Language;
@@ -24,6 +30,7 @@ interface NotificationsModalProps {
   onMarkRead: (notifId: string) => void;
   onMarkAllRead: () => void;
   onOpenOrderDetails?: (orderId: string) => void;
+  onPermissionChanged?: (permission: NotificationPermission | 'unsupported') => void;
 }
 
 function formatNotificationTime(iso: string, isHi: boolean): string {
@@ -50,18 +57,47 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onMarkRead,
   onMarkAllRead,
   onOpenOrderDetails,
+  onPermissionChanged,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
   );
+  const [enabling, setEnabling] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleEnableBrowserAlerts = async () => {
-    const res = await requestPushPermissionAndSync(user);
-    setPermission(res);
+    setEnabling(true);
+    setStatusMessage(null);
+    try {
+      const res =
+        permission === 'granted'
+          ? await syncUserFcmTokenWithStatus(user, { forceSync: true })
+          : await enablePushNotificationsWithStatus(user);
+      setPermission(res.permission);
+      onPermissionChanged?.(res.permission);
+      if (res.permission === 'granted' && res.tokenSaved) {
+        setStatusMessage({
+          tone: 'success',
+          text: isHi
+            ? 'नोटिफ़िकेशन चालू हैं और आपका डिवाइस सुरक्षित रूप से सेव हो गया है।'
+            : 'Notifications are enabled and your device is saved securely.',
+        });
+      } else if (res.errorHi || res.errorEn) {
+        setStatusMessage({
+          tone: res.permission === 'denied' ? 'error' : 'info',
+          text: isHi ? res.errorHi || res.errorEn || '' : res.errorEn || res.errorHi || '',
+        });
+      }
+    } finally {
+      setEnabling(false);
+    }
   };
 
   const handleToggleItem = (item: OrderNotification) => {
@@ -115,25 +151,62 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           </button>
         </div>
 
-        {/* Action Strip: Mark All Read + Optional Browser Pop-up Permission */}
-        {(unreadCount > 0 || permission === 'default') && (
-          <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        {/* Action Strip: Push Notification Control + Status + Mark All Read */}
+        <div className="px-4 sm:px-5 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {permission === 'default' ? (
               <button
                 type="button"
+                disabled={enabling}
                 onClick={handleEnableBrowserAlerts}
-                className="min-h-[36px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <BellRing className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  {isHi
+                  {enabling
+                    ? isHi
+                      ? 'चालू हो रहा है...'
+                      : 'Enabling...'
+                    : isHi
                     ? 'पॉप-अप नोटिफ़िकेशन चालू करें'
-                    : 'Enable Pop-up Notifications'}
+                    : 'Enable Notifications'}
                 </span>
               </button>
+            ) : permission === 'granted' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{isHi ? 'नोटिफ़िकेशन चालू हैं' : 'Notifications enabled'}</span>
+                </span>
+                {user && (
+                  <button
+                    type="button"
+                    disabled={enabling}
+                    onClick={handleEnableBrowserAlerts}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-white border border-slate-300 hover:border-emerald-700 disabled:opacity-60 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 shrink-0 ${enabling ? 'animate-spin' : ''}`} />
+                    <span>{isHi ? 'दोबारा सिंक करें' : 'Sync Device'}</span>
+                  </button>
+                )}
+              </div>
+            ) : permission === 'denied' ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  {isHi
+                    ? 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स से Allow करें'
+                    : 'Notifications blocked — allow in browser site settings'}
+                </span>
+              </span>
             ) : (
-              <span className="text-xs text-slate-500">
-                {isHi ? `कुल ${notifications.length} सूचनाएं` : `${notifications.length} notifications`}
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                <AlertCircle className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>
+                  {isHi
+                    ? 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता'
+                    : 'Push notifications are not supported in this browser'}
+                </span>
               </span>
             )}
 
@@ -148,7 +221,22 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </button>
             )}
           </div>
-        )}
+
+          {statusMessage && (
+            <div
+              role="status"
+              className={`px-3 py-2 rounded-lg text-xs font-medium border ${
+                statusMessage.tone === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : statusMessage.tone === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+              }`}
+            >
+              {statusMessage.text}
+            </div>
+          )}
+        </div>
 
         {/* Notifications List */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 bg-slate-50/50">

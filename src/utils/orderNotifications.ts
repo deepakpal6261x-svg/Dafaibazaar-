@@ -64,7 +64,8 @@ export function filterNotificationsForUser(
     (n) =>
       n.shopkeeperId === userId ||
       n.customerId === userId ||
-      (!n.shopkeeperId && !n.customerId)
+      n.deliveryPartnerId === userId ||
+      (!n.shopkeeperId && !n.customerId && !n.deliveryPartnerId)
   );
 }
 
@@ -90,6 +91,7 @@ export function buildOrderNotification(order: Order): OrderNotification {
     read: false,
     shopkeeperId: order.shopkeeperId,
     customerId: order.customerId,
+    deliveryPartnerId: order.deliveryPartnerId,
   };
 }
 

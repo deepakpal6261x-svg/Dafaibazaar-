@@ -99,22 +99,78 @@ function clearCachedToken(): void {
   }
 }
 
+export interface PushEnableResult {
+  permission: NotificationPermission | 'unsupported';
+  tokenSaved: boolean;
+  token: string | null;
+  reason?:
+    | 'missing_vapid_key'
+    | 'not_supported'
+    | 'permission_denied'
+    | 'permission_dismissed'
+    | 'sw_unavailable'
+    | 'token_empty'
+    | 'firestore_write_failed'
+    | 'no_user'
+    | 'error';
+  errorHi?: string;
+  errorEn?: string;
+}
+
+async function waitForServiceWorkerReady(timeoutMs = 5000): Promise<ServiceWorkerRegistration | undefined> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return undefined;
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(undefined);
+      }
+    }, timeoutMs);
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(reg);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(undefined);
+        }
+      });
+  });
+}
+
 async function resolveServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | undefined> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return undefined;
   }
   try {
-    const existing = await navigator.serviceWorker.getRegistration('/');
-    if (existing) {
-      return existing;
+    let reg = await navigator.serviceWorker.getRegistration('/');
+    if (!reg) {
+      reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     }
-    return await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    if (reg.active) {
+      return reg;
+    }
+    const readyReg = await waitForServiceWorkerReady(5000);
+    return readyReg || reg;
   } catch {
     return undefined;
   }
 }
 
-async function persistFcmTokenToFirestore(user: UserAccount, token: string): Promise<boolean> {
+async function persistFcmTokenToFirestore(
+  user: UserAccount,
+  token: string,
+  options?: { forceSync?: boolean }
+): Promise<boolean> {
   const cleanToken = token.trim();
   if (!user?.id || cleanToken.length < 20) return false;
 
@@ -122,6 +178,7 @@ async function persistFcmTokenToFirestore(user: UserAccount, token: string): Pro
   const cached = loadCachedToken();
   const now = Date.now();
   if (
+    !options?.forceSync &&
     cached &&
     cached.docId === docId &&
     cached.userId === user.id &&
@@ -156,8 +213,20 @@ async function persistFcmTokenToFirestore(user: UserAccount, token: string): Pro
   return true;
 }
 
-export async function syncUserFcmToken(user: UserAccount | null): Promise<string | null> {
-  if (!user || typeof window === 'undefined') return null;
+export async function syncUserFcmTokenWithStatus(
+  user: UserAccount | null,
+  options?: { forceSync?: boolean }
+): Promise<PushEnableResult> {
+  if (!user || typeof window === 'undefined') {
+    return {
+      permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+      tokenSaved: false,
+      token: null,
+      reason: 'no_user',
+      errorHi: 'पहले अपने खाते में लॉगिन करें।',
+      errorEn: 'Please log in to your account first.',
+    };
+  }
 
   // 1. Optional Native Android WebView bridge FCM token if provided by APK wrapper
   try {
@@ -167,47 +236,166 @@ export async function syncUserFcmToken(user: UserAccount | null): Promise<string
         ? String(w.DafaiBazaarPush.getFcmToken() || '').trim()
         : '';
     if (nativeToken.length >= 20) {
-      await persistFcmTokenToFirestore(user, nativeToken);
-      return nativeToken;
+      await persistFcmTokenToFirestore(user, nativeToken, options);
+      return {
+        permission: typeof Notification === 'undefined' ? 'granted' : Notification.permission,
+        tokenSaved: true,
+        token: nativeToken,
+      };
     }
   } catch {
     // continue to Web Push / PWA FCM
   }
 
   // 2. Web / Android Chrome PWA / TWA FCM via Firebase Messaging
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
-    return null;
+  if (typeof Notification === 'undefined') {
+    return {
+      permission: 'unsupported',
+      tokenSaved: false,
+      token: null,
+      reason: 'not_supported',
+      errorHi: 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
+      errorEn: 'This browser does not support push notifications.',
+    };
+  }
+
+  if (Notification.permission === 'denied') {
+    return {
+      permission: 'denied',
+      tokenSaved: false,
+      token: null,
+      reason: 'permission_denied',
+      errorHi: 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स में Allow करें।',
+      errorEn: 'Notifications are blocked — allow them in browser site settings.',
+    };
+  }
+
+  if (Notification.permission !== 'granted') {
+    return {
+      permission: Notification.permission,
+      tokenSaved: false,
+      token: null,
+      reason: 'permission_dismissed',
+      errorHi: 'नोटिफ़िकेशन की अनुमति नहीं मिली।',
+      errorEn: 'Notification permission was not granted.',
+    };
   }
 
   const vapidKey = getVapIdKey();
   if (!vapidKey) {
-    return null;
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token: null,
+      reason: 'missing_vapid_key',
+      errorHi: 'FCM VAPID Key उपलब्ध नहीं है — कृपया Vercel सेटिंग्स जांचें।',
+      errorEn: 'FCM VAPID key is missing — please verify Vercel configuration.',
+    };
   }
 
+  let supported = false;
   try {
-    const supported = await isSupported();
-    if (!supported) return null;
+    supported = await isSupported();
+  } catch {
+    supported = false;
+  }
+  if (!supported) {
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token: null,
+      reason: 'not_supported',
+      errorHi: 'यह ब्राउज़र या डिवाइस FCM Web Push सपोर्ट नहीं करता।',
+      errorEn: 'This browser or device does not support FCM web push.',
+    };
+  }
 
-    const swReg = await resolveServiceWorkerRegistration();
+  const swReg = await resolveServiceWorkerRegistration();
+  if (!swReg) {
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token: null,
+      reason: 'sw_unavailable',
+      errorHi: 'Service Worker तैयार नहीं हो सका — पेज रीलोड करके दोबारा प्रयास करें।',
+      errorEn: 'Service worker is not ready — reload the page and try again.',
+    };
+  }
+
+  let token = '';
+  try {
     const messaging = getMessaging(firebaseApp);
-    const token = await getToken(messaging, {
+    token = await getToken(messaging, {
       vapidKey,
       serviceWorkerRegistration: swReg,
     });
-    if (!token) return null;
-
-    await persistFcmTokenToFirestore(user, token);
-    return token;
   } catch {
-    return null;
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token: null,
+      reason: 'error',
+      errorHi: 'FCM टोकन प्राप्त नहीं हो सका — इंटरनेट/ब्राउज़र सेटिंग्स जांचें।',
+      errorEn: 'Could not retrieve FCM token — check connection and browser settings.',
+    };
+  }
+
+  if (!token) {
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token: null,
+      reason: 'token_empty',
+      errorHi: 'FCM टोकन खाली मिला — दोबारा प्रयास करें।',
+      errorEn: 'Received an empty FCM token — please retry.',
+    };
+  }
+
+  try {
+    const saved = await persistFcmTokenToFirestore(user, token, options);
+    return {
+      permission: 'granted',
+      tokenSaved: saved,
+      token,
+      ...(saved
+        ? {}
+        : {
+            reason: 'firestore_write_failed' as const,
+            errorHi: 'टोकन Firestore में सेव नहीं हो सका।',
+            errorEn: 'Could not save token to Firestore.',
+          }),
+    };
+  } catch {
+    return {
+      permission: 'granted',
+      tokenSaved: false,
+      token,
+      reason: 'firestore_write_failed',
+      errorHi: 'FCM टोकन मिला लेकिन Firestore में सेव नहीं हुआ — दोबारा सिंक करें।',
+      errorEn: 'FCM token received, but saving to Firestore failed — retry sync.',
+    };
   }
 }
 
-export async function requestPushPermissionAndSync(
+export async function syncUserFcmToken(user: UserAccount | null): Promise<string | null> {
+  const res = await syncUserFcmTokenWithStatus(user);
+  return res.tokenSaved ? res.token : null;
+}
+
+export async function enablePushNotificationsWithStatus(
   user: UserAccount | null,
   options?: { onlyOncePrompt?: boolean }
-): Promise<NotificationPermission | 'unsupported'> {
-  if (typeof window === 'undefined') return 'unsupported';
+): Promise<PushEnableResult> {
+  if (typeof window === 'undefined') {
+    return {
+      permission: 'unsupported',
+      tokenSaved: false,
+      token: null,
+      reason: 'not_supported',
+      errorHi: 'यह डिवाइस Push Notification सपोर्ट नहीं करता।',
+      errorEn: 'This device does not support push notifications.',
+    };
+  }
 
   // Trigger native Android 13+ POST_NOTIFICATIONS runtime request if inside WebView wrapper
   try {
@@ -221,26 +409,42 @@ export async function requestPushPermissionAndSync(
 
   if (typeof Notification === 'undefined') {
     if (user) {
-      await syncUserFcmToken(user).catch(() => undefined);
+      return syncUserFcmTokenWithStatus(user, { forceSync: true });
     }
-    return 'unsupported';
+    return {
+      permission: 'unsupported',
+      tokenSaved: false,
+      token: null,
+      reason: 'not_supported',
+      errorHi: 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
+      errorEn: 'This browser does not support push notifications.',
+    };
   }
 
   if (Notification.permission === 'granted') {
-    if (user) {
-      await syncUserFcmToken(user).catch(() => undefined);
-    }
-    return 'granted';
+    return syncUserFcmTokenWithStatus(user, { forceSync: true });
   }
 
   if (Notification.permission === 'denied') {
-    return 'denied';
+    return {
+      permission: 'denied',
+      tokenSaved: false,
+      token: null,
+      reason: 'permission_denied',
+      errorHi: 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स में Allow करें।',
+      errorEn: 'Notifications are blocked — allow them in browser site settings.',
+    };
   }
 
   if (options?.onlyOncePrompt) {
     try {
       if (window.localStorage.getItem(PERM_PROMPTED_KEY) === '1') {
-        return Notification.permission;
+        return {
+          permission: Notification.permission,
+          tokenSaved: false,
+          token: null,
+          reason: 'permission_dismissed',
+        };
       }
       window.localStorage.setItem(PERM_PROMPTED_KEY, '1');
     } catch {
@@ -248,15 +452,45 @@ export async function requestPushPermissionAndSync(
     }
   }
 
+  // Call Notification.requestPermission() directly inside user gesture with NO prior await
+  let permResult: NotificationPermission;
   try {
-    const result = await Notification.requestPermission();
-    if (result === 'granted' && user) {
-      await syncUserFcmToken(user).catch(() => undefined);
-    }
-    return result;
+    permResult = await Notification.requestPermission();
   } catch {
-    return Notification.permission;
+    permResult = Notification.permission;
   }
+
+  if (permResult === 'granted') {
+    return syncUserFcmTokenWithStatus(user, { forceSync: true });
+  }
+
+  if (permResult === 'denied') {
+    return {
+      permission: 'denied',
+      tokenSaved: false,
+      token: null,
+      reason: 'permission_denied',
+      errorHi: 'आपने नोटिफ़िकेशन ब्लॉक कर दिया है — ब्राउज़र सेटिंग्स से Allow करें।',
+      errorEn: 'Notification permission was blocked — allow it in browser settings.',
+    };
+  }
+
+  return {
+    permission: permResult,
+    tokenSaved: false,
+    token: null,
+    reason: 'permission_dismissed',
+    errorHi: 'नोटिफ़िकेशन अनुमति नहीं चुनी गई — दोबारा क्लिक करें।',
+    errorEn: 'Notification permission was dismissed — click again to enable.',
+  };
+}
+
+export async function requestPushPermissionAndSync(
+  user: UserAccount | null,
+  options?: { onlyOncePrompt?: boolean }
+): Promise<NotificationPermission | 'unsupported'> {
+  const res = await enablePushNotificationsWithStatus(user, options);
+  return res.permission;
 }
 
 export async function unregisterCurrentDeviceFcmToken(): Promise<void> {
