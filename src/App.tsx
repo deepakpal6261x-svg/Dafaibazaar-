@@ -1245,16 +1245,16 @@ export default function App() {
           loginOnly={authLoginOnly}
           onClose={() => setAuthOpen(false)}
           onSuccess={handleAuthSuccess}<button
-  type="button"
-  onClick={async () => {
-    const token = await enableWebPushNotifications();
-    console.log('FCM Token:', token);
-  }}
->
-  Notifications On करें
-</button>
-      
-        />
+  />
+      <button
+        type="button"
+        onClick={async () => {
+          const token = await enableWebPushNotifications();
+          console.log('FCM Token:', token);
+        }}
+      >
+        Notifications On करें
+      </button>
       )}
     </div>
   );
