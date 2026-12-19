@@ -129,5 +129,33 @@ export function classifyFirestoreError(
     rawMessage,
     messageHi: `Firestore डेटाबेस त्रुटि${target}: ${rawMessage}`,
     messageEn: `Firestore database error${target}: ${rawMessage}`,
-  };
+  };import { getMessaging, getToken, isSupported } from 'firebase/messaging';
+
+export async function enableWebPushNotifications(): Promise<string | null> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return null;
+  }
+
+  const supported = await isSupported().catch(() => false);
+  if (!supported) {
+    return null;
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return null;
+  }
+
+  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+  const messaging = getMessaging(firebaseApp);
+  const vapidKey = (import.meta as unknown as { env?: Record<string, string> }).env
+    ?.VITE_FIREBASE_VAPID_KEY;
+
+  const token = await getToken(messaging, {
+    vapidKey,
+    serviceWorkerRegistration: registration,
+  });
+
+  return token || null;
+}
 }
