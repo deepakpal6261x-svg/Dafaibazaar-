@@ -144,13 +144,13 @@ jobs:
           fi
           echo "Live HTTPS site (HTTP $SITE_STATUS) and manifest (HTTP $MANIFEST_STATUS) verified."
 
-      - name: Configure Bubblewrap SDK & prepare Android signing keystore
-        env:
+           - name: Configure Bubblewrap SDK & prepare Android signing keystore
+           env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
+           run: |
           set -euo pipefail
 
           RESOLVED_ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
