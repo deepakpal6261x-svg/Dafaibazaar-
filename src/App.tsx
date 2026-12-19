@@ -14,9 +14,8 @@ import { TopBar, type ActiveTab } from './components/TopBar';
 import { WelcomeGate } from './components/WelcomeGate';
 import { type VehicleMainGroupId } from './data/constants';
 import { useVoice } from './hooks/useVoice';
-import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';import { apiRequest, clearPersistedClient } from './utils/api';
+import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';
 import { enableWebPushNotifications } from './firebase';
-
 import { getLocalAdminSessionUser } from './utils/localAdminEngine';
 import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './utils/geo';
 import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
@@ -1303,24 +1302,31 @@ export default function App() {
       />
 
       {authOpen && (
-        <AuthModal
-          lang={lang}
-          categories={categories}
-          initialMode={authInitialMode}
-          initialRole={authInitialRole}
-          loginOnly={authLoginOnly}
-          onClose={() => setAuthOpen(false)}
-          onSuccess={handleAuthSuccess}<button
-  />
-      <button
-        type="button"
-        onClick={async () => {
-          const token = await enableWebPushNotifications();
-          console.log('FCM Token:', token);
-        }}
-      >
-        Notifications On करें
-      </button>
+        <>
+          <AuthModal
+            lang={lang}
+            categories={categories}
+            initialMode={authInitialMode}
+            initialRole={authInitialRole}
+            loginOnly={authLoginOnly}
+            onClose={() => setAuthOpen(false)}
+            onSuccess={handleAuthSuccess}
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              const token = await enableWebPushNotifications();
+              setNotificationPermission(getNotificationPermissionState());
+              if (token && user) {
+                void syncUserFcmToken(user);
+              }
+            }}
+            className="fixed bottom-4 right-4 z-[60] min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-lg inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Bell className="w-4 h-4 shrink-0" />
+            <span>Notifications On करें</span>
+          </button>
+        </>
       )}
     </div>
   );
