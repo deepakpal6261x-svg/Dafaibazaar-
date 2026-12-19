@@ -43,7 +43,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install required Android SDK platforms and build-tools
-        run: |
+        run: |  
           set -euo pipefail
           ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
@@ -68,14 +68,14 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0"
 
-      - name: Install pinned stable Bubblewrap CLI (1.28.1)
-        run: |
+           - name: Install pinned stable Bubblewrap CLI (1.28.1)
+             run: |
           set -euo pipefail
           npm install -g @bubblewrap/cli@1.28.1
           printf 'n\n' | bubblewrap --version || true
 
-      - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
-        env:
+          - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
+           env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -282,8 +282,8 @@ jobs:
             chmod +x ./gradlew
             bubblewrap build --skipPwaValidation < /dev/null
 
-      - name: Verify signed APK and prepare dafaibazaar-apk.apk
-        run: |
+           - name: Verify signed APK and prepare dafaibazaar-apk.apk
+            run: |
           set -euo pipefail
           SIGNED_APK="android-twa/app-release-signed.apk"
           if [ ! -f "$SIGNED_APK" ] || [ ! -s "$SIGNED_APK" ]; then
@@ -310,13 +310,13 @@ jobs:
             echo "- Signature Verification: Passed (\`apksigner verify\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload signed APK artifact (dafaibazaar-apk)
-        uses: actions/upload-artifact@v7
-        with:
+            - name: Upload signed APK artifact (dafaibazaar-apk)
+              uses: actions/upload-artifact@v7
+              with:
           name: dafaibazaar-apk
           path: dist-apk/dafaibazaar-apk.apk
           if-no-files-found: error
 
-      - name: Clean up temporary signing keystore
-        if: always()
-        run: rm -f android-twa/release.keystore
+          - name: Clean up temporary signing keystore
+              if: always()
+             run: rm -f android-twa/release.keystore
