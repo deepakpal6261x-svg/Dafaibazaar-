@@ -271,14 +271,15 @@ jobs:
             fs.writeFileSync(manifestPath, xml, 'utf8');
             console.log('Restored required Android permissions in AndroidManifest.xml:', missing.length);
           }
-          NODE
-
-      - name: Build signed release Android APK (non-interactive)
-        working-directory: android-twa
-        env:
+          - name: Build signed release Android APK (non-interactive)
+          working-directory: android-twa
+           env:
           CI: "true"
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           chmod +x ./gradlew
           bubblewrap build --skipPwaValidation < /dev/null
 
