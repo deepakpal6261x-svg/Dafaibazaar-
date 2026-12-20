@@ -1,6 +1,11 @@
 import { deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported, onMessage, type MessagePayload } from 'firebase/messaging';
-import { db, firebaseApp } from '../firebase';
+import {
+  classifyFirestoreError,
+  db,
+  firebaseApp,
+  getOptionalFirebaseAuthUid,
+} from '../firebase';
 import type { UserAccount } from '../types';
 import { FIRESTORE_COLLECTIONS } from './firestoreService';
 
@@ -115,6 +120,59 @@ export interface PushEnableResult {
     | 'error';
   errorHi?: string;
   errorEn?: string;
+  firestorePath?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  authUid?: string | null;
+  userId?: string;
+}
+
+class FcmFirestoreSaveError extends Error {
+  code: string;
+  docPath: string;
+  rawMessage: string;
+  authUid: string | null;
+  userId: string;
+
+  constructor(params: {
+    code: string;
+    docPath: string;
+    rawMessage: string;
+    authUid: string | null;
+    userId: string;
+  }) {
+    super(params.rawMessage);
+    this.name = 'FcmFirestoreSaveError';
+    this.code = params.code;
+    this.docPath = params.docPath;
+    this.rawMessage = params.rawMessage;
+    this.authUid = params.authUid;
+    this.userId = params.userId;
+  }
+}
+
+function buildSanitizedFcmPayload(params: {
+  docId: string;
+  userId: string;
+  token: string;
+  platform: FcmPlatform;
+  role?: string;
+  includeRole?: boolean;
+}): Record<string, string | boolean> {
+  const rawPayload: Record<string, string | boolean | undefined> = {
+    id: params.docId,
+    userId: params.userId,
+    token: params.token,
+    platform: params.platform,
+    enabled: true,
+    updatedAt: new Date().toISOString(),
+  };
+  if (params.includeRole !== false && params.role) {
+    rawPayload.role = params.role;
+  }
+  return Object.fromEntries(
+    Object.entries(rawPayload).filter(([, value]) => value !== undefined && value !== '')
+  ) as Record<string, string | boolean>;
 }
 
 async function waitForServiceWorkerReady(timeoutMs = 5000): Promise<ServiceWorkerRegistration | undefined> {
@@ -170,52 +228,186 @@ async function persistFcmTokenToFirestore(
   user: UserAccount,
   token: string,
   options?: { forceSync?: boolean }
-): Promise<boolean> {
-  const cleanToken = token.trim();
-  if (!user?.id || cleanToken.length < 20) return false;
+): Promise<{ saved: boolean; docPath: string; authUid: string | null; userId: string }> {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  const authUid = getOptionalFirebaseAuthUid();
+  const effectiveUserId = String(user?.id || authUid || '').trim();
+  const collectionName = FIRESTORE_COLLECTIONS.fcmTokens;
 
-  const docId = `tok_${sanitizeDocIdPart(user.id)}_${hashTokenShort(cleanToken)}`;
+  if (!effectiveUserId) {
+    const docPath = `${collectionName}/missing_user_id`;
+    throw new FcmFirestoreSaveError({
+      code: 'unauthenticated',
+      docPath,
+      rawMessage: 'User ID is missing (both app session user.id and auth.currentUser?.uid are empty).',
+      authUid,
+      userId: '',
+    });
+  }
+
+  if (effectiveUserId.length > 120) {
+    const docPath = `${collectionName}/invalid_user_id`;
+    throw new FcmFirestoreSaveError({
+      code: 'invalid-argument',
+      docPath,
+      rawMessage: `userId exceeds Firestore rules max length (${effectiveUserId.length} > 120).`,
+      authUid,
+      userId: effectiveUserId,
+    });
+  }
+
+  if (cleanToken.length < 20) {
+    const docPath = `${collectionName}/invalid_token`;
+    throw new FcmFirestoreSaveError({
+      code: 'invalid-argument',
+      docPath,
+      rawMessage: `FCM token is too short (${cleanToken.length} chars).`,
+      authUid,
+      userId: effectiveUserId,
+    });
+  }
+
+  if (cleanToken.length > 512) {
+    const docPath = `${collectionName}/invalid_token_length`;
+    throw new FcmFirestoreSaveError({
+      code: 'invalid-argument',
+      docPath,
+      rawMessage: `FCM token exceeds Firestore rules max length (${cleanToken.length} > 512).`,
+      authUid,
+      userId: effectiveUserId,
+    });
+  }
+
+  const docId = `tok_${sanitizeDocIdPart(effectiveUserId)}_${hashTokenShort(cleanToken)}`;
+  const docPath = `${collectionName}/${docId}`;
+  const docRef = doc(db, collectionName, docId);
   const cached = loadCachedToken();
   const now = Date.now();
+
   if (
     !options?.forceSync &&
     cached &&
     cached.docId === docId &&
-    cached.userId === user.id &&
+    cached.userId === effectiveUserId &&
     cached.token === cleanToken &&
     now - cached.syncedAt < TOKEN_REFRESH_INTERVAL_MS
   ) {
-    return true;
+    return { saved: true, docPath, authUid, userId: effectiveUserId };
   }
 
-  // If the user switched accounts or rotated token on this device, remove old binding first
+  // If the user switched accounts or rotated token on this device, remove old binding first (best-effort)
   if (cached && cached.docId !== docId) {
-    await deleteDoc(doc(db, FIRESTORE_COLLECTIONS.fcmTokens, cached.docId)).catch(() => undefined);
+    await deleteDoc(doc(db, collectionName, cached.docId)).catch(() => undefined);
   }
 
   const platform = detectPushPlatform();
-  await setDoc(doc(db, FIRESTORE_COLLECTIONS.fcmTokens, docId), {
-    id: docId,
-    userId: user.id,
+  const cleanRole =
+    typeof user?.role === 'string' && user.role.trim().length > 0
+      ? user.role.trim().slice(0, 40)
+      : undefined;
+
+  const fullPayload = buildSanitizedFcmPayload({
+    docId,
+    userId: effectiveUserId,
     token: cleanToken,
     platform,
-    role: user.role,
-    enabled: true,
-    updatedAt: new Date().toISOString(),
+    role: cleanRole,
+    includeRole: true,
   });
 
-  saveCachedToken({
-    docId,
-    userId: user.id,
-    token: cleanToken,
-    syncedAt: now,
+  // Safe write strategy:
+  // 1) Primary: setDoc with { merge: true } (handles both create and update cleanly)
+  // 2) Fallback 1: plain setDoc without merge option (in case of merge/precondition edge case)
+  // 3) Fallback 2: minimal rules-compatible payload omitting optional role (on forceSync or role validation error)
+  let lastError: unknown = null;
+  const attempts: Array<{ label: string; run: () => Promise<void> }> = [
+    {
+      label: 'setDoc(merge:true)',
+      run: () => setDoc(docRef, fullPayload, { merge: true }),
+    },
+    {
+      label: 'setDoc(overwrite)',
+      run: () => setDoc(docRef, fullPayload),
+    },
+  ];
+  if (cleanRole) {
+    const minimalPayload = buildSanitizedFcmPayload({
+      docId,
+      userId: effectiveUserId,
+      token: cleanToken,
+      platform,
+      includeRole: false,
+    });
+    attempts.push({
+      label: 'setDoc(minimal)',
+      run: () => setDoc(docRef, minimalPayload),
+    });
+  }
+
+  for (const attempt of attempts) {
+    try {
+      await attempt.run();
+      saveCachedToken({
+        docId,
+        userId: effectiveUserId,
+        token: cleanToken,
+        syncedAt: now,
+      });
+      return { saved: true, docPath, authUid, userId: effectiveUserId };
+    } catch (err) {
+      lastError = err;
+      const details = classifyFirestoreError(err, {
+        operation: attempt.label,
+        collectionName,
+        docPath,
+      });
+      console.error('[DafaiBazaar FCM Save Attempt Failed]', {
+        attempt: attempt.label,
+        code: details.code,
+        path: docPath,
+        message: details.rawMessage,
+        authUid,
+        userId: effectiveUserId,
+        role: cleanRole ?? null,
+        platform,
+        tokenLength: cleanToken.length,
+        error: err,
+      });
+      // Only skip fallback attempts when network is completely offline/quota exhausted
+      if (details.isOfflineOrUnavailable || details.code === 'resource-exhausted') {
+        break;
+      }
+    }
+  }
+
+  const finalDetails = classifyFirestoreError(lastError, {
+    operation: 'setDoc',
+    collectionName,
+    docPath,
   });
-  return true;
+  console.error('[DafaiBazaar FCM Save Error]', {
+    code: finalDetails.code,
+    path: docPath,
+    message: finalDetails.rawMessage,
+    authUid,
+    userId: effectiveUserId,
+    role: cleanRole ?? null,
+    platform,
+    tokenLength: cleanToken.length,
+    error: lastError,
+  });
+  throw new FcmFirestoreSaveError({
+    code: finalDetails.code,
+    docPath,
+    rawMessage: finalDetails.rawMessage,
+    authUid,
+    userId: effectiveUserId,
+  });
 }
 
 export async function syncUserFcmTokenWithStatus(
   user: UserAccount | null,
-  options?: { forceSync?: boolean }
+  options?: { forceSync?: boolean; providedToken?: string }
 ): Promise<PushEnableResult> {
   if (!user || typeof window === 'undefined') {
     return {
@@ -236,14 +428,18 @@ export async function syncUserFcmTokenWithStatus(
         ? String(w.DafaiBazaarPush.getFcmToken() || '').trim()
         : '';
     if (nativeToken.length >= 20) {
-      await persistFcmTokenToFirestore(user, nativeToken, options);
+      const savedNative = await persistFcmTokenToFirestore(user, nativeToken, options);
       return {
         permission: typeof Notification === 'undefined' ? 'granted' : Notification.permission,
-        tokenSaved: true,
+        tokenSaved: savedNative.saved,
         token: nativeToken,
+        firestorePath: savedNative.docPath,
+        authUid: savedNative.authUid,
+        userId: savedNative.userId,
       };
     }
-  } catch {
+  } catch (err) {
+    console.error('[DafaiBazaar FCM] Native token sync failed, continuing to Web Push:', err);
     // continue to Web Push / PWA FCM
   }
 
@@ -281,63 +477,72 @@ export async function syncUserFcmTokenWithStatus(
     };
   }
 
-  const vapidKey = getVapIdKey();
-  if (!vapidKey) {
-    return {
-      permission: 'granted',
-      tokenSaved: false,
-      token: null,
-      reason: 'missing_vapid_key',
-      errorHi: 'FCM VAPID Key उपलब्ध नहीं है — कृपया Vercel सेटिंग्स जांचें।',
-      errorEn: 'FCM VAPID key is missing — please verify Vercel configuration.',
-    };
-  }
+  let token = typeof options?.providedToken === 'string' ? options.providedToken.trim() : '';
 
-  let supported = false;
-  try {
-    supported = await isSupported();
-  } catch {
-    supported = false;
-  }
-  if (!supported) {
-    return {
-      permission: 'granted',
-      tokenSaved: false,
-      token: null,
-      reason: 'not_supported',
-      errorHi: 'यह ब्राउज़र या डिवाइस FCM Web Push सपोर्ट नहीं करता।',
-      errorEn: 'This browser or device does not support FCM web push.',
-    };
-  }
+  if (!token) {
+    const vapidKey = getVapIdKey();
+    if (!vapidKey) {
+      return {
+        permission: 'granted',
+        tokenSaved: false,
+        token: null,
+        reason: 'missing_vapid_key',
+        errorHi: 'FCM VAPID Key उपलब्ध नहीं है — कृपया Vercel सेटिंग्स जांचें।',
+        errorEn: 'FCM VAPID key is missing — please verify Vercel configuration.',
+      };
+    }
 
-  const swReg = await resolveServiceWorkerRegistration();
-  if (!swReg) {
-    return {
-      permission: 'granted',
-      tokenSaved: false,
-      token: null,
-      reason: 'sw_unavailable',
-      errorHi: 'Service Worker तैयार नहीं हो सका — पेज रीलोड करके दोबारा प्रयास करें।',
-      errorEn: 'Service worker is not ready — reload the page and try again.',
-    };
-  }
+    let supported = false;
+    try {
+      supported = await isSupported();
+    } catch {
+      supported = false;
+    }
+    if (!supported) {
+      return {
+        permission: 'granted',
+        tokenSaved: false,
+        token: null,
+        reason: 'not_supported',
+        errorHi: 'यह ब्राउज़र या डिवाइस FCM Web Push सपोर्ट नहीं करता।',
+        errorEn: 'This browser or device does not support FCM web push.',
+      };
+    }
 
-  let token = '';
-  try {
-    const messaging = getMessaging(firebaseApp);
-    token = await getToken(messaging, {
-      vapidKey,
-      serviceWorkerRegistration: swReg,
-    });
-  } catch {
-    return {
-      permission: 'granted',
-      tokenSaved: false,
-      token: null,
-      reason: 'error',
-      errorHi: 'FCM टोकन प्राप्त नहीं हो सका — इंटरनेट/ब्राउज़र सेटिंग्स जांचें।',
-      errorEn: 'Could not retrieve FCM token — check connection and browser settings.',
-    };
+    const swReg = await resolveServiceWorkerRegistration();
+    if (!swReg) {
+      return {
+        permission: 'granted',
+        tokenSaved: false,
+        token: null,
+        reason: 'sw_unavailable',
+        errorHi: 'Service Worker तैयार नहीं हो सका — पेज रीलोड करके दोबारा प्रयास करें।',
+        errorEn: 'Service worker is not ready — reload the page and try again.',
+      };
+    }
+
+    try {
+      const messaging = getMessaging(firebaseApp);
+      token = await getToken(messaging, {
+        vapidKey,
+        serviceWorkerRegistration: swReg,
+      });
+    } catch (err) {
+      const errObj = err as { code?: unknown; message?: unknown } | null | undefined;
+      const errCode = typeof errObj?.code === 'string' ? errObj.code : 'unknown';
+      const errMsg = err instanceof Error ? err.message : String(err || 'getToken failed');
+      console.error('[DafaiBazaar FCM Token Error]', { code: errCode, message: errMsg, error: err });
+      return {
+        permission: 'granted',
+        tokenSaved: false,
+        token: null,
+        reason: 'error',
+        errorCode: errCode,
+        errorMessage: errMsg,
+        errorHi: `FCM टोकन प्राप्त नहीं हो सका [${errCode}]: ${errMsg}`,
+        errorEn: `Could not retrieve FCM token [${errCode}]: ${errMsg}`,
+      };
+    }
   }
 
   if (!token) {
@@ -355,24 +560,53 @@ export async function syncUserFcmTokenWithStatus(
     const saved = await persistFcmTokenToFirestore(user, token, options);
     return {
       permission: 'granted',
-      tokenSaved: saved,
+      tokenSaved: saved.saved,
       token,
-      ...(saved
-        ? {}
-        : {
-            reason: 'firestore_write_failed' as const,
-            errorHi: 'टोकन Firestore में सेव नहीं हो सका।',
-            errorEn: 'Could not save token to Firestore.',
-          }),
+      firestorePath: saved.docPath,
+      authUid: saved.authUid,
+      userId: saved.userId,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof FcmFirestoreSaveError) {
+      return {
+        permission: 'granted',
+        tokenSaved: false,
+        token,
+        reason: 'firestore_write_failed',
+        firestorePath: err.docPath,
+        errorCode: err.code,
+        errorMessage: err.rawMessage,
+        authUid: err.authUid,
+        userId: err.userId,
+        errorHi: `FCM टोकन मिला लेकिन Firestore में सेव नहीं हुआ [${err.code}] (${err.docPath}): ${err.rawMessage}`,
+        errorEn: `FCM token received, but saving to Firestore failed [${err.code}] (${err.docPath}): ${err.rawMessage}`,
+      };
+    }
+    const details = classifyFirestoreError(err, {
+      operation: 'setDoc',
+      collectionName: FIRESTORE_COLLECTIONS.fcmTokens,
+    });
+    const authUid = getOptionalFirebaseAuthUid();
+    console.error('[DafaiBazaar FCM Save Unexpected Error]', {
+      code: details.code,
+      path: FIRESTORE_COLLECTIONS.fcmTokens,
+      message: details.rawMessage,
+      authUid,
+      userId: user.id,
+      error: err,
+    });
     return {
       permission: 'granted',
       tokenSaved: false,
       token,
       reason: 'firestore_write_failed',
-      errorHi: 'FCM टोकन मिला लेकिन Firestore में सेव नहीं हुआ — दोबारा सिंक करें।',
-      errorEn: 'FCM token received, but saving to Firestore failed — retry sync.',
+      firestorePath: FIRESTORE_COLLECTIONS.fcmTokens,
+      errorCode: details.code,
+      errorMessage: details.rawMessage,
+      authUid,
+      userId: user.id,
+      errorHi: `FCM टोकन मिला लेकिन Firestore में सेव नहीं हुआ [${details.code}] (${FIRESTORE_COLLECTIONS.fcmTokens}): ${details.rawMessage}`,
+      errorEn: `FCM token received, but saving to Firestore failed [${details.code}] (${FIRESTORE_COLLECTIONS.fcmTokens}): ${details.rawMessage}`,
     };
   }
 }

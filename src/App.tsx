@@ -36,7 +36,9 @@ import {
   installAndroidNativeTokenListener,
   subscribeToForegroundFcmMessages,
   syncUserFcmToken,
+  syncUserFcmTokenWithStatus,
   unregisterCurrentDeviceFcmToken,
+  type PushEnableResult,
 } from './services/fcmService';
 import {
   clearLastFirestoreError,
@@ -138,6 +140,7 @@ export default function App() {
     loadAllOrderNotifications()
   );
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [lastPushResult, setLastPushResult] = useState<PushEnableResult | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => getNotificationPermissionState());
@@ -538,6 +541,7 @@ export default function App() {
     try {
       const res = await enablePushNotificationsWithStatus(user);
       setNotificationPermission(res.permission);
+      setLastPushResult(res);
       if (res.permission === 'granted' && res.tokenSaved) {
         showInAppOrderToast({
           id: `notif_perm_ok_${Date.now()}`,
@@ -556,6 +560,15 @@ export default function App() {
           read: true,
         });
       } else {
+        if (!res.tokenSaved && (res.errorCode || res.errorMessage)) {
+          console.error('[DafaiBazaar FCM Enable Error]', {
+            code: res.errorCode,
+            path: res.firestorePath,
+            message: res.errorMessage,
+            authUid: res.authUid,
+            userId: res.userId,
+          });
+        }
         setShowNotificationsModal(true);
       }
     } finally {
@@ -1232,7 +1245,10 @@ export default function App() {
           user={user}
           notifications={visibleNotifications}
           orders={orders}
-          onClose={() => setShowNotificationsModal(false)}
+          onClose={() => {
+            setShowNotificationsModal(false);
+            setLastPushResult(null);
+          }}
           onMarkRead={handleMarkNotificationRead}
           onMarkAllRead={handleMarkAllNotificationsRead}
           onOpenOrderDetails={(orderId) => {
@@ -1249,6 +1265,7 @@ export default function App() {
             }
           }}
           onPermissionChanged={(perm) => setNotificationPermission(perm)}
+          initialPushResult={lastPushResult}
         />
       )}
 
@@ -1317,8 +1334,23 @@ export default function App() {
             onClick={async () => {
               const token = await enableWebPushNotifications();
               setNotificationPermission(getNotificationPermissionState());
-              if (token && user) {
-                void syncUserFcmToken(user);
+              if (user) {
+                const res = await syncUserFcmTokenWithStatus(user, {
+                  forceSync: true,
+                  providedToken: token || undefined,
+                });
+                setLastPushResult(res);
+                setNotificationPermission(res.permission);
+                if (!res.tokenSaved) {
+                  console.error('[DafaiBazaar FCM Sync Error]', {
+                    code: res.errorCode,
+                    path: res.firestorePath,
+                    message: res.errorMessage,
+                    authUid: res.authUid,
+                    userId: res.userId,
+                  });
+                  setShowNotificationsModal(true);
+                }
               }
             }}
             className="fixed bottom-4 right-4 z-[60] min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-lg inline-flex items-center gap-1.5 cursor-pointer"

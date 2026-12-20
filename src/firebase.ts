@@ -1,5 +1,6 @@
 import { initializeApp, getApps, getApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
 import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
 // Firebase region configured for DafaiBazaar Firestore instance
@@ -42,6 +43,16 @@ export const firebaseApp: FirebaseApp =
 
 export const db: Firestore = getFirestore(firebaseApp);
 
+export function getOptionalFirebaseAuthUid(): string | null {
+  try {
+    if (getApps().length === 0) return null;
+    const auth = getAuth(firebaseApp);
+    return auth?.currentUser?.uid || null;
+  } catch {
+    return null;
+  }
+}
+
 export interface FirestoreErrorDetails {
   code: string;
   isPermissionDenied: boolean;
@@ -50,6 +61,7 @@ export interface FirestoreErrorDetails {
   messageEn: string;
   operation?: string;
   collectionName?: string;
+  docPath?: string;
   rawMessage: string;
 }
 
@@ -59,7 +71,7 @@ export interface FirestoreErrorDetails {
  */
 export function classifyFirestoreError(
   error: unknown,
-  context?: { operation?: string; collectionName?: string }
+  context?: { operation?: string; collectionName?: string; docPath?: string }
 ): FirestoreErrorDetails {
   const errObj = error as { code?: unknown; message?: unknown } | null | undefined;
   const code = typeof errObj?.code === 'string' ? errObj.code : 'unknown';
@@ -80,7 +92,8 @@ export function classifyFirestoreError(
     code === 'deadline-exceeded' ||
     /client is offline|failed to get document because the client is offline/i.test(rawMessage);
 
-  const target = context?.collectionName ? ` (${context.collectionName})` : '';
+  const targetLabel = context?.docPath || context?.collectionName;
+  const target = targetLabel ? ` (${targetLabel})` : '';
 
   if (isPermissionDenied) {
     return {
@@ -89,6 +102,7 @@ export function classifyFirestoreError(
       isOfflineOrUnavailable: false,
       operation: context?.operation,
       collectionName: context?.collectionName,
+      docPath: context?.docPath,
       rawMessage,
       messageHi: `Firebase Firestore सुरक्षा नियमों (Production Security Rules) ने डेटा पढ़ने/लिखने से रोक दिया${target}। कृपया Firebase Console → Firestore Database → Rules में DafaiBazaar के Security Rules प्रकाशित करें।`,
       messageEn: `Firestore production security rules blocked this request${target} (${code}). Please publish the DafaiBazaar Firestore Security Rules in Firebase Console → Firestore Database → Rules.`,
@@ -102,6 +116,7 @@ export function classifyFirestoreError(
       isOfflineOrUnavailable: true,
       operation: context?.operation,
       collectionName: context?.collectionName,
+      docPath: context?.docPath,
       rawMessage,
       messageHi: `Firebase Firestore सर्वर (${FIRESTORE_REGION}) अभी उपलब्ध नहीं है या इंटरनेट धीमा है। कृपया इंटरनेट जाँच कर पुनः प्रयास करें।`,
       messageEn: `Firebase Firestore (${FIRESTORE_REGION}) is currently unreachable or offline. Please check your connection and try again.`,
@@ -115,6 +130,7 @@ export function classifyFirestoreError(
       isOfflineOrUnavailable: false,
       operation: context?.operation,
       collectionName: context?.collectionName,
+      docPath: context?.docPath,
       rawMessage,
       messageHi: 'Firebase Firestore की दैनिक कोटा सीमा पूरी हो गई है। कृपया थोड़ी देर बाद प्रयास करें।',
       messageEn: 'Firebase Firestore quota exceeded. Please try again later.',
@@ -127,6 +143,7 @@ export function classifyFirestoreError(
     isOfflineOrUnavailable: false,
     operation: context?.operation,
     collectionName: context?.collectionName,
+    docPath: context?.docPath,
     rawMessage,
     messageHi: `Firestore डेटाबेस त्रुटि${target}: ${rawMessage}`,
     messageEn: `Firestore database error${target}: ${rawMessage}`,
@@ -143,20 +160,30 @@ export async function enableWebPushNotifications(): Promise<string | null> {
     return null;
   }
 
-  const permission = await Notification.requestPermission();
+  const permission =
+    Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
   if (permission !== 'granted') {
     return null;
   }
 
-  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
-  const messaging = getMessaging(firebaseApp);
-  const vapidKey = (import.meta as unknown as { env?: Record<string, string> }).env
-    ?.VITE_FIREBASE_VAPID_KEY;
+  try {
+    const existingSw = await navigator.serviceWorker.getRegistration('/');
+    const registration =
+      existingSw || (await navigator.serviceWorker.register('/firebase-messaging-sw.js'));
+    const messaging = getMessaging(firebaseApp);
+    const vapidKey = (import.meta as unknown as { env?: Record<string, string> }).env
+      ?.VITE_FIREBASE_VAPID_KEY;
 
-  const token = await getToken(messaging, {
-    vapidKey,
-    serviceWorkerRegistration: registration,
-  });
+    const token = await getToken(messaging, {
+      vapidKey,
+      serviceWorkerRegistration: registration,
+    });
 
-  return token || null;
+    return token || null;
+  } catch (err) {
+    console.error('[DafaiBazaar FCM] Failed to get web push token:', err);
+    return null;
+  }
 }

@@ -19,6 +19,7 @@ import { getNotificationPermissionState } from '../utils/orderNotifications';
 import {
   enablePushNotificationsWithStatus,
   syncUserFcmTokenWithStatus,
+  type PushEnableResult,
 } from '../services/fcmService';
 
 interface NotificationsModalProps {
@@ -31,6 +32,7 @@ interface NotificationsModalProps {
   onMarkAllRead: () => void;
   onOpenOrderDetails?: (orderId: string) => void;
   onPermissionChanged?: (permission: NotificationPermission | 'unsupported') => void;
+  initialPushResult?: PushEnableResult | null;
 }
 
 function formatNotificationTime(iso: string, isHi: boolean): string {
@@ -58,40 +60,72 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onMarkAllRead,
   onOpenOrderDetails,
   onPermissionChanged,
+  initialPushResult = null,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
-    getNotificationPermissionState()
+    initialPushResult?.permission || getNotificationPermissionState()
   );
   const [enabling, setEnabling] = useState(false);
+  const [pushDiagnostic, setPushDiagnostic] = useState<PushEnableResult | null>(
+    initialPushResult
+  );
   const [statusMessage, setStatusMessage] = useState<{
     tone: 'success' | 'error' | 'info';
     text: string;
-  } | null>(null);
+  } | null>(() => {
+    if (!initialPushResult) return null;
+    if (initialPushResult.permission === 'granted' && initialPushResult.tokenSaved) {
+      return {
+        tone: 'success',
+        text: isHi
+          ? 'नोटिफ़िकेशन चालू हैं और आपका डिवाइस सुरक्षित रूप से सेव हो गया है।'
+          : 'Notifications are enabled and your device is saved securely.',
+      };
+    }
+    if (initialPushResult.errorHi || initialPushResult.errorEn) {
+      return {
+        tone:
+          initialPushResult.permission === 'denied' ||
+          initialPushResult.reason === 'firestore_write_failed'
+            ? 'error'
+            : 'info',
+        text: isHi
+          ? initialPushResult.errorHi || initialPushResult.errorEn || ''
+          : initialPushResult.errorEn || initialPushResult.errorHi || '',
+      };
+    }
+    return null;
+  });
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const handleEnableBrowserAlerts = async () => {
     setEnabling(true);
     setStatusMessage(null);
+    setPushDiagnostic(null);
     try {
       const res =
         permission === 'granted'
           ? await syncUserFcmTokenWithStatus(user, { forceSync: true })
           : await enablePushNotificationsWithStatus(user);
       setPermission(res.permission);
+      setPushDiagnostic(res);
       onPermissionChanged?.(res.permission);
       if (res.permission === 'granted' && res.tokenSaved) {
         setStatusMessage({
           tone: 'success',
           text: isHi
-            ? 'नोटिफ़िकेशन चालू हैं और आपका डिवाइस सुरक्षित रूप से सेव हो गया है।'
-            : 'Notifications are enabled and your device is saved securely.',
+            ? `नोटिफ़िकेशन चालू हैं और डिवाइस सेव हो गया है${res.firestorePath ? ` (${res.firestorePath})` : ''}।`
+            : `Notifications are enabled and saved${res.firestorePath ? ` (${res.firestorePath})` : ''}.`,
         });
       } else if (res.errorHi || res.errorEn) {
         setStatusMessage({
-          tone: res.permission === 'denied' ? 'error' : 'info',
+          tone:
+            res.permission === 'denied' || res.reason === 'firestore_write_failed'
+              ? 'error'
+              : 'info',
           text: isHi ? res.errorHi || res.errorEn || '' : res.errorEn || res.errorHi || '',
         });
       }
@@ -225,7 +259,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           {statusMessage && (
             <div
               role="status"
-              className={`px-3 py-2 rounded-lg text-xs font-medium border ${
+              className={`px-3 py-2 rounded-lg text-xs font-medium border space-y-1 ${
                 statusMessage.tone === 'success'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                   : statusMessage.tone === 'error'
@@ -233,7 +267,24 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   : 'bg-amber-50 border-amber-200 text-amber-900'
               }`}
             >
-              {statusMessage.text}
+              <div className="break-words">{statusMessage.text}</div>
+              {pushDiagnostic &&
+                !pushDiagnostic.tokenSaved &&
+                (pushDiagnostic.errorCode || pushDiagnostic.firestorePath) && (
+                  <div className="pt-1 border-t border-current/15 font-mono text-[11px] leading-snug break-all opacity-90">
+                    <div>
+                      code: {pushDiagnostic.errorCode || 'unknown'} | path:{' '}
+                      {pushDiagnostic.firestorePath || 'fcmTokens'}
+                    </div>
+                    {pushDiagnostic.errorMessage && (
+                      <div>message: {pushDiagnostic.errorMessage}</div>
+                    )}
+                    <div>
+                      userId: {pushDiagnostic.userId || user?.id || 'none'} | authUid:{' '}
+                      {pushDiagnostic.authUid || 'none (custom-session)'}
+                    </div>
+                  </div>
+                )}
             </div>
           )}
         </div>
