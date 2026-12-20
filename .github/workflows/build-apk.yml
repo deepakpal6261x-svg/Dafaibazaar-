@@ -40,7 +40,50 @@ jobs:
           fi
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$ANDROID_SDK_DIR"
+          echo "ANDROID_HOME=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_SDK_DIR/cmdline-tools/bin/sdkmanager" \
+            "$ANDROID_SDK_DIR/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Preinstalled sdkmanager not found. Installing Android command-line tools..."
+            TMP_ZIP="$(mktemp -t cmdline-tools.XXXXXX.zip)"
+            TMP_DIR="$(mktemp -d -t cmdline-tools.XXXXXX)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+            mkdir -p "$ANDROID_SDK_DIR/cmdline-tools"
+            rm -rf "$ANDROID_SDK_DIR/cmdline-tools/latest"
+            mv "$TMP_DIR/cmdline-tools" "$ANDROID_SDK_DIR/cmdline-tools/latest"
+            rm -rf "$TMP_ZIP" "$TMP_DIR"
+            SDKMANAGER="$ANDROID_SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          else
+            echo "Using preinstalled sdkmanager: $SDKMANAGER"
+          fi
+
+          echo "$ANDROID_SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          if [ -f "$(dirname "$(dirname "$SDKMANAGER")")/source.properties" ]; then
+            cat "$(dirname "$(dirname "$SDKMANAGER")")/source.properties"
+          fi
+
+          "$SDKMANAGER" --version
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
 
       - name: Install required Android SDK platforms and build-tools
         run: |
