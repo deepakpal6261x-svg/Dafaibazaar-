@@ -16,15 +16,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Set up Eclipse Temurin JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "17"
@@ -40,10 +40,10 @@ jobs:
           fi
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
       - name: Install required Android SDK platforms and build-tools
-        run: |  
+        run: |
           set -euo pipefail
           ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$ANDROID_SDK_DIR" >> "$GITHUB_ENV"
@@ -69,19 +69,19 @@ jobs:
             "build-tools;35.0.0" \
             "build-tools;36.0.0"
 
-           - name: Install pinned stable Bubblewrap CLI (1.28.1)
-             run: |
+      - name: Install pinned stable Bubblewrap CLI (1.28.1)
+        run: |
           set -euo pipefail
           npm install -g @bubblewrap/cli@1.28.1
           printf 'n\n' | bubblewrap --version || true
 
-          - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
-           env:
+      - name: Pre-build verification (Manifest, Icons, HTTPS & TWA Config)
+        env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-           run: |
+        run: |
           set -euo pipefail
 
           echo "1. Checking GitHub Secrets for APK signing..."
@@ -127,7 +127,7 @@ jobs:
             throw new Error(`android-twa/twa-manifest.json packageId must be com.dafaibazaar.app, got ${twa.packageId}`);
           }
           if (twa.host !== 'dafaibazaarhai.vercel.app') {
-            throw new Error(`android-twa/twa-manifest.json host must be dafaibazaarhai.vercel.app`);
+            throw new Error('android-twa/twa-manifest.json host must be dafaibazaarhai.vercel.app');
           }
           console.log('Local manifests, icons, and TWA configuration validated successfully.');
           NODE
@@ -145,31 +145,30 @@ jobs:
           fi
           echo "Live HTTPS site (HTTP $SITE_STATUS) and manifest (HTTP $MANIFEST_STATUS) verified."
 
-           - name: Configure Bubblewrap SDK & prepare Android signing keystore
-           env:
+      - name: Configure Bubblewrap SDK & prepare Android signing keystore
+        env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-           run: |
+        run: |
           set -euo pipefail
 
           RESOLVED_ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           RESOLVED_JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
           if [ ! -d "$RESOLVED_ANDROID_SDK/platform-tools" ]; then
-          echo "::error::Android SDK not found at $RESOLVED_ANDROID_SDK"
-          exit 1
+            echo "::error::Android SDK not found at $RESOLVED_ANDROID_SDK"
+            exit 1
           fi
           mkdir -p "$HOME/.bubblewrap"
           cat <<EOF > "$HOME/.bubblewrap/config.json"
           {
-          "jdkPath": "$RESOLVED_JAVA_HOME",
-          "androidSdkPath": "$RESOLVED_ANDROID_SDK"
-           }
+            "jdkPath": "$RESOLVED_JAVA_HOME",
+            "androidSdkPath": "$RESOLVED_ANDROID_SDK"
+          }
           EOF
 
           if [ "${USE_REPO_KEYSTORE:-false}" = "true" ]; then
-            # Decode release keystore from GitHub Secret (never logged or committed)
             echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android-twa/release.keystore
             chmod 600 android-twa/release.keystore
             RESOLVED_KEY_ALIAS="$ANDROID_KEY_ALIAS"
@@ -177,7 +176,6 @@ jobs:
             RESOLVED_KEY_PASS="$ANDROID_KEY_PASSWORD"
             SIGNING_MODE="Production GitHub Secret Keystore"
           else
-            # Generate ephemeral CI signing keystore when secrets are not yet configured
             RESOLVED_KEY_ALIAS="dafaibazaar"
             RESOLVED_STORE_PASS=$(openssl rand -hex 16)
             RESOLVED_KEY_PASS="$RESOLVED_STORE_PASS"
@@ -194,14 +192,13 @@ jobs:
               -keypass "$RESOLVED_KEY_PASS" \
               -dname "CN=DafaiBazaar, OU=Mobile, O=DafaiBazaar, L=India, ST=IN, C=IN"
             chmod 600 android-twa/release.keystore
-            SIGNING_MODE="Temporary CI Keystore (add repository secrets for Play Store release signing)"
+            SIGNING_MODE="Temporary CI Keystore (add repository secrets for permanent release signing)"
           fi
 
           echo "BUBBLEWRAP_KEYSTORE_PASSWORD=$RESOLVED_STORE_PASS" >> "$GITHUB_ENV"
           echo "BUBBLEWRAP_KEY_PASSWORD=$RESOLVED_KEY_PASS" >> "$GITHUB_ENV"
           echo "RESOLVED_KEY_ALIAS=$RESOLVED_KEY_ALIAS" >> "$GITHUB_ENV"
 
-          # Verify keystore integrity, alias, and extract real SHA-256 fingerprint
           CERT_INFO=$("$JAVA_HOME/bin/keytool" -list -v \
             -keystore android-twa/release.keystore \
             -alias "$RESOLVED_KEY_ALIAS" \
@@ -226,7 +223,6 @@ jobs:
             echo "::warning::public/.well-known/assetlinks.json does not yet include this signing certificate SHA-256 ($SHA256_FP)."
           fi
 
-          # Sync signingKey.alias in runner copy of twa-manifest.json with resolved alias
           RESOLVED_KEY_ALIAS="$RESOLVED_KEY_ALIAS" node - <<'NODE'
           const fs = require('fs');
           const p = 'android-twa/twa-manifest.json';
@@ -243,15 +239,13 @@ jobs:
           NODE
 
           if [ -f android-twa/.needs-update ]; then
-          rm -f android-twa/.needs-update
-      
-          bubblewrap update \
-            --manifest=./android-twa/twa-manifest.json \
-            --directory=./android-twa \
-            --skipVersionUpgrade < /dev/null
+            rm -f android-twa/.needs-update
+            bubblewrap update \
+              --manifest=./android-twa/twa-manifest.json \
+              --directory=./android-twa \
+              --skipVersionUpgrade < /dev/null
           fi
 
-          # Ensure AndroidManifest.xml always retains microphone, audio, and notification permissions
           node - <<'NODE'
           const fs = require('fs');
           const manifestPath = 'android-twa/app/src/main/AndroidManifest.xml';
@@ -271,20 +265,20 @@ jobs:
             fs.writeFileSync(manifestPath, xml, 'utf8');
             console.log('Restored required Android permissions in AndroidManifest.xml:', missing.length);
           }
-          - name: Build signed release Android APK (non-interactive)
-            working-directory: android-twa
-            env:
-            CI: "true"
-            ANDROID_HOME: /usr/local/lib/android/sdk
-            ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-            run: |
-            set -euo pipefail
-            export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-            chmod +x ./gradlew
-            bubblewrap build --skipPwaValidation < /dev/null
+          NODE
 
-           - name: Verify signed APK and prepare dafaibazaar-apk.apk
-            run: |
+      - name: Build signed release Android APK (non-interactive)
+        working-directory: android-twa
+        env:
+          CI: "true"
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          chmod +x ./gradlew
+          bubblewrap build --skipPwaValidation < /dev/null
+
+      - name: Verify ZIP integrity, alignment, manifest, and APK signature
+        run: |
           set -euo pipefail
           SIGNED_APK="android-twa/app-release-signed.apk"
           if [ ! -f "$SIGNED_APK" ] || [ ! -s "$SIGNED_APK" ]; then
@@ -292,32 +286,58 @@ jobs:
             exit 1
           fi
 
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found inside $ANDROID_HOME/build-tools"
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          AAPT="$BUILD_TOOLS_DIR/aapt"
+
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found at $APKSIGNER"
             exit 1
           fi
-          "$APKSIGNER" verify --verbose "$SIGNED_APK"
+
+          echo "1. Checking ZIP integrity (prevents truncated/parse-error APK)..."
+          unzip -t "$SIGNED_APK" >/dev/null
+
+          if [ -x "$ZIPALIGN" ]; then
+            echo "2. Checking 4-byte zipalign..."
+            "$ZIPALIGN" -c 4 "$SIGNED_APK"
+          fi
+
+          echo "3. Verifying APK v1/v2/v3 signatures..."
+          "$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK"
+
+          if [ -x "$AAPT" ]; then
+            echo "4. Verifying parsed AndroidManifest package metadata..."
+            BADGING=$("$AAPT" dump badging "$SIGNED_APK" | head -n 5)
+            echo "$BADGING"
+            echo "$BADGING" | grep -q "name='com.dafaibazaar.app'"
+          fi
 
           mkdir -p dist-apk
-          cp "$SIGNED_APK" dist-apk/dafaibazaar-apk.apk
-          ls -lh dist-apk/dafaibazaar-apk.apk
+          cp "$SIGNED_APK" dist-apk/dafaibazaar-release.apk
+          APK_SIZE=$(ls -lh dist-apk/dafaibazaar-release.apk | awk '{print $5}')
+          APK_SHA256=$(sha256sum dist-apk/dafaibazaar-release.apk | awk '{print $1}')
+          ls -lh dist-apk/dafaibazaar-release.apk
 
           {
             echo ""
             echo "### Build Result"
-            echo "- Artifact Name: \`dafaibazaar-apk\`"
-            echo "- APK File: \`dafaibazaar-apk.apk\`"
-            echo "- Signature Verification: Passed (\`apksigner verify\`)"
+            echo "- Artifact Name: \`dafaibazaar-release-apk\`"
+            echo "- APK File: \`dafaibazaar-release.apk\` ($APK_SIZE)"
+            echo "- APK SHA-256: \`$APK_SHA256\`"
+            echo "- ZIP Integrity (\`unzip -t\`): Passed"
+            echo "- Signature Verification (\`apksigner verify\`): Passed"
+            echo "- Install target path in repo: \`public/downloads/dafaibazaar-release.apk\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-            - name: Upload signed APK artifact (dafaibazaar-apk)
-              uses: actions/upload-artifact@v7
-              with:
-          name: dafaibazaar-apk
-          path: dist-apk/dafaibazaar-apk.apk
+      - name: Upload signed APK artifact (dafaibazaar-release-apk)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dafaibazaar-release-apk
+          path: dist-apk/dafaibazaar-release.apk
           if-no-files-found: error
 
-          - name: Clean up temporary signing keystore
-              if: always()
-             run: rm -f android-twa/release.keystore
+      - name: Clean up temporary signing keystore
+        if: always()
+        run: rm -f android-twa/release.keystore
