@@ -7,6 +7,7 @@ import {
   getOptionalFirebaseAuthUid,
 } from '../firebase';
 import type { UserAccount } from '../types';
+import { isNativeOrStandaloneApp } from '../utils/platform';
 import { FIRESTORE_COLLECTIONS } from './firestoreService';
 
 export type FcmPlatform = 'web' | 'android' | 'pwa';
@@ -39,6 +40,50 @@ function getVapIdKey(): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+export function detectDisplayMode():
+  | 'standalone'
+  | 'fullscreen'
+  | 'minimal-ui'
+  | 'window-controls-overlay'
+  | 'browser' {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return 'browser';
+  }
+  if (window.matchMedia('(display-mode: standalone)').matches) return 'standalone';
+  if (window.matchMedia('(display-mode: fullscreen)').matches) return 'fullscreen';
+  if (window.matchMedia('(display-mode: minimal-ui)').matches) return 'minimal-ui';
+  if (window.matchMedia('(display-mode: window-controls-overlay)').matches) {
+    return 'window-controls-overlay';
+  }
+  return 'browser';
+}
+
+export function isStandaloneLaunch(): boolean {
+  if (typeof window === 'undefined') return false;
+  const dm = detectDisplayMode();
+  return (
+    dm !== 'browser' ||
+    Boolean((navigator as unknown as { standalone?: boolean }).standalone) ||
+    (typeof document !== 'undefined' && document.referrer.startsWith('android-app://')) ||
+    isNativeOrStandaloneApp()
+  );
+}
+
+export function getOpenInChromeUrl(): string {
+  if (typeof window === 'undefined') return 'https://dafaibazaarhai.vercel.app/';
+  const targetUrl =
+    window.location.origin && /^https?:\/\//i.test(window.location.origin)
+      ? window.location.href
+      : 'https://dafaibazaarhai.vercel.app/';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isAndroid = /\bAndroid\b/i.test(ua);
+  if (isAndroid && /^https:\/\//i.test(targetUrl)) {
+    const stripped = targetUrl.replace(/^https:\/\//i, '');
+    return `intent://${stripped}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(targetUrl)};end`;
+  }
+  return targetUrl;
+}
+
 function detectPushPlatform(): FcmPlatform {
   if (typeof window === 'undefined') return 'web';
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
@@ -46,11 +91,7 @@ function detectPushPlatform(): FcmPlatform {
   if (/DafaiBazaarApp\//i.test(ua) || w.DafaiBazaarPush?.isNativeWebView === true) {
     return 'android';
   }
-  const isStandalone =
-    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
-    Boolean((navigator as unknown as { standalone?: boolean }).standalone) ||
-    (typeof document !== 'undefined' && document.referrer.startsWith('android-app://'));
-  return isStandalone ? 'pwa' : 'web';
+  return isStandaloneLaunch() ? 'pwa' : 'web';
 }
 
 function hashTokenShort(token: string): string {
@@ -125,6 +166,21 @@ export interface PushEnableResult {
   errorMessage?: string;
   authUid?: string | null;
   userId?: string;
+  diagnostics?: PushEnvironmentDiagnostics;
+}
+
+export interface PushEnvironmentDiagnostics {
+  isStandalone: boolean;
+  displayMode: 'standalone' | 'fullscreen' | 'minimal-ui' | 'window-controls-overlay' | 'browser';
+  hasNotificationApi: boolean;
+  hasServiceWorker: boolean;
+  hasPushManager: boolean;
+  hasNativeBridge: boolean;
+  swReady: boolean;
+  swScriptUrl: string | null;
+  swScope: string | null;
+  permission: NotificationPermission | 'unsupported';
+  fcmSupported: boolean | null;
 }
 
 class FcmFirestoreSaveError extends Error {
@@ -175,53 +231,203 @@ function buildSanitizedFcmPayload(params: {
   ) as Record<string, string | boolean>;
 }
 
-async function waitForServiceWorkerReady(timeoutMs = 5000): Promise<ServiceWorkerRegistration | undefined> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-    return undefined;
+async function waitForRegistrationActive(
+  reg: ServiceWorkerRegistration,
+  timeoutMs = 6000
+): Promise<ServiceWorkerRegistration> {
+  if (reg.active && reg.active.state === 'activated') {
+    return reg;
+  }
+  const candidate = reg.installing || reg.waiting || reg.active;
+  if (!candidate) {
+    return reg;
   }
   return new Promise((resolve) => {
     let settled = false;
-    const timer = window.setTimeout(() => {
+    const finish = () => {
       if (!settled) {
         settled = true;
-        resolve(undefined);
+        window.clearTimeout(timer);
+        candidate.removeEventListener('statechange', onStateChange);
+        resolve(reg);
       }
-    }, timeoutMs);
-    navigator.serviceWorker.ready
-      .then((reg) => {
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(reg);
-        }
-      })
-      .catch(() => {
-        if (!settled) {
-          settled = true;
-          window.clearTimeout(timer);
-          resolve(undefined);
-        }
-      });
+    };
+    const onStateChange = () => {
+      if (candidate.state === 'activated' || candidate.state === 'redundant') {
+        finish();
+      }
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    candidate.addEventListener('statechange', onStateChange);
   });
 }
 
-async function resolveServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+async function resolveServiceWorkerRegistration(options?: {
+  preferFirebaseSw?: boolean;
+}): Promise<ServiceWorkerRegistration | undefined> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return undefined;
   }
+  const standalone = options?.preferFirebaseSw ?? isStandaloneLaunch();
   try {
-    let reg = await navigator.serviceWorker.getRegistration('/');
+    // 1. Inspect already-registered workers first so we reuse an active one immediately
+    const allRegs =
+      typeof navigator.serviceWorker.getRegistrations === 'function'
+        ? await navigator.serviceWorker.getRegistrations()
+        : [];
+    const activeFcmReg = allRegs.find(
+      (r) =>
+        Boolean(r.active) &&
+        (r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '').includes(
+          'firebase-messaging-sw.js'
+        )
+    );
+    const activeRootReg =
+      allRegs.find(
+        (r) =>
+          Boolean(r.active) &&
+          (r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '').includes(
+            '/sw.js'
+          )
+      ) || (await navigator.serviceWorker.getRegistration('/'));
+
+    // In Standalone PWA mode, explicitly ensure firebase-messaging-sw.js is registered & active
+    // under Firebase's dedicated push scope so it never conflicts with /sw.js at root '/'.
+    if (standalone) {
+      if (activeFcmReg) {
+        return await waitForRegistrationActive(activeFcmReg, 6000);
+      }
+      try {
+        const fcmReg = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
+          scope: '/firebase-cloud-messaging-push-scope',
+        });
+        const readyFcmReg = await waitForRegistrationActive(fcmReg, 6000);
+        if (readyFcmReg.active) {
+          return readyFcmReg;
+        }
+      } catch (err) {
+        console.warn(
+          '[DafaiBazaar FCM] Standalone firebase-messaging-sw.js register failed, falling back to /sw.js:',
+          err
+        );
+      }
+      if (activeRootReg) {
+        return await waitForRegistrationActive(activeRootReg, 6000);
+      }
+      const rootReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      return await waitForRegistrationActive(rootReg, 6000);
+    }
+
+    // Non-standalone regular browser mode: keep existing /sw.js behavior untouched
+    let reg = activeRootReg;
     if (!reg) {
       reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     }
-    if (reg.active) {
-      return reg;
-    }
-    const readyReg = await waitForServiceWorkerReady(5000);
-    return readyReg || reg;
-  } catch {
+    return await waitForRegistrationActive(reg, 5000);
+  } catch (err) {
+    console.error('[DafaiBazaar FCM] Service worker resolution failed:', err);
     return undefined;
   }
+}
+
+async function resolvePushPermissionState(
+  swReg?: ServiceWorkerRegistration
+): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined') return 'unsupported';
+  if (typeof Notification !== 'undefined' && typeof Notification.permission === 'string') {
+    return Notification.permission;
+  }
+  // Fallback check for standalone PWAs / installed contexts exposing PushManager without window.Notification
+  if (swReg?.pushManager && typeof swReg.pushManager.permissionState === 'function') {
+    try {
+      const state = await swReg.pushManager.permissionState({ userVisibleOnly: true });
+      if (state === 'granted' || state === 'denied') return state;
+      if (state === 'prompt') return 'default';
+    } catch {
+      // ignore
+    }
+  }
+  return 'unsupported';
+}
+
+export async function inspectPushDiagnostics(options?: {
+  registerIfStandalone?: boolean;
+}): Promise<PushEnvironmentDiagnostics> {
+  if (typeof window === 'undefined') {
+    return {
+      isStandalone: false,
+      displayMode: 'browser',
+      hasNotificationApi: false,
+      hasServiceWorker: false,
+      hasPushManager: false,
+      hasNativeBridge: false,
+      swReady: false,
+      swScriptUrl: null,
+      swScope: null,
+      permission: 'unsupported',
+      fcmSupported: false,
+    };
+  }
+
+  const standalone = isStandaloneLaunch();
+  const displayMode = detectDisplayMode();
+  const hasNotificationApi = typeof Notification !== 'undefined';
+  const hasServiceWorker = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+  const hasPushManager = 'PushManager' in window;
+  const w = window as unknown as Record<string, any>;
+  const hasNativeBridge = Boolean(
+    typeof w.DafaiBazaarPush?.getFcmToken === 'function' ||
+      typeof w.DafaiBazaarPush?.requestNotificationPermission === 'function' ||
+      w.DafaiBazaarPush?.isNativeWebView === true
+  );
+
+  let swReg: ServiceWorkerRegistration | undefined;
+  if (hasServiceWorker) {
+    if (standalone && options?.registerIfStandalone !== false) {
+      swReg = await resolveServiceWorkerRegistration({ preferFirebaseSw: true });
+    } else {
+      try {
+        const allRegs =
+          typeof navigator.serviceWorker.getRegistrations === 'function'
+            ? await navigator.serviceWorker.getRegistrations()
+            : [];
+        swReg =
+          allRegs.find((r) =>
+            (r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '').includes(
+              'firebase-messaging-sw.js'
+            )
+          ) ||
+          (await navigator.serviceWorker.getRegistration('/')) ||
+          allRegs[0];
+      } catch {
+        swReg = undefined;
+      }
+    }
+  }
+
+  const swWorker = swReg?.active || swReg?.waiting || swReg?.installing || null;
+  const swReady = Boolean(swReg?.active);
+  const permission = await resolvePushPermissionState(swReg);
+  let fcmSupported: boolean | null = null;
+  try {
+    fcmSupported = await isSupported();
+  } catch {
+    fcmSupported = false;
+  }
+
+  return {
+    isStandalone: standalone,
+    displayMode,
+    hasNotificationApi,
+    hasServiceWorker,
+    hasPushManager,
+    hasNativeBridge,
+    swReady,
+    swScriptUrl: swWorker?.scriptURL || null,
+    swScope: swReg?.scope || null,
+    permission,
+    fcmSupported,
+  };
 }
 
 async function persistFcmTokenToFirestore(
@@ -443,35 +649,76 @@ export async function syncUserFcmTokenWithStatus(
     // continue to Web Push / PWA FCM
   }
 
-  // 2. Web / Android Chrome PWA / TWA FCM via Firebase Messaging
-  if (typeof Notification === 'undefined') {
+  // 2. Web / Android Chrome PWA / Standalone FCM via Firebase Messaging
+  const standalone = isStandaloneLaunch();
+  const swReg = await resolveServiceWorkerRegistration({ preferFirebaseSw: standalone });
+  const resolvedPermission = await resolvePushPermissionState(swReg);
+  let fcmSupported = false;
+  try {
+    fcmSupported = await isSupported();
+  } catch {
+    fcmSupported = false;
+  }
+
+  const baseDiagnostics: PushEnvironmentDiagnostics = {
+    isStandalone: standalone,
+    displayMode: detectDisplayMode(),
+    hasNotificationApi: typeof Notification !== 'undefined',
+    hasServiceWorker: typeof navigator !== 'undefined' && 'serviceWorker' in navigator,
+    hasPushManager: typeof window !== 'undefined' && 'PushManager' in window,
+    hasNativeBridge: Boolean(
+      typeof (window as unknown as Record<string, any>).DafaiBazaarPush?.getFcmToken === 'function' ||
+        typeof (window as unknown as Record<string, any>).DafaiBazaarPush?.requestNotificationPermission ===
+          'function' ||
+        (window as unknown as Record<string, any>).DafaiBazaarPush?.isNativeWebView === true
+    ),
+    swReady: Boolean(swReg?.active),
+    swScriptUrl: swReg?.active?.scriptURL || swReg?.waiting?.scriptURL || swReg?.installing?.scriptURL || null,
+    swScope: swReg?.scope || null,
+    permission: resolvedPermission,
+    fcmSupported,
+  };
+
+  if (resolvedPermission === 'unsupported') {
+    console.error('[DafaiBazaar FCM Unsupported Environment]', baseDiagnostics);
     return {
       permission: 'unsupported',
       tokenSaved: false,
       token: null,
       reason: 'not_supported',
-      errorHi: 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
-      errorEn: 'This browser does not support push notifications.',
+      diagnostics: baseDiagnostics,
+      errorHi: standalone
+        ? 'Standalone ऐप में Push API उपलब्ध नहीं है — कृपया दोबारा जांचें या Chrome में खोलकर Notification चालू करें।'
+        : 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
+      errorEn: standalone
+        ? 'Push API is unavailable in this standalone app window — retry or open in Chrome to enable notifications.'
+        : 'This browser does not support push notifications.',
     };
   }
 
-  if (Notification.permission === 'denied') {
+  if (resolvedPermission === 'denied') {
     return {
       permission: 'denied',
       tokenSaved: false,
       token: null,
       reason: 'permission_denied',
-      errorHi: 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स में Allow करें।',
-      errorEn: 'Notifications are blocked — allow them in browser site settings.',
+      diagnostics: baseDiagnostics,
+      errorHi: standalone
+        ? 'Standalone ऐप में नोटिफ़िकेशन ब्लॉक हैं — ऐप/साइट सेटिंग्स में Allow करें या Chrome में खोलें।'
+        : 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स में Allow करें।',
+      errorEn: standalone
+        ? 'Notifications are blocked in standalone mode — allow in app/site settings or open in Chrome.'
+        : 'Notifications are blocked — allow them in browser site settings.',
     };
   }
 
-  if (Notification.permission !== 'granted') {
+  if (resolvedPermission !== 'granted') {
     return {
-      permission: Notification.permission,
+      permission: resolvedPermission,
       tokenSaved: false,
       token: null,
       reason: 'permission_dismissed',
+      diagnostics: baseDiagnostics,
       errorHi: 'नोटिफ़िकेशन की अनुमति नहीं मिली।',
       errorEn: 'Notification permission was not granted.',
     };
@@ -487,37 +734,42 @@ export async function syncUserFcmTokenWithStatus(
         tokenSaved: false,
         token: null,
         reason: 'missing_vapid_key',
+        diagnostics: baseDiagnostics,
         errorHi: 'FCM VAPID Key उपलब्ध नहीं है — कृपया Vercel सेटिंग्स जांचें।',
         errorEn: 'FCM VAPID key is missing — please verify Vercel configuration.',
       };
     }
 
-    let supported = false;
-    try {
-      supported = await isSupported();
-    } catch {
-      supported = false;
-    }
-    if (!supported) {
+    if (!fcmSupported) {
+      console.error('[DafaiBazaar FCM isSupported=false]', baseDiagnostics);
       return {
         permission: 'granted',
         tokenSaved: false,
         token: null,
         reason: 'not_supported',
-        errorHi: 'यह ब्राउज़र या डिवाइस FCM Web Push सपोर्ट नहीं करता।',
-        errorEn: 'This browser or device does not support FCM web push.',
+        diagnostics: baseDiagnostics,
+        errorHi: standalone
+          ? 'Standalone मोड में FCM Web Push सपोर्ट नहीं मिला — Chrome में खोलकर चालू करें।'
+          : 'यह ब्राउज़र या डिवाइस FCM Web Push सपोर्ट नहीं करता।',
+        errorEn: standalone
+          ? 'FCM web push is not supported in this standalone container — open in Chrome to enable.'
+          : 'This browser or device does not support FCM web push.',
       };
     }
 
-    const swReg = await resolveServiceWorkerRegistration();
     if (!swReg) {
       return {
         permission: 'granted',
         tokenSaved: false,
         token: null,
         reason: 'sw_unavailable',
-        errorHi: 'Service Worker तैयार नहीं हो सका — पेज रीलोड करके दोबारा प्रयास करें।',
-        errorEn: 'Service worker is not ready — reload the page and try again.',
+        diagnostics: baseDiagnostics,
+        errorHi: standalone
+          ? 'Standalone ऐप में firebase-messaging-sw.js तैयार नहीं हो सका — दोबारा जांचें या Chrome में खोलें।'
+          : 'Service Worker तैयार नहीं हो सका — पेज रीलोड करके दोबारा प्रयास करें।',
+        errorEn: standalone
+          ? 'firebase-messaging-sw.js is not ready in standalone mode — retry or open in Chrome.'
+          : 'Service worker is not ready — reload the page and try again.',
       };
     }
 
@@ -531,7 +783,12 @@ export async function syncUserFcmTokenWithStatus(
       const errObj = err as { code?: unknown; message?: unknown } | null | undefined;
       const errCode = typeof errObj?.code === 'string' ? errObj.code : 'unknown';
       const errMsg = err instanceof Error ? err.message : String(err || 'getToken failed');
-      console.error('[DafaiBazaar FCM Token Error]', { code: errCode, message: errMsg, error: err });
+      console.error('[DafaiBazaar FCM Token Error]', {
+        code: errCode,
+        message: errMsg,
+        diagnostics: baseDiagnostics,
+        error: err,
+      });
       return {
         permission: 'granted',
         tokenSaved: false,
@@ -539,6 +796,7 @@ export async function syncUserFcmTokenWithStatus(
         reason: 'error',
         errorCode: errCode,
         errorMessage: errMsg,
+        diagnostics: baseDiagnostics,
         errorHi: `FCM टोकन प्राप्त नहीं हो सका [${errCode}]: ${errMsg}`,
         errorEn: `Could not retrieve FCM token [${errCode}]: ${errMsg}`,
       };
@@ -642,16 +900,23 @@ export async function enablePushNotificationsWithStatus(
   }
 
   if (typeof Notification === 'undefined') {
+    const standalone = isStandaloneLaunch();
     if (user) {
       return syncUserFcmTokenWithStatus(user, { forceSync: true });
     }
+    const diag = await inspectPushDiagnostics({ registerIfStandalone: standalone });
     return {
-      permission: 'unsupported',
+      permission: diag.permission,
       tokenSaved: false,
       token: null,
       reason: 'not_supported',
-      errorHi: 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
-      errorEn: 'This browser does not support push notifications.',
+      diagnostics: diag,
+      errorHi: standalone
+        ? 'Standalone ऐप में Push API उपलब्ध नहीं है — कृपया दोबारा जांचें या Chrome में खोलकर Notification चालू करें।'
+        : 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता।',
+      errorEn: standalone
+        ? 'Push API is unavailable in this standalone app window — retry or open in Chrome to enable notifications.'
+        : 'This browser does not support push notifications.',
     };
   }
 

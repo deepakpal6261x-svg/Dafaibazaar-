@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -18,8 +18,12 @@ import { isIndicLanguage } from '../utils/i18n';
 import { getNotificationPermissionState } from '../utils/orderNotifications';
 import {
   enablePushNotificationsWithStatus,
+  getOpenInChromeUrl,
+  inspectPushDiagnostics,
+  isStandaloneLaunch,
   syncUserFcmTokenWithStatus,
   type PushEnableResult,
+  type PushEnvironmentDiagnostics,
 } from '../services/fcmService';
 
 interface NotificationsModalProps {
@@ -63,11 +67,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   initialPushResult = null,
 }) => {
   const isHi = isIndicLanguage(lang);
+  const [isStandalone] = useState<boolean>(() => isStandaloneLaunch());
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     initialPushResult?.permission || getNotificationPermissionState()
   );
   const [enabling, setEnabling] = useState(false);
+  const [checkingDiagnostics, setCheckingDiagnostics] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<PushEnvironmentDiagnostics | null>(
+    initialPushResult?.diagnostics || null
+  );
   const [pushDiagnostic, setPushDiagnostic] = useState<PushEnableResult | null>(
     initialPushResult
   );
@@ -100,18 +109,53 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   });
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const onPermissionChangedRef = useRef(onPermissionChanged);
+  onPermissionChangedRef.current = onPermissionChanged;
+
+  useEffect(() => {
+    if (!isStandalone) return;
+    let active = true;
+    setCheckingDiagnostics(true);
+    void inspectPushDiagnostics({ registerIfStandalone: true })
+      .then((diag) => {
+        if (!active) return;
+        setDiagnostics(diag);
+        setPermission(diag.permission);
+        onPermissionChangedRef.current?.(diag.permission);
+      })
+      .finally(() => {
+        if (active) setCheckingDiagnostics(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isStandalone]);
 
   const handleEnableBrowserAlerts = async () => {
     setEnabling(true);
     setStatusMessage(null);
     setPushDiagnostic(null);
     try {
+      if (isStandalone) {
+        const diag = await inspectPushDiagnostics({ registerIfStandalone: true });
+        setDiagnostics(diag);
+        if (diag.permission === 'granted' || diag.permission === 'default') {
+          setPermission(diag.permission);
+          onPermissionChanged?.(diag.permission);
+        }
+      }
+
+      const currentPerm =
+        typeof Notification !== 'undefined' ? Notification.permission : permission;
       const res =
-        permission === 'granted'
+        currentPerm === 'granted'
           ? await syncUserFcmTokenWithStatus(user, { forceSync: true })
           : await enablePushNotificationsWithStatus(user);
       setPermission(res.permission);
       setPushDiagnostic(res);
+      if (res.diagnostics) {
+        setDiagnostics(res.diagnostics);
+      }
       onPermissionChanged?.(res.permission);
       if (res.permission === 'granted' && res.tokenSaved) {
         setStatusMessage({
@@ -133,6 +177,29 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       setEnabling(false);
     }
   };
+
+  const handleRetryStandaloneCheck = async () => {
+    setCheckingDiagnostics(true);
+    try {
+      const diag = await inspectPushDiagnostics({ registerIfStandalone: true });
+      setDiagnostics(diag);
+      setPermission(diag.permission);
+      onPermissionChanged?.(diag.permission);
+      if (diag.permission === 'granted' && user) {
+        await handleEnableBrowserAlerts();
+      }
+    } finally {
+      setCheckingDiagnostics(false);
+    }
+  };
+
+  const chromeUrl = getOpenInChromeUrl();
+  const isStandalonePushBlockedOrUnsupported =
+    isStandalone &&
+    (permission === 'denied' ||
+      permission === 'unsupported' ||
+      pushDiagnostic?.reason === 'not_supported' ||
+      pushDiagnostic?.reason === 'sw_unavailable');
 
   const handleToggleItem = (item: OrderNotification) => {
     if (!item.read) {
@@ -237,7 +304,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                 <AlertCircle className="w-4 h-4 text-slate-500 shrink-0" />
                 <span>
-                  {isHi
+                  {isStandalone
+                    ? isHi
+                      ? 'Standalone ऐप में Push उपलब्ध नहीं या जांच अधूरी है — दोबारा जांचें या Chrome में खोलें'
+                      : 'Push unavailable in standalone mode — retry or open in Chrome'
+                    : isHi
                     ? 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता'
                     : 'Push notifications are not supported in this browser'}
                 </span>
@@ -255,6 +326,62 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
               </button>
             )}
           </div>
+
+          {/* Standalone Mode Diagnostics (isStandalone, swReady, permission) + Retry / Open in Chrome */}
+          {isStandalone && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80 text-[11px]">
+              <div className="font-mono text-slate-600 break-all">
+                isStandalone: <span className="font-bold text-slate-900">true</span> | swReady:{' '}
+                <span
+                  className={`font-bold ${
+                    diagnostics?.swReady ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {checkingDiagnostics ? 'checking...' : diagnostics?.swReady ? 'true' : 'false'}
+                </span>{' '}
+                | permission:{' '}
+                <span className="font-bold text-slate-900">
+                  {diagnostics?.permission || permission}
+                </span>
+                {diagnostics?.swScriptUrl ? (
+                  <>
+                    {' '}
+                    | sw:{' '}
+                    <span className="text-slate-700">
+                      {diagnostics.swScriptUrl.split('/').pop()}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+
+              {isStandalonePushBlockedOrUnsupported && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={checkingDiagnostics || enabling}
+                    onClick={handleRetryStandaloneCheck}
+                    className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-300 hover:border-emerald-700 disabled:opacity-60 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 shrink-0 ${
+                        checkingDiagnostics || enabling ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>{isHi ? 'दोबारा जांचें / Retry' : 'Retry Check'}</span>
+                  </button>
+                  <a
+                    href={chromeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[30px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>{isHi ? 'Chrome में खोलें' : 'Open in Chrome'}</span>
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
 
           {statusMessage && (
             <div
