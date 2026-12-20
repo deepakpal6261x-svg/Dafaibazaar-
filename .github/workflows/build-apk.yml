@@ -198,18 +198,68 @@ jobs:
           set -euo pipefail
 
           RESOLVED_ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          RESOLVED_ANDROID_SDK="${RESOLVED_ANDROID_SDK%/}"
           RESOLVED_JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which java)")")")}"
+          RESOLVED_JAVA_HOME="${RESOLVED_JAVA_HOME%/}"
+
           if [ ! -d "$RESOLVED_ANDROID_SDK/platform-tools" ]; then
-            echo "::error::Android SDK not found at $RESOLVED_ANDROID_SDK"
+            echo "::error::Android SDK platform-tools not found at $RESOLVED_ANDROID_SDK/platform-tools"
             exit 1
           fi
+
+          # Bubblewrap's AndroidSdkTools.validatePath expects either <sdk>/tools or <sdk>/bin
+          # in addition to platform-tools/build-tools. Newer GitHub runners only ship cmdline-tools/latest.
+          if [ ! -e "$RESOLVED_ANDROID_SDK/tools" ] && [ ! -e "$RESOLVED_ANDROID_SDK/bin" ]; then
+            if [ -d "$RESOLVED_ANDROID_SDK/cmdline-tools/latest" ]; then
+              ln -sfn "$RESOLVED_ANDROID_SDK/cmdline-tools/latest" "$RESOLVED_ANDROID_SDK/tools" 2>/dev/null \
+                || sudo ln -sfn "$RESOLVED_ANDROID_SDK/cmdline-tools/latest" "$RESOLVED_ANDROID_SDK/tools"
+              echo "Linked $RESOLVED_ANDROID_SDK/tools -> cmdline-tools/latest for Bubblewrap compatibility."
+            else
+              echo "::error::Neither $RESOLVED_ANDROID_SDK/tools, $RESOLVED_ANDROID_SDK/bin, nor $RESOLVED_ANDROID_SDK/cmdline-tools/latest exists."
+              exit 1
+            fi
+          fi
+
+          echo "ANDROID_HOME=$RESOLVED_ANDROID_SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$RESOLVED_ANDROID_SDK" >> "$GITHUB_ENV"
+
+          echo "Android SDK root layout ($RESOLVED_ANDROID_SDK):"
+          ls -la "$RESOLVED_ANDROID_SDK"
+          echo "Installed build-tools:"
+          ls -la "$RESOLVED_ANDROID_SDK/build-tools" 2>/dev/null || true
+
           mkdir -p "$HOME/.bubblewrap"
-          cat <<EOF > "$HOME/.bubblewrap/config.json"
+          bubblewrap updateConfig \
+            --jdkPath="$RESOLVED_JAVA_HOME" \
+            --androidSdkPath="$RESOLVED_ANDROID_SDK" < /dev/null || {
+            cat <<EOF > "$HOME/.bubblewrap/config.json"
           {
             "jdkPath": "$RESOLVED_JAVA_HOME",
             "androidSdkPath": "$RESOLVED_ANDROID_SDK"
           }
           EOF
+          }
+
+          echo "Configured $HOME/.bubblewrap/config.json:"
+          cat "$HOME/.bubblewrap/config.json"
+          echo ""
+
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const cfgPath = path.join(process.env.HOME, ".bubblewrap", "config.json");
+            const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+            if (!cfg.androidSdkPath || !fs.existsSync(cfg.androidSdkPath)) {
+              throw new Error(`Invalid androidSdkPath in ${cfgPath}: ${cfg.androidSdkPath}`);
+            }
+            const hasTools = fs.existsSync(path.join(cfg.androidSdkPath, "tools"));
+            const hasBin = fs.existsSync(path.join(cfg.androidSdkPath, "bin"));
+            const hasCmdline = fs.existsSync(path.join(cfg.androidSdkPath, "cmdline-tools", "latest", "bin", "sdkmanager"));
+            console.log("Bubblewrap config verified:", { androidSdkPath: cfg.androidSdkPath, hasTools, hasBin, hasCmdline });
+            if (!hasTools && !hasBin) {
+              throw new Error(`Bubblewrap requires tools/ or bin/ inside ${cfg.androidSdkPath}`);
+            }
+          '
 
           if [ "${USE_REPO_KEYSTORE:-false}" = "true" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android-twa/release.keystore
@@ -316,7 +366,11 @@ jobs:
           CI: "true"
         run: |
           set -euo pipefail
-          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDK_DIR="${SDK_DIR%/}"
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/tools/bin:$PATH"
           chmod +x ./gradlew
           bubblewrap build --skipPwaValidation < /dev/null
 
