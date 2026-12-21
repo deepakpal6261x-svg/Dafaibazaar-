@@ -159,6 +159,24 @@ export function subscribeChatReadState(listener: () => void): () => void {
  * Triggers a WhatsApp-style Web / ServiceWorker / Android WebView bridge notification
  * when browser/device notification permission is granted.
  */
+const RECENT_CHAT_POPUPS = new Map<string, number>();
+const CHAT_POPUP_THROTTLE_MS = 30_000;
+
+function shouldThrottleChatPopup(threadKey: string): boolean {
+  const now = Date.now();
+  if (RECENT_CHAT_POPUPS.size > 100) {
+    for (const [k, expiresAt] of RECENT_CHAT_POPUPS.entries()) {
+      if (expiresAt <= now) RECENT_CHAT_POPUPS.delete(k);
+    }
+  }
+  const prev = RECENT_CHAT_POPUPS.get(threadKey);
+  if (prev && prev > now) {
+    return true;
+  }
+  RECENT_CHAT_POPUPS.set(threadKey, now + CHAT_POPUP_THROTTLE_MS);
+  return false;
+}
+
 export async function triggerBrowserChatNotification(params: {
   title: string;
   body: string;
@@ -178,6 +196,10 @@ export async function triggerBrowserChatNotification(params: {
     }
   } catch {
     // Non-fatal
+  }
+
+  if (shouldThrottleChatPopup(threadKey)) {
+    return false;
   }
 
   // 1. Optional Native Android WebView bridge hook if app wrapper exposes one
@@ -207,13 +229,16 @@ export async function triggerBrowserChatNotification(params: {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
+        const options: NotificationOptions & { renotify?: boolean } = {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag: `chat-${threadKey}`,
+          renotify: false,
+          requireInteraction: false,
           data: { threadKey },
-        });
+        };
+        await reg.showNotification(title, options);
         return true;
       }
     }

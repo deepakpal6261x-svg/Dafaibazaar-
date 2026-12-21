@@ -47,7 +47,7 @@ const OAUTH_SCOPES = [
 ].join(' ');
 
 const RECENT_EVENT_CACHE = new Map<string, number>();
-const DEDUP_WINDOW_MS = 12_000;
+const DEDUP_WINDOW_MS = 60_000;
 
 function cleanupDedupCache(now: number) {
   if (RECENT_EVENT_CACHE.size < 200) return;
@@ -343,19 +343,21 @@ async function sendFcmV1Message(
           receiptNo: payload.receiptNo || '',
         },
         android: {
-          priority: 'HIGH',
+          priority: payload.eventType === 'new_order' ? 'HIGH' : 'NORMAL',
           notification: {
-            channel_id: 'dafaibazaar_orders',
+            channel_id: payload.eventType === 'new_order' ? 'dafaibazaar_orders' : 'dafaibazaar_updates',
             title: payload.title,
             body: payload.body,
             sound: 'default',
             tag: payload.tag,
+            notification_priority:
+              payload.eventType === 'new_order' ? 'PRIORITY_DEFAULT' : 'PRIORITY_LOW',
             click_action: 'OPEN_ORDER_NOTIFICATION',
           },
         },
         webpush: {
           headers: {
-            Urgency: 'high',
+            Urgency: payload.eventType === 'new_order' ? 'normal' : 'low',
           },
           notification: {
             title: payload.title,
@@ -363,7 +365,8 @@ async function sendFcmV1Message(
             icon: '/pwa-192x192.png',
             badge: '/pwa-192x192.png',
             tag: payload.tag,
-            renotify: true,
+            renotify: false,
+            requireInteraction: false,
           },
           fcm_options: {
             link: payload.url,

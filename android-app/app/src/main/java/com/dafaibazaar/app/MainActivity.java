@@ -66,6 +66,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String APP_URL = "https://dafaibazaarhai.vercel.app/";
     private static final String APP_HOST = "dafaibazaarhai.vercel.app";
     private static final String ORDER_NOTIFICATION_CHANNEL_ID = "dafaibazaar_orders";
+    private static final String UPDATES_NOTIFICATION_CHANNEL_ID = "dafaibazaar_updates";
+    private static final long NOTIFICATION_DEDUP_WINDOW_MS = 60_000L;
+    private static final java.util.Map<String, Long> RECENT_NOTIFICATIONS =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -272,14 +276,25 @@ public class MainActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
-                NotificationChannel channel = new NotificationChannel(
+                NotificationChannel ordersChannel = new NotificationChannel(
                         ORDER_NOTIFICATION_CHANNEL_ID,
                         "DafaiBazaar Orders & Bookings",
-                        NotificationManager.IMPORTANCE_HIGH
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
-                channel.setDescription("New order and completed order/booking notifications");
-                channel.enableVibration(true);
-                manager.createNotificationChannel(channel);
+                ordersChannel.setDescription("Important order and booking status updates");
+                ordersChannel.enableVibration(true);
+                ordersChannel.setShowBadge(true);
+                manager.createNotificationChannel(ordersChannel);
+
+                NotificationChannel updatesChannel = new NotificationChannel(
+                        UPDATES_NOTIFICATION_CHANNEL_ID,
+                        "DafaiBazaar General Updates",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+                updatesChannel.setDescription("Quiet updates and chat messages without pop-up spam");
+                updatesChannel.enableVibration(false);
+                updatesChannel.setShowBadge(true);
+                manager.createNotificationChannel(updatesChannel);
             }
         }
     }
@@ -712,7 +727,29 @@ public class MainActivity extends AppCompatActivity {
             }
             String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "दफ़ाई बाज़ार";
             String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "ऑर्डर/बुकिंग का नया अपडेट";
-            int notifId = (refId != null && !refId.isEmpty()) ? Math.abs(refId.hashCode()) : (int) (System.currentTimeMillis() & 0x7fffffff);
+            String safeRef = (refId != null && !refId.trim().isEmpty()) ? refId.trim() : safeTitle;
+
+            // Suppress duplicate or rapid repeat pop-ups within 60 seconds
+            long now = System.currentTimeMillis();
+            if (RECENT_NOTIFICATIONS.size() > 100) {
+                RECENT_NOTIFICATIONS.entrySet().removeIf(entry -> entry.getValue() <= now);
+            }
+            String dedupKey = safeRef + "::" + safeTitle;
+            Long prevExpires = RECENT_NOTIFICATIONS.get(dedupKey);
+            if (prevExpires != null && prevExpires > now) {
+                return;
+            }
+            RECENT_NOTIFICATIONS.put(dedupKey, now + NOTIFICATION_DEDUP_WINDOW_MS);
+
+            boolean isOrderOrBooking = safeRef.toLowerCase(Locale.US).startsWith("ord")
+                    || safeRef.toLowerCase(Locale.US).startsWith("bk")
+                    || safeTitle.contains("ऑर्डर")
+                    || safeTitle.contains("बुकिंग")
+                    || safeTitle.toLowerCase(Locale.US).contains("order")
+                    || safeTitle.toLowerCase(Locale.US).contains("booking");
+            String channelId = isOrderOrBooking ? ORDER_NOTIFICATION_CHANNEL_ID : UPDATES_NOTIFICATION_CHANNEL_ID;
+            int priority = isOrderOrBooking ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW;
+            int notifId = Math.abs(safeRef.hashCode());
 
             Intent intent = new Intent(MainActivity.this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -723,12 +760,13 @@ public class MainActivity extends AppCompatActivity {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
 
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, ORDER_NOTIFICATION_CHANNEL_ID)
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, channelId)
                     .setSmallIcon(R.mipmap.ic_launcher)
                     .setContentTitle(safeTitle)
                     .setContentText(safeBody)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(priority)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent);
 

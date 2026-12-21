@@ -71,6 +71,33 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+const RECENT_PUSH_TAGS = new Map();
+const PUSH_DEDUP_WINDOW_MS = 60 * 1000;
+
+function shouldSuppressDuplicatePush(tag, eventType) {
+  const normalizedEvent = String(eventType || '').toLowerCase();
+  if (
+    normalizedEvent === 'promotional' ||
+    normalizedEvent === 'promo' ||
+    normalizedEvent === 'marketing'
+  ) {
+    return true;
+  }
+  const now = Date.now();
+  if (RECENT_PUSH_TAGS.size > 100) {
+    for (const [k, expiresAt] of RECENT_PUSH_TAGS.entries()) {
+      if (expiresAt <= now) RECENT_PUSH_TAGS.delete(k);
+    }
+  }
+  const key = String(tag || 'dafaibazaar-order');
+  const prevExpires = RECENT_PUSH_TAGS.get(key);
+  if (prevExpires && prevExpires > now) {
+    return true;
+  }
+  RECENT_PUSH_TAGS.set(key, now + PUSH_DEDUP_WINDOW_MS);
+  return false;
+}
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'दफ़ाई बाज़ार · ऑर्डर अपडेट',
@@ -114,13 +141,19 @@ self.addEventListener('push', (event) => {
       payload.body = event.data.text() || payload.body;
     }
   }
+
+  if (shouldSuppressDuplicatePush(payload.tag, payload.eventType)) {
+    return;
+  }
+
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
       tag: payload.tag,
-      renotify: true,
+      renotify: false,
+      requireInteraction: false,
       data: {
         url: payload.url,
         orderId: payload.orderId,

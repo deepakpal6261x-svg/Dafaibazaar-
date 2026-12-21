@@ -169,6 +169,24 @@ export async function requestBrowserNotificationPermission(): Promise<
 /**
  * Triggers a browser / ServiceWorker / Android WebView bridge pop-up notification when permitted.
  */
+const RECENT_ORDER_POPUPS = new Map<string, number>();
+const ORDER_POPUP_DEDUP_MS = 60_000;
+
+function shouldThrottleOrderPopup(key: string): boolean {
+  const now = Date.now();
+  if (RECENT_ORDER_POPUPS.size > 100) {
+    for (const [k, expiresAt] of RECENT_ORDER_POPUPS.entries()) {
+      if (expiresAt <= now) RECENT_ORDER_POPUPS.delete(k);
+    }
+  }
+  const prev = RECENT_ORDER_POPUPS.get(key);
+  if (prev && prev > now) {
+    return true;
+  }
+  RECENT_ORDER_POPUPS.set(key, now + ORDER_POPUP_DEDUP_MS);
+  return false;
+}
+
 export async function triggerBrowserOrderNotification(
   notif: OrderNotification,
   lang: Language
@@ -176,6 +194,11 @@ export async function triggerBrowserOrderNotification(
   const isHi = lang !== 'en';
   const title = isHi ? notif.titleHi : notif.titleEn;
   const body = isHi ? notif.messageHi : notif.messageEn;
+
+  const dedupKey = `${notif.orderId || notif.id}:${title}`;
+  if (shouldThrottleOrderPopup(dedupKey)) {
+    return false;
+  }
 
   // 1. Optional Native Android WebView bridge hook if app wrapper exposes one
   try {
@@ -204,13 +227,16 @@ export async function triggerBrowserOrderNotification(
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
+        const options: NotificationOptions & { renotify?: boolean } = {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
           tag: `order-${notif.orderId}`,
+          renotify: false,
+          requireInteraction: false,
           data: { orderId: notif.orderId, receiptNo: notif.receiptNo },
-        });
+        };
+        await reg.showNotification(title, options);
         return true;
       }
     }
