@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
@@ -41,7 +41,21 @@ export const firebaseConfig: FirebaseOptions = {
 export const firebaseApp: FirebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-export const db: Firestore = getFirestore(firebaseApp);
+function initFirestoreClient(app: FirebaseApp): Firestore {
+  if (typeof window === 'undefined') {
+    return getFirestore(app);
+  }
+  try {
+    return initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 20 },
+    });
+  } catch {
+    return getFirestore(app);
+  }
+}
+
+export const db: Firestore = initFirestoreClient(firebaseApp);
 
 export function getOptionalFirebaseAuthUid(): string | null {
   try {
