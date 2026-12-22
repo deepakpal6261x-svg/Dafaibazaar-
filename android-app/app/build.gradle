@@ -45,6 +45,16 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+
+    androidResources {
+        noCompress += ['jpg', 'jpeg', 'png', 'webp']
+    }
+
     lint {
         checkReleaseBuilds false
         abortOnError false

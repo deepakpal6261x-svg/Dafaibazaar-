@@ -31,6 +31,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -55,6 +56,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -334,6 +336,46 @@ public class MainActivity extends AppCompatActivity {
                 Uri uri = request.getUrl();
                 if (uri == null) return false;
                 return handleUriNavigation(uri);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null || !"GET".equalsIgnoreCase(request.getMethod())) {
+                    return null;
+                }
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.US) : "";
+                String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.US) : "";
+                if (!"https".equals(scheme) || !APP_HOST.equals(host)) {
+                    return null;
+                }
+                String path = uri.getPath();
+                if (path == null || path.contains("..") || path.contains("\\")) {
+                    return null;
+                }
+                boolean isBundledImage = path.startsWith("/src/assets/images/")
+                        || path.startsWith("/shop-photos/")
+                        || "/pwa-192x192.png".equals(path)
+                        || "/pwa-512x512.png".equals(path)
+                        || "/pwa-maskable-512x512.png".equals(path)
+                        || "/apple-touch-icon.png".equals(path);
+                if (!isBundledImage) {
+                    return null;
+                }
+                String lower = path.toLowerCase(Locale.US);
+                String mime = lower.endsWith(".png") ? "image/png"
+                        : lower.endsWith(".webp") ? "image/webp"
+                        : (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) ? "image/jpeg"
+                        : null;
+                if (mime == null) {
+                    return null;
+                }
+                try {
+                    InputStream stream = getAssets().open("www" + path);
+                    return new WebResourceResponse(mime, null, stream);
+                } catch (IOException ignored) {
+                    return null;
+                }
             }
 
             @Override

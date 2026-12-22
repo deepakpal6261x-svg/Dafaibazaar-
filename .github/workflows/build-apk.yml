@@ -134,7 +134,7 @@ jobs:
             echo "::warning::One or more Android signing GitHub Secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, ANDROID_KEY_ALIAS/ANDROID_KEYSTORE_ALIAS) are not configured. Building with a temporary CI signing keystore."
           fi
 
-          echo "2. Verifying android-app wrapper files and Digital Asset Links..."
+          echo "2. Verifying android-app standalone wrapper files and Digital Asset Links..."
           test -f android-app/app/build.gradle
           test -f android-app/app/src/main/AndroidManifest.xml
           test -f android-app/app/src/main/java/com/dafaibazaar/app/MainActivity.java
@@ -148,7 +148,7 @@ jobs:
             echo "Live HTTPS site (HTTP $SITE_STATUS) verified."
           fi
 
-      - name: Bundle web UI assets into standalone android-app/app/src/main/assets/www
+      - name: Bundle web UI assets into standalone android-app/app/src/main/assets/www (~20-25 MB target APK)
         run: |
           set -euo pipefail
           if [ -f package-lock.json ]; then
@@ -158,67 +158,129 @@ jobs:
           fi
           npm run build
 
+          # Ensure unbundled src/assets images are always present in dist/src/assets
+          if [ -d src/assets ] && [ ! -d dist/src/assets ]; then
+            mkdir -p dist/src
+            cp -r src/assets dist/src/assets
+          fi
+
           WWW_DIR="android-app/app/src/main/assets/www"
           rm -rf "$WWW_DIR"
           mkdir -p "$WWW_DIR"
 
           cp -r dist/. "$WWW_DIR/"
-          # Exclude large binary downloads and screenshot attachments so APK stays clean (~20-25 MB)
+          # Exclude large binary downloads, dev screenshot attachments, and Digital Asset Links metadata
           rm -rf "$WWW_DIR/downloads" "$WWW_DIR/assets/aistudio" "$WWW_DIR/.well-known"
 
-          # Optimize ONLY the copied UI images inside assets/www (original repo files untouched)
+          if [ ! -f "$WWW_DIR/index.html" ]; then
+            echo "::error::Bundled index.html is missing in $WWW_DIR"
+            exit 1
+          fi
+
+          # Adaptively optimize ONLY copied images inside assets/www (original repo files untouched)
+          # Picks the highest crisp resolution/quality preset so assets/www fits <= 21.5 MB
+          # (resulting in a real ~20-25 MB standalone APK with zero fake padding or bloat).
           python3 - <<'PY'
-          import os, subprocess, sys
+          import os, shutil, subprocess, sys, tempfile
 
           www_dir = "android-app/app/src/main/assets/www"
-          try:
-              from PIL import Image
-          except ImportError:
+          TARGET_MAX_BYTES = int(21.5 * 1024 * 1024)
+          PRESETS = [
+              (1200, 88),
+              (1080, 84),
+              (1024, 82),
+              (1024, 78),
+              (960, 76),
+              (900, 74),
+              (800, 72),
+              (720, 68),
+              (640, 66),
+          ]
+
+          def dir_stats(folder):
+              total = 0
+              count = 0
+              for root, _, files in os.walk(folder):
+                  for name in files:
+                      total += os.path.getsize(os.path.join(root, name))
+                      count += 1
+              return total, count
+
+          raw_bytes, raw_count = dir_stats(www_dir)
+          print(f"Raw assets/www before optimization: {raw_count} files, {raw_bytes/1024/1024:.2f} MB")
+
+          if raw_bytes > TARGET_MAX_BYTES:
               try:
-                  subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"])
-              except subprocess.CalledProcessError:
-                  subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
-              from PIL import Image
-
-          total_before = 0
-          total_after = 0
-          optimized = 0
-          for root, _, files in os.walk(www_dir):
-              for name in files:
-                  path = os.path.join(root, name)
-                  ext = os.path.splitext(name)[1].lower()
-                  if ext not in (".jpg", ".jpeg", ".png", ".webp"):
-                      continue
-                  if name.startswith("pwa-") or name in ("apple-touch-icon.png", "favicon.ico"):
-                      continue
-                  size = os.path.getsize(path)
-                  total_before += size
-                  if size < 60 * 1024:
-                      total_after += size
-                      continue
+                  from PIL import Image
+              except ImportError:
                   try:
-                      with Image.open(path) as img:
-                          max_dim = 640
-                          if max(img.size) > max_dim:
-                              img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-                          if ext in (".jpg", ".jpeg"):
-                              rgb = img.convert("RGB")
-                              rgb.save(path, format="JPEG", quality=68, optimize=True, progressive=True)
-                          elif ext == ".png":
-                              img.save(path, format="PNG", optimize=True)
-                          elif ext == ".webp":
-                              img.save(path, format="WEBP", quality=70, method=4)
-                      new_size = os.path.getsize(path)
-                      total_after += new_size
-                      optimized += 1
-                  except Exception:
-                      total_after += size
+                      subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"])
+                  except subprocess.CalledProcessError:
+                      subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
+                  from PIL import Image
 
-          print(f"Optimized {optimized} bundled image copies: {total_before/1024/1024:.2f} MB -> {total_after/1024/1024:.2f} MB")
+              chosen_dir = None
+              chosen_info = None
+              last_dir = None
+              last_info = None
+
+              for max_dim, quality in PRESETS:
+                  cand_dir = tempfile.mkdtemp(prefix="dafaibazaar_www_opt_")
+                  shutil.copytree(www_dir, cand_dir, dirs_exist_ok=True)
+                  opt_count = 0
+                  for root, _, files in os.walk(cand_dir):
+                      for name in files:
+                          path = os.path.join(root, name)
+                          ext = os.path.splitext(name)[1].lower()
+                          if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                              continue
+                          if name.startswith("pwa-") or name in ("apple-touch-icon.png", "favicon.ico"):
+                              continue
+                          if os.path.getsize(path) < 60 * 1024:
+                              continue
+                          try:
+                              with Image.open(path) as img:
+                                  if max(img.size) > max_dim:
+                                      img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                                  if ext in (".jpg", ".jpeg"):
+                                      img.convert("RGB").save(path, format="JPEG", quality=quality, optimize=True, progressive=True)
+                                  elif ext == ".png":
+                                      img.save(path, format="PNG", optimize=True)
+                                  elif ext == ".webp":
+                                      img.save(path, format="WEBP", quality=quality, method=4)
+                              opt_count += 1
+                          except Exception:
+                              pass
+                  cand_bytes, cand_count = dir_stats(cand_dir)
+                  print(f"Preset max_dim={max_dim}, q={quality}: {opt_count} images optimized -> {cand_bytes/1024/1024:.2f} MB")
+                  if last_dir and last_dir != cand_dir:
+                      shutil.rmtree(last_dir, ignore_errors=True)
+                  last_dir = cand_dir
+                  last_info = (max_dim, quality, cand_bytes, cand_count, opt_count)
+                  if cand_bytes <= TARGET_MAX_BYTES:
+                      chosen_dir = cand_dir
+                      chosen_info = last_info
+                      break
+
+              if chosen_dir is None:
+                  chosen_dir = last_dir
+                  chosen_info = last_info
+
+              shutil.rmtree(www_dir)
+              shutil.move(chosen_dir, www_dir)
+              max_dim, quality, final_bytes, final_count, opt_count = chosen_info
+              print(f"Selected preset max_dim={max_dim}, q={quality}: {final_count} files, {final_bytes/1024/1024:.2f} MB (optimized {opt_count} images)")
+          else:
+              print(f"Keeping original crisp web assets (already <= {TARGET_MAX_BYTES/1024/1024:.1f} MB).")
+
+          final_bytes, final_count = dir_stats(www_dir)
+          if final_count < 20 or final_bytes < 3 * 1024 * 1024:
+              raise SystemExit(f"ERROR: Bundled assets/www is unexpectedly small ({final_count} files, {final_bytes/1024/1024:.2f} MB). Aborting to prevent hollow 3 MB APK.")
           PY
 
-          echo "Bundled assets/www size:"
+          echo "Final bundled assets/www size:"
           du -sh "$WWW_DIR"
+          find "$WWW_DIR" -type f | wc -l
 
       - name: Prepare Android signing keystore and verify SHA-256
         env:
@@ -298,9 +360,9 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew clean assembleRelease --no-daemon --stacktrace
 
-      - name: Verify ZIP integrity, alignment, manifest, package, size, and APK signature
+      - name: Verify ZIP integrity, bundled assets/www, alignment, manifest, package, size, and APK signature
         run: |
           set -euo pipefail
           RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
@@ -323,16 +385,30 @@ jobs:
           echo "1. Checking ZIP integrity (prevents truncated/parse-error APK)..."
           unzip -t "$RELEASE_APK" >/dev/null
 
+          echo "2. Verifying bundled assets/www inside final APK..."
+          python3 - "$RELEASE_APK" <<'PY'
+          import sys, zipfile
+          apk_path = sys.argv[1]
+          with zipfile.ZipFile(apk_path, "r") as z:
+              www_entries = [info for info in z.infolist() if info.filename.startswith("assets/www/") and not info.is_dir()]
+              raw_mb = sum(i.file_size for i in www_entries) / (1024 * 1024)
+              comp_mb = sum(i.compress_size for i in www_entries) / (1024 * 1024)
+              has_index = any(i.filename == "assets/www/index.html" for i in www_entries)
+              print(f"APK assets/www entries: {len(www_entries)}, raw={raw_mb:.2f} MB, packed={comp_mb:.2f} MB, has_index={has_index}")
+              if not has_index or len(www_entries) < 20:
+                  raise SystemExit("ERROR: Final APK is missing bundled assets/www web UI assets!")
+          PY
+
           if [ -x "$ZIPALIGN" ]; then
-            echo "2. Checking 4-byte zipalign..."
+            echo "3. Checking 4-byte zipalign..."
             "$ZIPALIGN" -c 4 "$RELEASE_APK"
           fi
 
-          echo "3. Verifying APK v1/v2/v3 signatures..."
+          echo "4. Verifying APK v1/v2/v3 signatures..."
           "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK"
 
           if [ -x "$AAPT" ]; then
-            echo "4. Verifying parsed AndroidManifest package metadata..."
+            echo "5. Verifying parsed AndroidManifest package metadata..."
             BADGING=$("$AAPT" dump badging "$RELEASE_APK" | head -n 5)
             echo "$BADGING"
             echo "$BADGING" | grep -q "name='com.dafaibazaar.app'"
@@ -345,6 +421,10 @@ jobs:
           APK_SHA256=$(sha256sum dist-apk/dafaibazaar-release.apk | awk '{print $1}')
           ls -lh dist-apk/dafaibazaar-release.apk
 
+          if [ "$APK_BYTES" -lt 10485760 ]; then
+            echo "::warning::Final APK size ($APK_SIZE / $APK_BYTES bytes) is smaller than 10 MB. Verify assets/www contents."
+          fi
+
           {
             echo ""
             echo "### Build Result"
@@ -352,6 +432,7 @@ jobs:
             echo "- APK File: \`dafaibazaar-release.apk\` ($APK_SIZE / $APK_BYTES bytes)"
             echo "- APK SHA-256: \`$APK_SHA256\`"
             echo "- ZIP Integrity (\`unzip -t\`): Passed"
+            echo "- Bundled \`assets/www/\`: Verified inside APK"
             echo "- Signature Verification (\`apksigner verify\`): Passed"
             echo "- Target path in repo: \`public/downloads/dafaibazaar-release.apk\`"
           } >> "$GITHUB_STEP_SUMMARY"
