@@ -177,6 +177,9 @@ jobs:
             exit 1
           fi
 
+          # Install Pillow for crisp adaptive image sizing (non-fatal fallback if unavailable)
+          python3 -m pip install --break-system-packages --quiet Pillow || true
+
           # Adaptively optimize ONLY copied images inside assets/www (original repo files untouched)
           # Picks the highest crisp resolution/quality preset so assets/www fits <= 21.5 MB
           # (resulting in a real ~20-25 MB standalone APK with zero fake padding or bloat).
@@ -210,66 +213,75 @@ jobs:
           print(f"Raw assets/www before optimization: {raw_count} files, {raw_bytes/1024/1024:.2f} MB")
 
           if raw_bytes > TARGET_MAX_BYTES:
+              Image = None
               try:
                   from PIL import Image
               except ImportError:
-                  try:
-                      subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"])
-                  except subprocess.CalledProcessError:
-                      subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
-                  from PIL import Image
+                  for pip_cmd in (
+                      [sys.executable, "-m", "pip", "install", "--break-system-packages", "--quiet", "Pillow"],
+                      [sys.executable, "-m", "pip", "install", "--quiet", "Pillow"],
+                  ):
+                      try:
+                          subprocess.check_call(pip_cmd)
+                          from PIL import Image
+                          break
+                      except Exception:
+                          continue
 
-              chosen_dir = None
-              chosen_info = None
-              last_dir = None
-              last_info = None
+              if Image is None:
+                  print("WARNING: Pillow (PIL) is unavailable; skipping image optimization and keeping copied assets/www files as-is.")
+              else:
+                  chosen_dir = None
+                  chosen_info = None
+                  last_dir = None
+                  last_info = None
 
-              for max_dim, quality in PRESETS:
-                  cand_dir = tempfile.mkdtemp(prefix="dafaibazaar_www_opt_")
-                  shutil.copytree(www_dir, cand_dir, dirs_exist_ok=True)
-                  opt_count = 0
-                  for root, _, files in os.walk(cand_dir):
-                      for name in files:
-                          path = os.path.join(root, name)
-                          ext = os.path.splitext(name)[1].lower()
-                          if ext not in (".jpg", ".jpeg", ".png", ".webp"):
-                              continue
-                          if name.startswith("pwa-") or name in ("apple-touch-icon.png", "favicon.ico"):
-                              continue
-                          if os.path.getsize(path) < 60 * 1024:
-                              continue
-                          try:
-                              with Image.open(path) as img:
-                                  if max(img.size) > max_dim:
-                                      img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
-                                  if ext in (".jpg", ".jpeg"):
-                                      img.convert("RGB").save(path, format="JPEG", quality=quality, optimize=True, progressive=True)
-                                  elif ext == ".png":
-                                      img.save(path, format="PNG", optimize=True)
-                                  elif ext == ".webp":
-                                      img.save(path, format="WEBP", quality=quality, method=4)
-                              opt_count += 1
-                          except Exception:
-                              pass
-                  cand_bytes, cand_count = dir_stats(cand_dir)
-                  print(f"Preset max_dim={max_dim}, q={quality}: {opt_count} images optimized -> {cand_bytes/1024/1024:.2f} MB")
-                  if last_dir and last_dir != cand_dir:
-                      shutil.rmtree(last_dir, ignore_errors=True)
-                  last_dir = cand_dir
-                  last_info = (max_dim, quality, cand_bytes, cand_count, opt_count)
-                  if cand_bytes <= TARGET_MAX_BYTES:
-                      chosen_dir = cand_dir
+                  for max_dim, quality in PRESETS:
+                      cand_dir = tempfile.mkdtemp(prefix="dafaibazaar_www_opt_")
+                      shutil.copytree(www_dir, cand_dir, dirs_exist_ok=True)
+                      opt_count = 0
+                      for root, _, files in os.walk(cand_dir):
+                          for name in files:
+                              path = os.path.join(root, name)
+                              ext = os.path.splitext(name)[1].lower()
+                              if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                                  continue
+                              if name.startswith("pwa-") or name in ("apple-touch-icon.png", "favicon.ico"):
+                                  continue
+                              if os.path.getsize(path) < 60 * 1024:
+                                  continue
+                              try:
+                                  with Image.open(path) as img:
+                                      if max(img.size) > max_dim:
+                                          img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                                      if ext in (".jpg", ".jpeg"):
+                                          img.convert("RGB").save(path, format="JPEG", quality=quality, optimize=True, progressive=True)
+                                      elif ext == ".png":
+                                          img.save(path, format="PNG", optimize=True)
+                                      elif ext == ".webp":
+                                          img.save(path, format="WEBP", quality=quality, method=4)
+                                  opt_count += 1
+                              except Exception:
+                                  pass
+                      cand_bytes, cand_count = dir_stats(cand_dir)
+                      print(f"Preset max_dim={max_dim}, q={quality}: {opt_count} images optimized -> {cand_bytes/1024/1024:.2f} MB")
+                      if last_dir and last_dir != cand_dir:
+                          shutil.rmtree(last_dir, ignore_errors=True)
+                      last_dir = cand_dir
+                      last_info = (max_dim, quality, cand_bytes, cand_count, opt_count)
+                      if cand_bytes <= TARGET_MAX_BYTES:
+                          chosen_dir = cand_dir
+                          chosen_info = last_info
+                          break
+
+                  if chosen_dir is None:
+                      chosen_dir = last_dir
                       chosen_info = last_info
-                      break
 
-              if chosen_dir is None:
-                  chosen_dir = last_dir
-                  chosen_info = last_info
-
-              shutil.rmtree(www_dir)
-              shutil.move(chosen_dir, www_dir)
-              max_dim, quality, final_bytes, final_count, opt_count = chosen_info
-              print(f"Selected preset max_dim={max_dim}, q={quality}: {final_count} files, {final_bytes/1024/1024:.2f} MB (optimized {opt_count} images)")
+                  shutil.rmtree(www_dir)
+                  shutil.move(chosen_dir, www_dir)
+                  max_dim, quality, final_bytes, final_count, opt_count = chosen_info
+                  print(f"Selected preset max_dim={max_dim}, q={quality}: {final_count} files, {final_bytes/1024/1024:.2f} MB (optimized {opt_count} images)")
           else:
               print(f"Keeping original crisp web assets (already <= {TARGET_MAX_BYTES/1024/1024:.1f} MB).")
 
