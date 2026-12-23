@@ -19,13 +19,12 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: "Unauthorized" });
   }
 
-  const { orderId, role = "employee", title, body } = req.body || {};
+  const { orderId, title, body } = req.body || {};
 
   try {
     const snap = await db
       .collection("fcmTokens")
       .where("enabled", "==", true)
-      .where("role", "==", role)
       .get();
 
     const tokenMap = new Map();
