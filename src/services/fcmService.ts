@@ -11,7 +11,7 @@ import { isNativeOrStandaloneApp } from '../utils/platform';
 import { FIRESTORE_COLLECTIONS } from './firestoreService';
 
 export type FcmPlatform = 'web' | 'android' | 'pwa';
-export type PushEventType = 'new_order' | 'order_completed' | 'booking_completed';
+export type PushEventType = 'new_order' | 'order_completed' | 'new_booking' | 'booking_completed';
 
 export interface ForegroundPushEvent {
   title: string;
@@ -1067,13 +1067,37 @@ export async function triggerServerPushNotification(params: {
 }): Promise<void> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
   try {
-    await fetch('/api/push/notify', {
+    const res = await fetch('/api/push/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
       body: JSON.stringify(params),
     });
-  } catch {
-    // Non-blocking: never break order or booking flows on offline/network glitch
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.warn('[DafaiBazaar Push] /api/push/notify failed:', {
+        status: res.status,
+        statusText: res.statusText,
+        body: errText.slice(0, 300),
+        params,
+      });
+      return;
+    }
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      configured?: boolean;
+      reason?: string;
+      message?: string;
+    } | null;
+    if (data && data.ok === false) {
+      console.warn('[DafaiBazaar Push] /api/push/notify returned ok=false:', {
+        configured: data.configured,
+        reason: data.reason,
+        message: data.message,
+        params,
+      });
+    }
+  } catch (err) {
+    console.warn('[DafaiBazaar Push] /api/push/notify fetch error:', err, params);
   }
 }

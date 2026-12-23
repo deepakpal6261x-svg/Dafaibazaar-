@@ -433,7 +433,7 @@ export interface OrderNotification {
   shopkeeperId?: string;
   customerId?: string;
   deliveryPartnerId?: string;
-  eventType?: 'new_order' | 'order_completed' | 'booking_completed';
+  eventType?: 'new_order' | 'order_completed' | 'new_booking' | 'booking_completed';
   bookingId?: string;
 }
 

@@ -21,7 +21,18 @@ export default async function handler(
     return;
   }
 
-  const body = (await readJsonBody(req)) as PushNotifyRequestBody;
-  const result = await handlePushNotifyRequest(body);
-  sendJsonResponse(res, result.status, result.body);
+  try {
+    const body = (await readJsonBody(req)) as PushNotifyRequestBody;
+    const result = await handlePushNotifyRequest(body);
+    sendJsonResponse(res, result.status, result.body);
+  } catch (err) {
+    const message = err instanceof Error ? err.message.slice(0, 180) : 'Unexpected push handler error';
+    console.warn('[DafaiBazaar Push] /api/push/notify unhandled error:', message);
+    sendJsonResponse(res, 500, {
+      ok: false,
+      configured: true,
+      reason: 'unhandled_push_error',
+      message,
+    });
+  }
 }

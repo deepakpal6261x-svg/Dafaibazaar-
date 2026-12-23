@@ -9,6 +9,7 @@ import {
   syncDatabaseDiffToFirestore,
   type CloudDatabaseShape,
 } from '../services/firestoreService';
+import { triggerServerPushNotification } from '../services/fcmService';
 import type {
   AccountStatus,
   AuditLogEntry,
@@ -2672,6 +2673,11 @@ async function executeLocalApiRequest<T = any>(
     db.bookings.unshift(booking);
     saveLocalDb(db);
     await flushPendingCloudSync();
+    void triggerServerPushNotification({
+      event: 'new_booking',
+      bookingId: booking.id,
+      actorId: booking.customerId,
+    });
     return { booking } as T;
   }
 
@@ -2708,6 +2714,13 @@ async function executeLocalApiRequest<T = any>(
     booking.updatedAt = now;
     saveLocalDb(db);
     await flushPendingCloudSync();
+    if (status === 'completed') {
+      void triggerServerPushNotification({
+        event: 'booking_completed',
+        bookingId: booking.id,
+        actorId: user.id,
+      });
+    }
     return { booking: sanitizeBookingForViewer(booking, user, db.users) } as T;
   }
 

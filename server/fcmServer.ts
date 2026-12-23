@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export type PushNotificationEventType = 'new_order' | 'order_completed' | 'booking_completed';
+export type PushNotificationEventType =
+  | 'new_order'
+  | 'order_completed'
+  | 'new_booking'
+  | 'booking_completed';
 
 export interface PushNotifyRequestBody {
   event?: PushNotificationEventType;
@@ -343,21 +347,32 @@ async function sendFcmV1Message(
           receiptNo: payload.receiptNo || '',
         },
         android: {
-          priority: payload.eventType === 'new_order' ? 'HIGH' : 'NORMAL',
+          priority:
+            payload.eventType === 'new_order' || payload.eventType === 'new_booking'
+              ? 'HIGH'
+              : 'NORMAL',
           notification: {
-            channel_id: payload.eventType === 'new_order' ? 'dafaibazaar_orders' : 'dafaibazaar_updates',
+            channel_id:
+              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
+                ? 'dafaibazaar_orders'
+                : 'dafaibazaar_updates',
             title: payload.title,
             body: payload.body,
             sound: 'default',
             tag: payload.tag,
             notification_priority:
-              payload.eventType === 'new_order' ? 'PRIORITY_DEFAULT' : 'PRIORITY_LOW',
+              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
+                ? 'PRIORITY_DEFAULT'
+                : 'PRIORITY_LOW',
             click_action: 'OPEN_ORDER_NOTIFICATION',
           },
         },
         webpush: {
           headers: {
-            Urgency: payload.eventType === 'new_order' ? 'normal' : 'low',
+            Urgency:
+              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
+                ? 'normal'
+                : 'low',
           },
           notification: {
             title: payload.title,
@@ -401,7 +416,12 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
   const orderId = typeof rawBody?.orderId === 'string' ? rawBody.orderId.trim() : '';
   const bookingId = typeof rawBody?.bookingId === 'string' ? rawBody.bookingId.trim() : '';
 
-  if (event !== 'new_order' && event !== 'order_completed' && event !== 'booking_completed') {
+  if (
+    event !== 'new_order' &&
+    event !== 'order_completed' &&
+    event !== 'new_booking' &&
+    event !== 'booking_completed'
+  ) {
     return {
       status: 400,
       body: { ok: false, configured: true, reason: 'invalid_event', message: 'Invalid notification event type.' },
@@ -415,7 +435,7 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
     };
   }
 
-  if (event === 'booking_completed' && !bookingId) {
+  if ((event === 'new_booking' || event === 'booking_completed') && !bookingId) {
     return {
       status: 400,
       body: { ok: false, configured: true, reason: 'missing_booking_id', message: 'bookingId is required.' },
@@ -424,6 +444,7 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
 
   const creds = getServiceAccountCredentials();
   if (!creds) {
+    console.warn('[DafaiBazaar FCM] Missing Firebase service account env vars for event:', event);
     return {
       status: 200,
       body: {
@@ -533,34 +554,63 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
     } else {
       const booking = await fetchFirestoreDocument(creds.projectId, accessToken, 'bookings', bookingId);
       if (!booking) {
+        console.warn('[DafaiBazaar FCM] Booking document not found:', bookingId);
         return {
           status: 404,
           body: { ok: false, configured: true, event, reason: 'booking_not_found' },
         };
       }
-      if (booking.status !== 'completed') {
-        return {
-          status: 200,
-          body: {
-            ok: false,
-            configured: true,
-            event,
-            reason: 'booking_not_completed_yet',
-          },
-        };
-      }
-      const customerId = String(booking.customerId || '').trim();
       receiptNo = String(booking.bookingNo || bookingId);
+      const customerId = String(booking.customerId || '').trim();
+      const providerId = String(booking.providerId || '').trim();
+      const customerName = String(booking.customerName || 'ग्राहक');
       const providerName = String(booking.providerName || booking.shopName || 'सेवा प्रदाता');
       const summary = String(booking.serviceSummary || 'सेवा बुकिंग');
-      if (customerId) {
-        deliveries.push({
-          recipientId: customerId,
-          title: `बुकिंग पूरी हो गई · ${receiptNo}`,
-          body: `${providerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`,
-          targetUrl: '/?tab=orders',
-          tag: `completed-booking-${bookingId}`,
-        });
+      const quotedFee = Number(booking.quotedFee || 0);
+
+      if (event === 'new_booking') {
+        if (providerId) {
+          deliveries.push({
+            recipientId: providerId,
+            title: `नई बुकिंग प्राप्त · ${receiptNo}`,
+            body: `${customerName} ने "${summary}" बुक किया है${quotedFee > 0 ? ` (₹${quotedFee})` : ''}।`,
+            targetUrl: '/?tab=dashboard',
+            tag: `new-booking-${bookingId}`,
+          });
+        }
+      } else {
+        if (booking.status !== 'completed') {
+          return {
+            status: 200,
+            body: {
+              ok: false,
+              configured: true,
+              event,
+              reason: 'booking_not_completed_yet',
+            },
+          };
+        }
+        const seenRecipients = new Set<string>();
+        if (customerId) {
+          seenRecipients.add(customerId);
+          deliveries.push({
+            recipientId: customerId,
+            title: `बुकिंग पूरी हो गई · ${receiptNo}`,
+            body: `${providerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`,
+            targetUrl: '/?tab=orders',
+            tag: `completed-booking-${bookingId}`,
+          });
+        }
+        if (providerId && !seenRecipients.has(providerId)) {
+          seenRecipients.add(providerId);
+          deliveries.push({
+            recipientId: providerId,
+            title: `बुकिंग पूरी हो गई · ${receiptNo}`,
+            body: `${customerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`,
+            targetUrl: '/?tab=dashboard',
+            tag: `completed-booking-${bookingId}`,
+          });
+        }
       }
     }
 
@@ -651,6 +701,7 @@ export async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): P
   } catch (err) {
     RECENT_EVENT_CACHE.delete(dedupKey);
     const msg = err instanceof Error ? err.message.slice(0, 180) : 'Push notification delivery failed';
+    console.warn('[DafaiBazaar FCM] Delivery error:', { event, orderId, bookingId, message: msg });
     return {
       status: 500,
       body: {

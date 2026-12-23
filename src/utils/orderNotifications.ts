@@ -110,6 +110,7 @@ export function buildForegroundPushNotification(payload: {
   const eventType =
     payload.eventType === 'new_order' ||
     payload.eventType === 'order_completed' ||
+    payload.eventType === 'new_booking' ||
     payload.eventType === 'booking_completed'
       ? payload.eventType
       : 'new_order';
@@ -125,7 +126,7 @@ export function buildForegroundPushNotification(payload: {
     customerName: '',
     totalAmount: 0,
     itemCount: 1,
-    status: eventType === 'new_order' ? 'placed' : 'delivered',
+    status: eventType === 'new_order' || eventType === 'new_booking' ? 'placed' : 'delivered',
     createdAt: new Date().toISOString(),
     read: false,
     shopkeeperId: isShopkeeper ? payload.userId : undefined,
