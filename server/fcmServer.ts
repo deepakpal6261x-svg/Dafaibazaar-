@@ -60,6 +60,17 @@ function cleanupDedupCache(now: number) {
   }
 }
 
+function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  return key.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
+}
+
 function getServiceAccountCredentials(): ServiceAccountCredentials | null {
   const defaultProjectId = (process.env.FIREBASE_PROJECT_ID || 'dafaibazaar').trim() || 'dafaibazaar';
 
@@ -73,7 +84,7 @@ function getServiceAccountCredentials(): ServiceAccountCredentials | null {
       const parsed = JSON.parse(decoded) as Record<string, unknown>;
       const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
       const privateKey =
-        typeof parsed.private_key === 'string' ? parsed.private_key.replace(/\\n/g, '\n').trim() : '';
+        typeof parsed.private_key === 'string' ? normalizePrivateKey(parsed.private_key) : '';
       const projectId =
         typeof parsed.project_id === 'string' && parsed.project_id.trim()
           ? parsed.project_id.trim()
@@ -87,8 +98,8 @@ function getServiceAccountCredentials(): ServiceAccountCredentials | null {
   }
 
   const clientEmail = (process.env.FCM_CLIENT_EMAIL || process.env.FIREBASE_CLIENT_EMAIL || '').trim();
-  const rawPrivateKey = (process.env.FCM_PRIVATE_KEY || process.env.FIREBASE_PRIVATE_KEY || '').trim();
-  const privateKey = rawPrivateKey.replace(/\\n/g, '\n').trim();
+  const rawPrivateKey = process.env.FCM_PRIVATE_KEY || process.env.FIREBASE_PRIVATE_KEY || '';
+  const privateKey = normalizePrivateKey(rawPrivateKey);
   if (clientEmail && privateKey) {
     return {
       projectId: defaultProjectId,
