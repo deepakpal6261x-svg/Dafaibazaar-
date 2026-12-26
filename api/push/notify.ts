@@ -28,6 +28,10 @@ export interface PushNotifyResult {
     sentCount?: number;
     failedCount?: number;
     removedStaleCount?: number;
+    platforms?: {
+      android: number;
+      web: number;
+    };
     reason?: string;
     message?: string;
   };
@@ -276,7 +280,7 @@ async function fetchUserFcmTokens(
             value: { stringValue: userId },
           },
         },
-        limit: 15,
+        limit: 25,
       },
     }),
   });
@@ -319,12 +323,14 @@ async function deleteFirestoreDocumentByName(accessToken: string, docName: strin
 interface FcmSendResponse {
   ok: boolean;
   unregistered: boolean;
+  errorCode?: string;
 }
 
 async function sendFcmV1Message(
   projectId: string,
   accessToken: string,
   targetToken: string,
+  platform: string,
   payload: {
     title: string;
     body: string;
@@ -340,72 +346,74 @@ async function sendFcmV1Message(
     projectId
   )}/messages:send`;
 
+  const isUrgent = payload.eventType === 'new_order' || payload.eventType === 'new_booking';
+  const channelId = isUrgent ? 'dafaibazaar_orders' : 'dafaibazaar_updates';
+  const isNativeAndroid = String(platform || '').toLowerCase() === 'android';
+
+  const message: Record<string, unknown> = {
+    token: targetToken,
+    notification: {
+      title: payload.title,
+      body: payload.body,
+    },
+    data: {
+      title: payload.title,
+      body: payload.body,
+      url: payload.url,
+      tag: payload.tag,
+      eventType: payload.eventType,
+      channelId,
+      orderId: payload.orderId || '',
+      bookingId: payload.bookingId || '',
+      receiptNo: payload.receiptNo || '',
+    },
+    android: {
+      priority: isUrgent ? 'HIGH' : 'NORMAL',
+      ttl: '86400s',
+      notification: {
+        channel_id: channelId,
+        title: payload.title,
+        body: payload.body,
+        icon: 'ic_notification_icon',
+        color: '#047857',
+        sound: 'default',
+        default_sound: true,
+        default_vibrate_timings: isUrgent,
+        visibility: 'PUBLIC',
+        tag: payload.tag,
+        notification_priority: isUrgent ? 'PRIORITY_HIGH' : 'PRIORITY_DEFAULT',
+        click_action: 'OPEN_ORDER_NOTIFICATION',
+      },
+    },
+  };
+
+  if (!isNativeAndroid) {
+    message.webpush = {
+      headers: {
+        Urgency: isUrgent ? 'normal' : 'low',
+      },
+      notification: {
+        title: payload.title,
+        body: payload.body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        tag: payload.tag,
+        renotify: false,
+        requireInteraction: false,
+      },
+      fcm_options: {
+        link: payload.url,
+      },
+    };
+  }
+
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      message: {
-        token: targetToken,
-        notification: {
-          title: payload.title,
-          body: payload.body,
-        },
-        data: {
-          title: payload.title,
-          body: payload.body,
-          url: payload.url,
-          tag: payload.tag,
-          eventType: payload.eventType,
-          orderId: payload.orderId || '',
-          bookingId: payload.bookingId || '',
-          receiptNo: payload.receiptNo || '',
-        },
-        android: {
-          priority:
-            payload.eventType === 'new_order' || payload.eventType === 'new_booking'
-              ? 'HIGH'
-              : 'NORMAL',
-          notification: {
-            channel_id:
-              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
-                ? 'dafaibazaar_orders'
-                : 'dafaibazaar_updates',
-            title: payload.title,
-            body: payload.body,
-            sound: 'default',
-            tag: payload.tag,
-            notification_priority:
-              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
-                ? 'PRIORITY_DEFAULT'
-                : 'PRIORITY_LOW',
-            click_action: 'OPEN_ORDER_NOTIFICATION',
-          },
-        },
-        webpush: {
-          headers: {
-            Urgency:
-              payload.eventType === 'new_order' || payload.eventType === 'new_booking'
-                ? 'normal'
-                : 'low',
-          },
-          notification: {
-            title: payload.title,
-            body: payload.body,
-            icon: '/pwa-192x192.png',
-            badge: '/pwa-192x192.png',
-            tag: payload.tag,
-            renotify: false,
-            requireInteraction: false,
-          },
-          fcm_options: {
-            link: payload.url,
-          },
-        },
-      },
-    }),
+    body: JSON.stringify({ message }),
   });
 
   if (res.ok) {
@@ -419,13 +427,22 @@ async function sendFcmV1Message(
       errBody?.error?.message ||
       ''
   );
+  console.warn('[DafaiBazaar FCM] Send failed:', {
+    platform: isNativeAndroid ? 'android' : platform || 'web',
+    status: res.status,
+    eventType: payload.eventType,
+    channelId,
+    bookingId: payload.bookingId || '',
+    orderId: payload.orderId || '',
+    errorCode: fcmErrorCode.slice(0, 120),
+  });
   const unregistered =
     fcmErrorCode.includes('UNREGISTERED') ||
     fcmErrorCode.includes('INVALID_ARGUMENT') ||
     fcmErrorCode.includes('NOT_FOUND') ||
     res.status === 404;
 
-  return { ok: false, unregistered };
+  return { ok: false, unregistered, errorCode: fcmErrorCode.slice(0, 120) };
 }
 
 async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<PushNotifyResult> {
@@ -641,7 +658,7 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
     const recipients = deliveries.map((d) => d.recipientId);
     const seenTokens = new Set<string>();
     const sendTasks: Array<
-      Promise<{ record: { docName: string; token: string }; result: { ok: boolean; unregistered: boolean } }>
+      Promise<{ record: StoredTokenRecord; result: FcmSendResponse }>
     > = [];
 
     for (const delivery of deliveries) {
@@ -650,7 +667,7 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
         if (seenTokens.has(record.token)) continue;
         seenTokens.add(record.token);
         sendTasks.push(
-          sendFcmV1Message(creds.projectId, accessToken, record.token, {
+          sendFcmV1Message(creds.projectId, accessToken, record.token, record.platform, {
             title: delivery.title,
             body: delivery.body,
             url: delivery.targetUrl,
@@ -675,6 +692,7 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
           recipients,
           sentCount: 0,
           failedCount: 0,
+          platforms: { android: 0, web: 0 },
           reason: 'no_registered_tokens',
         },
       };
@@ -685,11 +703,18 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
     let sentCount = 0;
     let failedCount = 0;
     let removedStaleCount = 0;
+    let androidSentCount = 0;
+    let webSentCount = 0;
 
     const cleanupJobs: Promise<void>[] = [];
     for (const item of sendResults) {
       if (item.result.ok) {
         sentCount += 1;
+        if (String(item.record.platform || '').toLowerCase() === 'android') {
+          androidSentCount += 1;
+        } else {
+          webSentCount += 1;
+        }
       } else {
         failedCount += 1;
         if (item.result.unregistered) {
@@ -702,6 +727,17 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
       await Promise.allSettled(cleanupJobs);
     }
 
+    console.info('[DafaiBazaar FCM] Push summary:', {
+      event,
+      receiptNo,
+      recipients,
+      sentCount,
+      androidSentCount,
+      webSentCount,
+      failedCount,
+      removedStaleCount,
+    });
+
     return {
       status: 200,
       body: {
@@ -713,6 +749,10 @@ async function handlePushNotifyRequest(rawBody: PushNotifyRequestBody): Promise<
         sentCount,
         failedCount,
         removedStaleCount,
+        platforms: {
+          android: androidSentCount,
+          web: webSentCount,
+        },
       },
     };
   } catch (err) {

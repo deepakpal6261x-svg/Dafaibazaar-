@@ -4,9 +4,6 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -43,7 +40,6 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
@@ -51,6 +47,9 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 import org.json.JSONObject;
 
@@ -67,11 +66,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String APP_URL = "https://dafaibazaarhai.vercel.app/";
     private static final String APP_HOST = "dafaibazaarhai.vercel.app";
-    private static final String ORDER_NOTIFICATION_CHANNEL_ID = "dafaibazaar_orders";
-    private static final String UPDATES_NOTIFICATION_CHANNEL_ID = "dafaibazaar_updates";
-    private static final long NOTIFICATION_DEDUP_WINDOW_MS = 60_000L;
-    private static final java.util.Map<String, Long> RECENT_NOTIFICATIONS =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile String cachedFcmToken = "";
 
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
@@ -115,9 +110,15 @@ public class MainActivity extends AppCompatActivity {
         offlineOverlay = findViewById(R.id.offlineOverlay);
         Button retryButton = findViewById(R.id.retryButton);
 
-        createOrderNotificationChannel();
+        cachedFcmToken = DafaiBazaarMessagingService.getCachedToken(this);
+        DafaiBazaarMessagingService.ensureNotificationChannels(this);
+        DafaiBazaarMessagingService.setNativePushListener(token -> {
+            cachedFcmToken = token;
+            dispatchFcmTokenToWeb(token);
+        });
         registerActivityLaunchers();
         configureWebView();
+        fetchNativeFcmToken();
 
         swipeRefresh.setColorSchemeResources(R.color.emerald_primary, R.color.emerald_dark);
         swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView.getScrollY() > 0);
@@ -269,39 +270,57 @@ public class MainActivity extends AppCompatActivity {
 
         notificationPermissionLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
-                ignored -> {
-                    // Permission handled seamlessly by OS; WebView continues normally
+                granted -> {
+                    if (Boolean.TRUE.equals(granted)) {
+                        fetchNativeFcmToken();
+                    }
                 }
         );
     }
 
-    private void createOrderNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) {
-                NotificationChannel ordersChannel = new NotificationChannel(
-                        ORDER_NOTIFICATION_CHANNEL_ID,
-                        "DafaiBazaar Orders & Bookings",
-                        NotificationManager.IMPORTANCE_HIGH
-                );
-                ordersChannel.setDescription("Important order and booking alerts from DafaiBazaar");
-                ordersChannel.enableVibration(true);
-                ordersChannel.enableLights(true);
-                ordersChannel.setLightColor(ContextCompat.getColor(this, R.color.emerald_primary));
-                ordersChannel.setShowBadge(true);
-                manager.createNotificationChannel(ordersChannel);
-
-                NotificationChannel updatesChannel = new NotificationChannel(
-                        UPDATES_NOTIFICATION_CHANNEL_ID,
-                        "DafaiBazaar General Updates",
-                        NotificationManager.IMPORTANCE_DEFAULT
-                );
-                updatesChannel.setDescription("Booking completion updates and general messages");
-                updatesChannel.enableVibration(false);
-                updatesChannel.setShowBadge(true);
-                manager.createNotificationChannel(updatesChannel);
-            }
+    private boolean isFirebaseReady() {
+        try {
+            return !FirebaseApp.getApps(this).isEmpty();
+        } catch (Throwable ignored) {
+            return false;
         }
+    }
+
+    private void fetchNativeFcmToken() {
+        if (!isFirebaseReady()) {
+            return;
+        }
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (!task.isSuccessful()) {
+                    return;
+                }
+                String token = task.getResult();
+                if (token != null && token.trim().length() >= 20) {
+                    String cleanToken = token.trim();
+                    cachedFcmToken = cleanToken;
+                    DafaiBazaarMessagingService.saveCachedToken(MainActivity.this, cleanToken);
+                    dispatchFcmTokenToWeb(cleanToken);
+                }
+            });
+        } catch (Throwable ignored) {
+            // Safe no-op when google-services.json is not configured yet
+        }
+    }
+
+    private void dispatchFcmTokenToWeb(String token) {
+        if (webView == null || token == null || token.trim().length() < 20) {
+            return;
+        }
+        String jsArg = JSONObject.quote(token.trim());
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "if (typeof window.__onDafaiBazaarFcmToken === 'function') { window.__onDafaiBazaarFcmToken(" + jsArg + "); }",
+                        null
+                );
+            }
+        });
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -394,6 +413,11 @@ public class MainActivity extends AppCompatActivity {
                 swipeRefresh.setRefreshing(false);
                 hideSplash();
                 CookieManager.getInstance().flush();
+                if (cachedFcmToken != null && !cachedFcmToken.isEmpty()) {
+                    dispatchFcmTokenToWeb(cachedFcmToken);
+                } else {
+                    fetchNativeFcmToken();
+                }
             }
 
             @Override
@@ -724,6 +748,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         webView.onResume();
+        fetchNativeFcmToken();
     }
 
     @Override
@@ -787,8 +812,22 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public boolean isFirebaseConfigured() {
+            return isFirebaseReady();
+        }
+
+        @JavascriptInterface
+        public String getFcmToken() {
+            String mem = cachedFcmToken;
+            if (mem != null && mem.length() >= 20) {
+                return mem;
+            }
+            return DafaiBazaarMessagingService.getCachedToken(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public String getNotificationChannelId() {
-            return ORDER_NOTIFICATION_CHANNEL_ID;
+            return DafaiBazaarMessagingService.ORDER_NOTIFICATION_CHANNEL_ID;
         }
 
         @JavascriptInterface
@@ -808,83 +847,32 @@ public class MainActivity extends AppCompatActivity {
                 if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
                     runOnUiThread(() -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS));
+                    return;
                 }
             }
+            fetchNativeFcmToken();
         }
 
         @JavascriptInterface
         public void showNotification(String title, String body, String refId) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    return;
-                }
-            }
-            String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "दफ़ाई बाज़ार";
-            String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "ऑर्डर/बुकिंग का नया अपडेट";
-            String safeRef = (refId != null && !refId.trim().isEmpty()) ? refId.trim() : safeTitle;
-
-            // Suppress duplicate or rapid repeat pop-ups within 60 seconds
-            long now = System.currentTimeMillis();
-            if (RECENT_NOTIFICATIONS.size() > 100) {
-                RECENT_NOTIFICATIONS.entrySet().removeIf(entry -> entry.getValue() <= now);
-            }
-            String dedupKey = safeRef + "::" + safeTitle;
-            Long prevExpires = RECENT_NOTIFICATIONS.get(dedupKey);
-            if (prevExpires != null && prevExpires > now) {
-                return;
-            }
-            RECENT_NOTIFICATIONS.put(dedupKey, now + NOTIFICATION_DEDUP_WINDOW_MS);
-
-            boolean isCompleted = safeTitle.contains("पूरी हो गई")
-                    || safeTitle.contains("पूरा हो गया")
-                    || safeTitle.toLowerCase(Locale.US).contains("completed")
-                    || safeTitle.toLowerCase(Locale.US).contains("delivered");
-            boolean isOrderOrBooking = !isCompleted && (
-                    safeRef.toLowerCase(Locale.US).startsWith("ord")
-                            || safeRef.toLowerCase(Locale.US).startsWith("bk")
-                            || safeTitle.contains("ऑर्डर")
-                            || safeTitle.contains("बुकिंग")
-                            || safeTitle.toLowerCase(Locale.US).contains("order")
-                            || safeTitle.toLowerCase(Locale.US).contains("booking")
-            );
-            String channelId = isOrderOrBooking ? ORDER_NOTIFICATION_CHANNEL_ID : UPDATES_NOTIFICATION_CHANNEL_ID;
-            int priority = isOrderOrBooking ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_DEFAULT;
-            int notifId = Math.abs(safeRef.hashCode());
-
-            Intent intent = new Intent(MainActivity.this, MainActivity.class);
-            intent.setAction("OPEN_ORDER_NOTIFICATION");
-            intent.putExtra("notification_url", isOrderOrBooking ? "/?tab=dashboard" : "/?tab=orders");
-            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pendingIntent = PendingIntent.getActivity(
+            String channelId = DafaiBazaarMessagingService.resolveChannelId("", "", title, refId);
+            String targetUrl = DafaiBazaarMessagingService.ORDER_NOTIFICATION_CHANNEL_ID.equals(channelId)
+                    ? "/?tab=dashboard"
+                    : "/?tab=orders";
+            DafaiBazaarMessagingService.postNotification(
                     MainActivity.this,
-                    notifId,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    title,
+                    body,
+                    refId,
+                    targetUrl,
+                    channelId
             );
-
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, channelId)
-                    .setSmallIcon(R.drawable.ic_notification_icon)
-                    .setColor(ContextCompat.getColor(MainActivity.this, R.color.emerald_primary))
-                    .setSubText(getString(R.string.app_name))
-                    .setContentTitle(safeTitle)
-                    .setContentText(safeBody)
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
-                    .setPriority(priority)
-                    .setOnlyAlertOnce(true)
-                    .setAutoCancel(true)
-                    .setContentIntent(pendingIntent);
-
-            try {
-                NotificationManagerCompat.from(MainActivity.this).notify(notifId, builder.build());
-            } catch (SecurityException ignored) {
-                // Ignore if POST_NOTIFICATIONS is not granted
-            }
         }
     }
 
     @Override
     protected void onDestroy() {
+        DafaiBazaarMessagingService.setNativePushListener(null);
         if (pendingWebPermissionRequest != null) {
             pendingWebPermissionRequest.deny();
             pendingWebPermissionRequest = null;
