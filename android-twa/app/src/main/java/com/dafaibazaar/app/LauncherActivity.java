@@ -15,6 +15,7 @@
  */
 package com.dafaibazaar.app;
 
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
@@ -24,12 +25,12 @@ import android.os.Bundle;
 
 public class LauncherActivity
         extends com.google.androidbrowserhelper.trusted.LauncherActivity {
-    
 
-    
+    private static final String APP_HOST = "dafaibazaarhai.vercel.app";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Application.ensureNotificationChannels(this);
         super.onCreate(savedInstanceState);
         // Setting an orientation crashes the app due to the transparent background on Android 8.0
         // Oreo and below. We only set the orientation on Oreo and above. This only affects the
@@ -47,7 +48,21 @@ public class LauncherActivity
         // Get the original launch Url.
         Uri uri = super.getLaunchingUrl();
 
-        
+        Intent intent = getIntent();
+        if (intent != null && intent.getExtras() != null) {
+            String rawUrl = intent.getStringExtra("url");
+            if (rawUrl != null && !rawUrl.trim().isEmpty()) {
+                String trimmed = rawUrl.trim();
+                if (trimmed.startsWith("/")) {
+                    return Uri.parse("https://" + APP_HOST + trimmed);
+                }
+                Uri candidate = Uri.parse(trimmed);
+                if ("https".equalsIgnoreCase(candidate.getScheme())
+                        && APP_HOST.equalsIgnoreCase(candidate.getHost())) {
+                    return candidate;
+                }
+            }
+        }
 
         return uri;
     }

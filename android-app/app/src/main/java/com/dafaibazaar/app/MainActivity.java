@@ -173,7 +173,8 @@ public class MainActivity extends AppCompatActivity {
             hasLoadedOnce = true;
             splashOverlay.setVisibility(View.GONE);
         } else {
-            loadInitialUrl();
+            String initialUrl = resolveNotificationTargetUrl(getIntent());
+            loadInitialUrl(initialUrl != null ? initialUrl : APP_URL);
         }
     }
 
@@ -281,19 +282,21 @@ public class MainActivity extends AppCompatActivity {
                 NotificationChannel ordersChannel = new NotificationChannel(
                         ORDER_NOTIFICATION_CHANNEL_ID,
                         "DafaiBazaar Orders & Bookings",
-                        NotificationManager.IMPORTANCE_DEFAULT
+                        NotificationManager.IMPORTANCE_HIGH
                 );
-                ordersChannel.setDescription("Important order and booking status updates");
+                ordersChannel.setDescription("Important order and booking alerts from DafaiBazaar");
                 ordersChannel.enableVibration(true);
+                ordersChannel.enableLights(true);
+                ordersChannel.setLightColor(ContextCompat.getColor(this, R.color.emerald_primary));
                 ordersChannel.setShowBadge(true);
                 manager.createNotificationChannel(ordersChannel);
 
                 NotificationChannel updatesChannel = new NotificationChannel(
                         UPDATES_NOTIFICATION_CHANNEL_ID,
                         "DafaiBazaar General Updates",
-                        NotificationManager.IMPORTANCE_LOW
+                        NotificationManager.IMPORTANCE_DEFAULT
                 );
-                updatesChannel.setDescription("Quiet updates and chat messages without pop-up spam");
+                updatesChannel.setDescription("Booking completion updates and general messages");
                 updatesChannel.enableVibration(false);
                 updatesChannel.setShowBadge(true);
                 manager.createNotificationChannel(updatesChannel);
@@ -641,10 +644,44 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void loadInitialUrl() {
+    private String resolveNotificationTargetUrl(Intent intent) {
+        if (intent == null || intent.getExtras() == null) {
+            return null;
+        }
+        String rawUrl = intent.getStringExtra("notification_url");
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            rawUrl = intent.getStringExtra("url");
+        }
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            return null;
+        }
+        String trimmed = rawUrl.trim();
+        if (trimmed.startsWith("/")) {
+            return "https://" + APP_HOST + trimmed;
+        }
+        Uri parsed = Uri.parse(trimmed);
+        if ("https".equalsIgnoreCase(parsed.getScheme())
+                && APP_HOST.equalsIgnoreCase(parsed.getHost())) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String targetUrl = resolveNotificationTargetUrl(intent);
+        if (targetUrl != null && webView != null) {
+            offlineOverlay.setVisibility(View.GONE);
+            webView.loadUrl(targetUrl);
+        }
+    }
+
+    private void loadInitialUrl(@NonNull String targetUrl) {
         if (isNetworkAvailable()) {
             offlineOverlay.setVisibility(View.GONE);
-            webView.loadUrl(APP_URL);
+            webView.loadUrl(targetUrl);
         } else {
             hideSplash();
             offlineOverlay.setVisibility(View.VISIBLE);
@@ -750,6 +787,22 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String getNotificationChannelId() {
+            return ORDER_NOTIFICATION_CHANNEL_ID;
+        }
+
+        @JavascriptInterface
+        public boolean areNotificationsEnabled() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    return false;
+                }
+            }
+            return NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled();
+        }
+
+        @JavascriptInterface
         public void requestNotificationPermission() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
@@ -783,17 +836,25 @@ public class MainActivity extends AppCompatActivity {
             }
             RECENT_NOTIFICATIONS.put(dedupKey, now + NOTIFICATION_DEDUP_WINDOW_MS);
 
-            boolean isOrderOrBooking = safeRef.toLowerCase(Locale.US).startsWith("ord")
-                    || safeRef.toLowerCase(Locale.US).startsWith("bk")
-                    || safeTitle.contains("ऑर्डर")
-                    || safeTitle.contains("बुकिंग")
-                    || safeTitle.toLowerCase(Locale.US).contains("order")
-                    || safeTitle.toLowerCase(Locale.US).contains("booking");
+            boolean isCompleted = safeTitle.contains("पूरी हो गई")
+                    || safeTitle.contains("पूरा हो गया")
+                    || safeTitle.toLowerCase(Locale.US).contains("completed")
+                    || safeTitle.toLowerCase(Locale.US).contains("delivered");
+            boolean isOrderOrBooking = !isCompleted && (
+                    safeRef.toLowerCase(Locale.US).startsWith("ord")
+                            || safeRef.toLowerCase(Locale.US).startsWith("bk")
+                            || safeTitle.contains("ऑर्डर")
+                            || safeTitle.contains("बुकिंग")
+                            || safeTitle.toLowerCase(Locale.US).contains("order")
+                            || safeTitle.toLowerCase(Locale.US).contains("booking")
+            );
             String channelId = isOrderOrBooking ? ORDER_NOTIFICATION_CHANNEL_ID : UPDATES_NOTIFICATION_CHANNEL_ID;
-            int priority = isOrderOrBooking ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW;
+            int priority = isOrderOrBooking ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_DEFAULT;
             int notifId = Math.abs(safeRef.hashCode());
 
             Intent intent = new Intent(MainActivity.this, MainActivity.class);
+            intent.setAction("OPEN_ORDER_NOTIFICATION");
+            intent.putExtra("notification_url", isOrderOrBooking ? "/?tab=dashboard" : "/?tab=orders");
             intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pendingIntent = PendingIntent.getActivity(
                     MainActivity.this,
@@ -803,7 +864,9 @@ public class MainActivity extends AppCompatActivity {
             );
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(MainActivity.this, channelId)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_notification_icon)
+                    .setColor(ContextCompat.getColor(MainActivity.this, R.color.emerald_primary))
+                    .setSubText(getString(R.string.app_name))
                     .setContentTitle(safeTitle)
                     .setContentText(safeBody)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))

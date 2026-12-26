@@ -132,6 +132,10 @@ android {
         // attributes
         resValue "bool", "enableNotification", twaManifest.enableNotifications.toString()
 
+        // Dedicated Android notification channel IDs matching FCM server payloads
+        resValue "string", "defaultNotificationChannelId", "dafaibazaar_orders"
+        resValue "string", "updatesNotificationChannelId", "dafaibazaar_updates"
+
         twaManifest.shortcuts.eachWithIndex { shortcut, index ->
             resValue "string", "shortcut_name_$index", "$shortcut.name"
             resValue "string", "shortcut_short_name_$index", "$shortcut.short_name"

@@ -15,15 +15,57 @@
  */
 package com.dafaibazaar.app;
 
-
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.graphics.Color;
+import android.os.Build;
 
 public class Application extends android.app.Application {
 
-  
+    public static final String ORDER_NOTIFICATION_CHANNEL_ID = "dafaibazaar_orders";
+    public static final String UPDATES_NOTIFICATION_CHANNEL_ID = "dafaibazaar_updates";
+    private static final int BRAND_EMERALD_COLOR = Color.parseColor("#047857");
 
-  @Override
-  public void onCreate() {
-      super.onCreate();
-      
-  }
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureNotificationChannels(this);
+    }
+
+    public static void ensureNotificationChannels(Context context) {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) {
+            return;
+        }
+
+        if (manager.getNotificationChannel(ORDER_NOTIFICATION_CHANNEL_ID) == null) {
+            NotificationChannel ordersChannel = new NotificationChannel(
+                    ORDER_NOTIFICATION_CHANNEL_ID,
+                    "DafaiBazaar Orders & Bookings",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            ordersChannel.setDescription("Important order and booking alerts from DafaiBazaar");
+            ordersChannel.enableVibration(true);
+            ordersChannel.enableLights(true);
+            ordersChannel.setLightColor(BRAND_EMERALD_COLOR);
+            ordersChannel.setShowBadge(true);
+            manager.createNotificationChannel(ordersChannel);
+        }
+
+        if (manager.getNotificationChannel(UPDATES_NOTIFICATION_CHANNEL_ID) == null) {
+            NotificationChannel updatesChannel = new NotificationChannel(
+                    UPDATES_NOTIFICATION_CHANNEL_ID,
+                    "DafaiBazaar General Updates",
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            updatesChannel.setDescription("Booking completion updates and general messages");
+            updatesChannel.enableVibration(false);
+            updatesChannel.setShowBadge(true);
+            manager.createNotificationChannel(updatesChannel);
+        }
+    }
 }
