@@ -146,22 +146,49 @@ self.addEventListener('push', (event) => {
     return;
   }
 
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
+  const pushMessage = {
+    type: 'FCM_PUSH_RECEIVED',
+    payload: {
+      title: payload.title,
       body: payload.body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
+      url: payload.url,
       tag: payload.tag,
-      renotify: false,
-      requireInteraction: false,
-      data: {
-        url: payload.url,
-        orderId: payload.orderId,
-        bookingId: payload.bookingId,
-        eventType: payload.eventType,
-        receiptNo: payload.receiptNo,
-      },
-    })
+      orderId: payload.orderId,
+      bookingId: payload.bookingId,
+      eventType: payload.eventType,
+      receiptNo: payload.receiptNo,
+      createdAt: new Date().toISOString(),
+    },
+  };
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        tag: payload.tag,
+        renotify: false,
+        requireInteraction: false,
+        data: {
+          url: payload.url,
+          orderId: payload.orderId,
+          bookingId: payload.bookingId,
+          eventType: payload.eventType,
+          receiptNo: payload.receiptNo,
+        },
+      }).catch(() => undefined),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            if (typeof client.postMessage === 'function') {
+              client.postMessage(pushMessage);
+            }
+          }
+        })
+        .catch(() => undefined),
+    ])
   );
 });
 
@@ -177,9 +204,12 @@ self.addEventListener('notificationclick', (event) => {
             client.postMessage({
               type: 'FCM_NOTIFICATION_CLICK',
               url: targetUrl,
+              title: event.notification?.title || '',
+              body: event.notification?.body || '',
               orderId: notifData.orderId || '',
               bookingId: notifData.bookingId || '',
               eventType: notifData.eventType || '',
+              receiptNo: notifData.receiptNo || '',
             });
           }
           return client.focus();

@@ -152,6 +152,9 @@ export default function App() {
   const [bookingBannerData, setBookingBannerData] = useState<BookingPopupData | null>(null);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const ordersHydratedRef = useRef(false);
+  const knownBookingNotifKeysRef = useRef<Set<string>>(new Set());
+  const bookingsHydratedRef = useRef(false);
+  const recentPushKeysRef = useRef<Map<string, number>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
   const [firestoreError, setFirestoreError] = useState<FirestoreErrorDetails | null>(null);
 
@@ -447,6 +450,96 @@ export default function App() {
     [lang, showInAppOrderToast]
   );
 
+  const pushNewBookingsToNotifications = useCallback(
+    (incomingBookings: ServiceBooking[], notifyPopup: boolean) => {
+      const realBookings = incomingBookings.filter((b) => b && b.id && !b.isDirectChat);
+      if (!realBookings.length) return;
+      const prev = allNotificationsRef.current;
+      const existingIds = new Set(prev.map((n) => n.id));
+      const existingBookingEvents = new Set(
+        prev
+          .filter((n) => Boolean(n.bookingId))
+          .map((n) => `${n.eventType || 'new_booking'}:${n.bookingId}`)
+      );
+      const newlyAdded: OrderNotification[] = [];
+      const nextList = [...prev];
+
+      for (const bk of realBookings) {
+        const eventType: 'new_booking' | 'booking_completed' =
+          bk.status === 'completed' ? 'booking_completed' : 'new_booking';
+        const key = `${eventType}:${bk.id}`;
+        knownBookingNotifKeysRef.current.add(key);
+        const notifId = `notif_fcm_${eventType}_${bk.id}`;
+        if (existingIds.has(notifId) || existingBookingEvents.has(key)) {
+          continue;
+        }
+        const refNo = bk.bookingNo || bk.id;
+        const customerName = bk.customerName || 'ग्राहक';
+        const providerName = bk.providerName || 'सेवा प्रदाता';
+        const summary = bk.serviceSummary || 'सेवा बुकिंग';
+        const fee = Number(bk.quotedFee || 0);
+        const notif: OrderNotification = {
+          id: notifId,
+          orderId: bk.id,
+          bookingId: bk.id,
+          receiptNo: refNo,
+          titleHi:
+            eventType === 'booking_completed'
+              ? `बुकिंग पूरी हो गई · ${refNo}`
+              : `नई बुकिंग प्राप्त · ${refNo}`,
+          titleEn:
+            eventType === 'booking_completed'
+              ? `Booking Completed · ${refNo}`
+              : `New Booking · ${refNo}`,
+          messageHi:
+            eventType === 'booking_completed'
+              ? `${providerName} की "${summary}" सेवा बुकिंग पूरी हो गई है।`
+              : `${customerName} ने "${summary}" बुक किया है${fee > 0 ? ` (₹${fee})` : ''}।`,
+          messageEn:
+            eventType === 'booking_completed'
+              ? `Service booking "${summary}" with ${providerName} is completed.`
+              : `${customerName} booked "${summary}"${fee > 0 ? ` (₹${fee})` : ''}.`,
+          shopName: providerName,
+          customerName,
+          totalAmount: fee,
+          itemCount: 1,
+          status: eventType === 'booking_completed' ? 'delivered' : 'placed',
+          createdAt:
+            eventType === 'booking_completed'
+              ? bk.updatedAt || bk.createdAt || new Date().toISOString()
+              : bk.createdAt || new Date().toISOString(),
+          read: false,
+          shopkeeperId: bk.providerId,
+          customerId: bk.customerId,
+          eventType,
+        };
+        nextList.push(notif);
+        existingIds.add(notifId);
+        existingBookingEvents.add(key);
+        newlyAdded.push(notif);
+      }
+
+      if (newlyAdded.length === 0) return;
+
+      nextList.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      allNotificationsRef.current = nextList;
+      saveAllOrderNotifications(nextList);
+      setAllNotifications(nextList);
+
+      if (notifyPopup) {
+        const latest = newlyAdded[0];
+        const dedupKey = `${latest.eventType || 'new_booking'}:${latest.bookingId || latest.id}`;
+        const now = Date.now();
+        const prevPopupAt = recentPushKeysRef.current.get(dedupKey);
+        if (!prevPopupAt || prevPopupAt <= now) {
+          recentPushKeysRef.current.set(dedupKey, now + 60_000);
+          showInAppOrderToast(latest);
+        }
+      }
+    },
+    [showInAppOrderToast]
+  );
+
   // Sync incoming/placed orders into the notifications list automatically
   useEffect(() => {
     if (!user) return;
@@ -468,14 +561,50 @@ export default function App() {
     }
   }, [orders, user, pushNewOrdersToNotifications]);
 
-  // Listen for live foreground FCM push notifications & SW click navigation
+  // Sync Firestore bookings into the in-app notifications list automatically (works even if PWA was closed)
   useEffect(() => {
-    const unsubNative = installAndroidNativeTokenListener(() => userRef.current);
-    const unsubForeground = subscribeToForegroundFcmMessages((payload) => {
+    if (!user) {
+      bookingsHydratedRef.current = false;
+      knownBookingNotifKeysRef.current.clear();
+      return;
+    }
+    const realBookings = bookings.filter((bk) => bk && bk.id && !bk.isDirectChat);
+    if (!bookingsHydratedRef.current) {
+      if (userDataLoading) return;
+      bookingsHydratedRef.current = true;
+      if (realBookings.length > 0) {
+        pushNewBookingsToNotifications(realBookings, false);
+      }
+      return;
+    }
+
+    const unseen = realBookings.filter((bk) => {
+      const eventType = bk.status === 'completed' ? 'booking_completed' : 'new_booking';
+      return !knownBookingNotifKeysRef.current.has(`${eventType}:${bk.id}`);
+    });
+    if (unseen.length > 0) {
+      pushNewBookingsToNotifications(unseen, true);
+    }
+  }, [bookings, user, userDataLoading, pushNewBookingsToNotifications]);
+
+  // Listen for live foreground FCM push notifications, SW push broadcasts & SW click navigation
+  useEffect(() => {
+    const upsertIncomingPushNotification = (
+      payload: {
+        title?: string;
+        body?: string;
+        eventType?: string;
+        orderId?: string;
+        bookingId?: string;
+        receiptNo?: string;
+        createdAt?: string;
+      },
+      options: { showToast: boolean; triggerBrowserPopup: boolean }
+    ) => {
       const currentUser = userRef.current;
       const notif = buildForegroundPushNotification({
-        title: payload.title,
-        body: payload.body,
+        title: payload.title || 'दफ़ाई बाज़ार · नया अपडेट',
+        body: payload.body || 'आपके ऑर्डर या बुकिंग का नया अपडेट आया है।',
         eventType: payload.eventType,
         orderId: payload.orderId,
         bookingId: payload.bookingId,
@@ -483,26 +612,98 @@ export default function App() {
         userId: currentUser?.id,
         role: currentUser?.role,
       });
+      if (payload.createdAt) {
+        notif.createdAt = payload.createdAt;
+      }
+
+      const refKey = notif.bookingId || notif.orderId || notif.id;
+      const dedupKey = `${notif.eventType || 'new_order'}:${refKey}`;
+      if (notif.bookingId) {
+        knownBookingNotifKeysRef.current.add(`${notif.eventType || 'new_booking'}:${notif.bookingId}`);
+      } else if (notif.orderId) {
+        knownOrderIdsRef.current.add(notif.orderId);
+      }
 
       const prev = allNotificationsRef.current;
-      if (!prev.some((n) => n.id === notif.id)) {
-        const nextList = [notif, ...prev];
+      const alreadyExists = prev.some(
+        (n) =>
+          n.id === notif.id ||
+          (Boolean(notif.bookingId) &&
+            n.bookingId === notif.bookingId &&
+            (n.eventType || 'new_booking') === (notif.eventType || 'new_booking')) ||
+          (!notif.bookingId &&
+            Boolean(notif.orderId) &&
+            n.orderId === notif.orderId &&
+            (n.eventType || 'new_order') === (notif.eventType || 'new_order'))
+      );
+      if (!alreadyExists) {
+        const nextList = [notif, ...prev].sort((a, b) =>
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
         allNotificationsRef.current = nextList;
         saveAllOrderNotifications(nextList);
         setAllNotifications(nextList);
       }
 
-      showInAppOrderToast(notif);
-      void triggerBrowserOrderNotification(notif, lang);
+      const now = Date.now();
+      if (recentPushKeysRef.current.size > 100) {
+        for (const [k, exp] of recentPushKeysRef.current.entries()) {
+          if (exp <= now) recentPushKeysRef.current.delete(k);
+        }
+      }
+      const prevAlertAt = recentPushKeysRef.current.get(dedupKey);
+      const isDuplicateAlert = Boolean(prevAlertAt && prevAlertAt > now);
+      if (!isDuplicateAlert) {
+        recentPushKeysRef.current.set(dedupKey, now + 60_000);
+        if (options.showToast) {
+          showInAppOrderToast(notif);
+        }
+        if (options.triggerBrowserPopup) {
+          void triggerBrowserOrderNotification(notif, lang);
+        }
+      }
+
       if (currentUser) {
         void fetchUserData(currentUser);
       }
+    };
+
+    const unsubNative = installAndroidNativeTokenListener(() => userRef.current);
+    const unsubForeground = subscribeToForegroundFcmMessages((payload) => {
+      upsertIncomingPushNotification(payload, {
+        showToast: true,
+        triggerBrowserPopup: true,
+      });
     });
 
     const handleSwMessage = (event: MessageEvent) => {
       const data = event?.data;
-      if (!data || data.type !== 'FCM_NOTIFICATION_CLICK') return;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'FCM_PUSH_RECEIVED' && data.payload) {
+        upsertIncomingPushNotification(data.payload, {
+          showToast: true,
+          triggerBrowserPopup: false,
+        });
+        return;
+      }
+      if (data.type !== 'FCM_NOTIFICATION_CLICK') return;
       const currentUser = userRef.current;
+      if (data.title || data.body || data.bookingId || data.orderId) {
+        upsertIncomingPushNotification(
+          {
+            title: data.title,
+            body: data.body,
+            eventType: data.eventType,
+            orderId: data.orderId,
+            bookingId: data.bookingId,
+            receiptNo: data.receiptNo,
+          },
+          {
+            showToast: false,
+            triggerBrowserPopup: false,
+          }
+        );
+      }
       if (typeof data.url === 'string' && data.url.includes('tab=dashboard') && currentUser?.role === 'employee') {
         setActiveTab('dashboard');
       } else if (currentUser) {
@@ -1254,10 +1455,11 @@ export default function App() {
           onOpenOrderDetails={(orderId) => {
             setShowNotificationsModal(false);
             const matched = orders.find((o) => o.id === orderId);
+            const matchedBooking = bookings.find((b) => b.id === orderId);
             if (
-              matched &&
               user &&
-              (matched.shopkeeperId === user.id || matched.deliveryPartnerId === user.id)
+              ((matched && (matched.shopkeeperId === user.id || matched.deliveryPartnerId === user.id)) ||
+                (matchedBooking && matchedBooking.providerId === user.id))
             ) {
               setActiveTab('dashboard');
             } else {
