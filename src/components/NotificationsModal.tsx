@@ -18,12 +18,10 @@ import { isIndicLanguage } from '../utils/i18n';
 import { getNotificationPermissionState } from '../utils/orderNotifications';
 import {
   enablePushNotificationsWithStatus,
-  getOpenInChromeUrl,
   inspectPushDiagnostics,
   isStandaloneLaunch,
   syncUserFcmTokenWithStatus,
   type PushEnableResult,
-  type PushEnvironmentDiagnostics,
 } from '../services/fcmService';
 
 interface NotificationsModalProps {
@@ -37,6 +35,7 @@ interface NotificationsModalProps {
   onOpenOrderDetails?: (orderId: string) => void;
   onPermissionChanged?: (permission: NotificationPermission | 'unsupported') => void;
   initialPushResult?: PushEnableResult | null;
+  fullPage?: boolean;
 }
 
 function formatNotificationTime(iso: string, isHi: boolean): string {
@@ -65,18 +64,21 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onOpenOrderDetails,
   onPermissionChanged,
   initialPushResult = null,
+  fullPage = false,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [isStandalone] = useState<boolean>(() => isStandaloneLaunch());
+  const [hasNativePushBridge] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as Record<string, unknown>).DafaiBazaarPush)
+  );
+  const hideWebPushWarnings = hasNativePushBridge || isStandalone;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     initialPushResult?.permission || getNotificationPermissionState()
   );
   const [enabling, setEnabling] = useState(false);
-  const [checkingDiagnostics, setCheckingDiagnostics] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<PushEnvironmentDiagnostics | null>(
-    initialPushResult?.diagnostics || null
-  );
   const [pushDiagnostic, setPushDiagnostic] = useState<PushEnableResult | null>(
     initialPushResult
   );
@@ -115,17 +117,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   useEffect(() => {
     if (!isStandalone) return;
     let active = true;
-    setCheckingDiagnostics(true);
-    void inspectPushDiagnostics({ registerIfStandalone: true })
-      .then((diag) => {
-        if (!active) return;
-        setDiagnostics(diag);
-        setPermission(diag.permission);
-        onPermissionChangedRef.current?.(diag.permission);
-      })
-      .finally(() => {
-        if (active) setCheckingDiagnostics(false);
-      });
+    void inspectPushDiagnostics({ registerIfStandalone: true }).then((diag) => {
+      if (!active) return;
+      setPermission(diag.permission);
+      onPermissionChangedRef.current?.(diag.permission);
+    });
     return () => {
       active = false;
     };
@@ -138,7 +134,6 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     try {
       if (isStandalone) {
         const diag = await inspectPushDiagnostics({ registerIfStandalone: true });
-        setDiagnostics(diag);
         if (diag.permission === 'granted' || diag.permission === 'default') {
           setPermission(diag.permission);
           onPermissionChanged?.(diag.permission);
@@ -153,53 +148,29 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           : await enablePushNotificationsWithStatus(user);
       setPermission(res.permission);
       setPushDiagnostic(res);
-      if (res.diagnostics) {
-        setDiagnostics(res.diagnostics);
-      }
       onPermissionChanged?.(res.permission);
       if (res.permission === 'granted' && res.tokenSaved) {
         setStatusMessage({
           tone: 'success',
           text: isHi
-            ? `नोटिफ़िकेशन चालू हैं और डिवाइस सेव हो गया है${res.firestorePath ? ` (${res.firestorePath})` : ''}।`
-            : `Notifications are enabled and saved${res.firestorePath ? ` (${res.firestorePath})` : ''}.`,
+            ? 'नोटिफ़िकेशन चालू हैं और आपका डिवाइस सुरक्षित रूप से सेव हो गया है।'
+            : 'Notifications are enabled and your device is saved securely.',
         });
-      } else if (res.errorHi || res.errorEn) {
+      } else if (!hideWebPushWarnings && (res.errorHi || res.errorEn)) {
         setStatusMessage({
           tone:
             res.permission === 'denied' || res.reason === 'firestore_write_failed'
               ? 'error'
               : 'info',
-          text: isHi ? res.errorHi || res.errorEn || '' : res.errorEn || res.errorHi || '',
+          text: (isHi ? res.errorHi || res.errorEn || '' : res.errorEn || res.errorHi || '')
+            .replace(/\s*या\s*Chrome में खोलें/gi, '')
+            .replace(/\s*or\s*open in Chrome/gi, ''),
         });
       }
     } finally {
       setEnabling(false);
     }
   };
-
-  const handleRetryStandaloneCheck = async () => {
-    setCheckingDiagnostics(true);
-    try {
-      const diag = await inspectPushDiagnostics({ registerIfStandalone: true });
-      setDiagnostics(diag);
-      setPermission(diag.permission);
-      onPermissionChanged?.(diag.permission);
-      if (diag.permission === 'granted' && user) {
-        await handleEnableBrowserAlerts();
-      }
-    } finally {
-      setCheckingDiagnostics(false);
-    }
-  };
-
-  const chromeUrl = getOpenInChromeUrl();
-  const isStandalonePushBlockedOrUnsupported =
-    isStandalone &&
-    (permission === 'denied' ||
-      permission === 'unsupported' ||
-      pushDiagnostic?.reason === 'not_supported' ||
-      pushDiagnostic?.reason === 'sw_unavailable');
 
   const handleToggleItem = (item: OrderNotification) => {
     if (!item.read) {
@@ -210,11 +181,19 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
-      onClick={onClose}
+      className={
+        fullPage
+          ? 'min-h-screen w-full bg-slate-50 flex flex-col'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto'
+      }
+      onClick={fullPage ? undefined : onClose}
     >
       <div
-        className="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col"
+        className={
+          fullPage
+            ? 'w-full max-w-2xl mx-auto flex-1 bg-white sm:my-4 sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm overflow-hidden flex flex-col'
+            : 'w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden my-auto max-h-[90vh] flex flex-col'
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -292,23 +271,21 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 )}
               </div>
             ) : permission === 'denied' ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-900">
-                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>
-                  {isHi
-                    ? 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स से Allow करें'
-                    : 'Notifications blocked — allow in browser site settings'}
+              hideWebPushWarnings ? null : (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-900">
+                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    {isHi
+                      ? 'ब्राउज़र में नोटिफ़िकेशन ब्लॉक हैं — साइट सेटिंग्स से Allow करें'
+                      : 'Notifications blocked — allow in browser site settings'}
+                  </span>
                 </span>
-              </span>
-            ) : (
+              )
+            ) : hideWebPushWarnings ? null : (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                 <AlertCircle className="w-4 h-4 text-slate-500 shrink-0" />
                 <span>
-                  {isStandalone
-                    ? isHi
-                      ? 'Standalone ऐप में Push उपलब्ध नहीं या जांच अधूरी है — दोबारा जांचें या Chrome में खोलें'
-                      : 'Push unavailable in standalone mode — retry or open in Chrome'
-                    : isHi
+                  {isHi
                     ? 'यह ब्राउज़र Push Notification सपोर्ट नहीं करता'
                     : 'Push notifications are not supported in this browser'}
                 </span>
@@ -327,63 +304,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             )}
           </div>
 
-          {/* Standalone Mode Diagnostics (isStandalone, swReady, permission) + Retry / Open in Chrome */}
-          {isStandalone && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80 text-[11px]">
-              <div className="font-mono text-slate-600 break-all">
-                isStandalone: <span className="font-bold text-slate-900">true</span> | swReady:{' '}
-                <span
-                  className={`font-bold ${
-                    diagnostics?.swReady ? 'text-emerald-700' : 'text-amber-700'
-                  }`}
-                >
-                  {checkingDiagnostics ? 'checking...' : diagnostics?.swReady ? 'true' : 'false'}
-                </span>{' '}
-                | permission:{' '}
-                <span className="font-bold text-slate-900">
-                  {diagnostics?.permission || permission}
-                </span>
-                {diagnostics?.swScriptUrl ? (
-                  <>
-                    {' '}
-                    | sw:{' '}
-                    <span className="text-slate-700">
-                      {diagnostics.swScriptUrl.split('/').pop()}
-                    </span>
-                  </>
-                ) : null}
-              </div>
-
-              {isStandalonePushBlockedOrUnsupported && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={checkingDiagnostics || enabling}
-                    onClick={handleRetryStandaloneCheck}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white border border-slate-300 hover:border-emerald-700 disabled:opacity-60 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw
-                      className={`w-3 h-3 shrink-0 ${
-                        checkingDiagnostics || enabling ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>{isHi ? 'दोबारा जांचें / Retry' : 'Retry Check'}</span>
-                  </button>
-                  <a
-                    href={chromeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[30px] px-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                    <span>{isHi ? 'Chrome में खोलें' : 'Open in Chrome'}</span>
-                  </a>
-                </div>
-              )}
-            </div>
-          )}
-
-          {statusMessage && (
+          {statusMessage && (!hideWebPushWarnings || statusMessage.tone === 'success') && (
             <div
               role="status"
               className={`px-3 py-2 rounded-lg text-xs font-medium border space-y-1 ${
@@ -394,8 +315,13 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   : 'bg-amber-50 border-amber-200 text-amber-900'
               }`}
             >
-              <div className="break-words">{statusMessage.text}</div>
-              {pushDiagnostic &&
+              <div className="break-words">
+                {statusMessage.text
+                  .replace(/\s*या\s*Chrome में खोलें/gi, '')
+                  .replace(/\s*or\s*open in Chrome/gi, '')}
+              </div>
+              {!hideWebPushWarnings &&
+                pushDiagnostic &&
                 !pushDiagnostic.tokenSaved &&
                 (pushDiagnostic.errorCode || pushDiagnostic.firestorePath) && (
                   <div className="pt-1 border-t border-current/15 font-mono text-[11px] leading-snug break-all opacity-90">

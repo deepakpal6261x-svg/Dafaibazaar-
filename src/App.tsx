@@ -140,6 +140,14 @@ export default function App() {
     loadAllOrderNotifications()
   );
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [isNotificationsOnlyView, setIsNotificationsOnlyView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'notifications';
+    } catch {
+      return false;
+    }
+  });
   const [lastPushResult, setLastPushResult] = useState<PushEnableResult | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -1021,6 +1029,57 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
         {t(lang, 'loadingApp')}
+      </div>
+    );
+  }
+
+  if (isNotificationsOnlyView) {
+    return (
+      <div
+        dir={getLanguageMeta(lang).dir || 'ltr'}
+        className="min-h-screen bg-slate-50 text-slate-900"
+      >
+        <NotificationsModal
+          fullPage
+          lang={lang}
+          user={user}
+          notifications={visibleNotifications}
+          orders={orders}
+          onClose={() => {
+            setIsNotificationsOnlyView(false);
+            setShowNotificationsModal(false);
+            setLastPushResult(null);
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('view');
+              window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            }
+          }}
+          onMarkRead={handleMarkNotificationRead}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+          onOpenOrderDetails={(orderId) => {
+            setIsNotificationsOnlyView(false);
+            setShowNotificationsModal(false);
+            if (typeof window !== 'undefined') {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('view');
+              window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+            }
+            const matched = orders.find((o) => o.id === orderId);
+            const matchedBooking = bookings.find((b) => b.id === orderId);
+            if (
+              user &&
+              ((matched && (matched.shopkeeperId === user.id || matched.deliveryPartnerId === user.id)) ||
+                (matchedBooking && matchedBooking.providerId === user.id))
+            ) {
+              setActiveTab('dashboard');
+            } else {
+              setActiveTab('orders');
+            }
+          }}
+          onPermissionChanged={(perm) => setNotificationPermission(perm)}
+          initialPushResult={lastPushResult}
+        />
       </div>
     );
   }
