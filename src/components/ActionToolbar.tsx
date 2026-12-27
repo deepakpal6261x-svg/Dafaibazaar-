@@ -115,8 +115,8 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
   };
 
   return (
-    <section className="bg-slate-50 border-b border-slate-200">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+    <section className="sticky top-14 z-20 bg-slate-50 border-b border-slate-200 transform-gpu">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 space-y-2">
         {/* Clean Focused Search Bar + Voice Mic + Fast 1-2s Speaker + Free Location */}
         <form
           onSubmit={(e) => {
@@ -125,10 +125,10 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
             searchInputRef.current?.blur();
             onSubmitSearch(submitted);
           }}
-          className="flex flex-col sm:flex-row items-stretch gap-2"
+          className="flex flex-row items-center gap-2 h-11"
         >
-          <div className="relative flex-1 flex items-center">
-            <Search className="w-5 h-5 text-slate-400 absolute left-3.5 pointer-events-none" />
+          <div className="relative flex-1 min-w-0 flex items-center h-11">
+            <Search className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 absolute left-3 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="search"
@@ -147,58 +147,59 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
                 }
               }}
               placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full min-h-[48px] pl-11 pr-10 py-2.5 rounded-xl bg-white border border-slate-300 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 text-base text-slate-900 placeholder:text-slate-400 appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+              className="w-full h-11 pl-9 sm:pl-11 pr-9 rounded-xl bg-white border border-slate-300 focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 appearance-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onChangeSearch('')}
                 aria-label={isHi ? 'साफ करें' : 'Clear'}
-                className="absolute right-2 min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute right-1 h-9 w-9 flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 h-11">
             {!isNativeApp && (
               <button
                 type="button"
                 onClick={isSpeaking ? onStopSpeaking : onSpeakSummary}
-                className={`min-h-[48px] px-3.5 py-2.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none ${
+                aria-label={isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}
+                className={`h-11 px-3 sm:px-3.5 rounded-xl font-semibold text-sm inline-flex items-center justify-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isSpeaking
                     ? 'bg-emerald-800 text-white border-emerald-800'
                     : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-700'
                 }`}
               >
                 {isSpeaking ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
-                <span>{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
+                <span className="hidden sm:inline">{isSpeaking ? t(lang, 'stopSpeaking') : t(lang, 'listen')}</span>
               </button>
             )}
 
             <button
               type="submit"
-              className="min-h-[48px] px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer whitespace-nowrap"
+              className="h-11 px-3.5 sm:px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer whitespace-nowrap shrink-0"
             >
               {t(lang, 'searchBtn')}
             </button>
           </div>
         </form>
 
-        {/* Quiet Location + Favorites / Like List Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Quiet Location + Favorites / Like List Row — locked single-line height */}
+        <div className="flex items-center justify-between gap-2 text-xs h-8">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap min-w-0 h-8">
             <button
               type="button"
               onClick={() => {
                 setPincodeDraft(selectedPincode);
                 setShowLocationModal(true);
               }}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-              <span className="truncate max-w-[200px]">
+              <span className="truncate max-w-[160px] sm:max-w-[200px]">
                 {selectedDistrict || t(lang, 'allIndia')}
                 {selectedPincode ? ` · ${selectedPincode}` : ''}
               </span>
@@ -207,7 +208,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenFavorites}
-              className={`min-h-[36px] px-3 py-1 rounded-lg border font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-2.5 sm:px-3 rounded-lg border font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 favoritesCount > 0
                   ? 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100'
                   : 'bg-white border-slate-200 text-slate-700 hover:border-rose-400 hover:text-rose-700'
@@ -229,7 +230,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
                 type="button"
                 disabled={enablingNotifications}
                 onClick={onEnableNotifications}
-                className="min-h-[36px] px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 border border-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                className="h-8 px-2.5 sm:px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 border border-emerald-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <BellRing className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -245,7 +246,7 @@ export const ActionToolbar: React.FC<ActionToolbarProps> = ({
             )}
           </div>
 
-          <span className="text-slate-500 hidden sm:inline">
+          <span className="text-slate-500 hidden sm:inline whitespace-nowrap shrink-0">
             {isHi ? 'दुकान, सामान या सेवा खोजें' : 'Search shops, items or services'}
           </span>
         </div>

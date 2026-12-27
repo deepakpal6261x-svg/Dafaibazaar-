@@ -83,13 +83,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <>
       {/* Clean Inside App Header: Brand — होम स्क्रीन / सेवा / वाहन / ऑर्डर / Account — भाषा (NO Register button!) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 transform-gpu">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-full flex items-center justify-between gap-2 sm:gap-4">
           {/* Brand Wordmark */}
           <button
             type="button"
             onClick={() => onSelectTab('market')}
-            className="text-lg sm:text-xl font-bold tracking-tight text-emerald-800 whitespace-nowrap shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-700 rounded"
+            className="text-lg sm:text-xl font-bold tracking-tight text-emerald-800 whitespace-nowrap shrink-0 h-10 inline-flex items-center cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-700 rounded"
           >
             {t(lang, 'brandShort')}
           </button>
@@ -134,7 +134,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ? 'नोटिफ़िकेशन'
                     : 'Notifications'
                 }
-                className="relative min-h-[40px] min-w-[40px] rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 hover:text-emerald-800 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                className="relative h-10 w-10 rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 hover:text-emerald-800 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
                 <Bell className="w-4 h-4 shrink-0" />
                 {unreadNotificationCount > 0 ? (
@@ -151,7 +151,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <a
                 href={APK_DOWNLOAD_LINK}
                 download="dafaibazaar-release.apk"
-                className="min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-10 px-2.5 sm:px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-4 h-4 shrink-0" />
                 <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
@@ -161,7 +161,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => setShowLangModal(true)}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-2.5 sm:px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Globe className="w-4 h-4 shrink-0" />
               <span>
@@ -175,9 +175,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Mobile Fixed Thumb-Zone Bottom Tab Bar: होम स्क्रीन | सेवा | वाहन | ऑर्डर | Account */}
       <nav
         aria-label={isHi ? 'मोबाइल नेविगेशन' : 'Mobile navigation'}
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-2px_10px_rgba(15,23,42,0.06)] transform-gpu"
       >
-        <div className="grid grid-cols-5 h-15 items-center">
+        <div className="grid grid-cols-5 h-[60px] items-stretch">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -185,12 +185,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer px-0.5 ${
+                className={`h-full flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer px-0.5 min-w-0 ${
                   active ? 'text-emerald-700 font-bold' : 'text-slate-500 font-medium'
                 }`}
               >
                 {item.icon}
-                <span className="text-[11px] leading-tight whitespace-nowrap truncate max-w-[70px]">
+                <span className="text-[11px] leading-tight whitespace-nowrap truncate max-w-full">
                   {item.label}
                 </span>
               </button>

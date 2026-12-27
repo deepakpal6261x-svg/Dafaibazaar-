@@ -1137,7 +1137,7 @@ export default function App() {
   return (
     <div
       dir={getLanguageMeta(lang).dir || 'ltr'}
-      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 pb-16 md:pb-0"
+      className="min-h-screen flex flex-col bg-slate-50 text-slate-900 overflow-x-clip pb-[calc(60px+env(safe-area-inset-bottom,0px))] md:pb-0"
     >
       <TopBar
         lang={lang}
@@ -1395,8 +1395,8 @@ export default function App() {
       </main>
 
       {/* Quiet, clean Footer (NO Register buttons!) */}
-      <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer className="border-t border-slate-200 bg-white mt-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs text-slate-500">
           <div>
             <span className="font-bold text-slate-800">{t(lang, 'brandShort')}</span> —{' '}
             {t(lang, 'tagline')} ·{' '}

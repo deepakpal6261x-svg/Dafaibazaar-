@@ -1867,8 +1867,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   if (selectedCategory && openedCategoryVisualSubs && !selectedShopSubMeta) {
     const isBho = lang === 'bho';
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-4 sm:space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="space-y-2">
             <button
               type="button"
@@ -1909,7 +1909,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         </div>
 
-        <section className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <section className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
           {openedCategoryVisualSubs.map((sub) => {
             const subLabel = isBho ? sub.labelBho : isHi ? sub.labelHi : sub.labelEn;
             const subShopCount = allCategoryShops.filter((s) => {
@@ -1927,10 +1927,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   setShowCategoryMap(false);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                className="group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
               >
                 {/* 100% Text-Free Authentic Indian Photo Frame */}
-                <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                <div className="aspect-4/3 w-full shrink-0 overflow-hidden bg-slate-100 border-b border-slate-100">
                   {sub.photo && !failedImgIds[imgKey] ? (
                     <img
                       src={sub.photo}
@@ -1948,11 +1948,11 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
 
                 {/* Clear Hindi Name Strictly BELOW the Photo Frame */}
-                <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
                     {subLabel}
                   </h2>
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <div className="pt-1.5 mt-auto border-t border-slate-100 flex items-center justify-between text-[11px] sm:text-xs text-slate-500">
                     <span>
                       {subShopCount > 0
                         ? isHi
@@ -1979,7 +1979,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 ? `इस श्रेणी की दुकानें (${allCategoryShops.length})`
                 : `Shops in This Category (${allCategoryShops.length})`}
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
               {allCategoryShops.map((shop) => (
                 <CircularShopIconCard
                   key={shop.id}
@@ -2302,7 +2302,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         ) : (
           /* Unified Circular Shop Icons Grid — identical to Home Screen */
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
             {categoryShops.map((shop) => (
               <CircularShopIconCard
                 key={shop.id}
@@ -2405,7 +2405,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
                   {section.items.map(({ account, serialNumber, fallbackPhoto }) => (
                     <CircularShopIconCard
                       key={account.id}
@@ -2430,7 +2430,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   // --- VIEW A: MAIN MARKETPLACE HOME (DIRECTLY CATEGORIES & OPTIONS — ZERO BANNERS / PROMO POSTERS) ---
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-10">
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-4 sm:space-y-5">
 
       {/* Back Button when user is viewing Search Results */}
       {searchQuery.trim() && onClearSearch && (
@@ -2577,7 +2577,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 : `Matching Shops & Services for "${searchQuery}" (${matchedSearchAccounts.length})`}
             </h2>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
             {matchedSearchAccounts.map((acc) => (
               <CircularShopIconCard
                 key={acc.id}
@@ -2611,13 +2611,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
       {/* Home Screen Categories, Shops, Services & Vehicles in Strict 1-to-6 Order */}
       {(!searchQuery.trim() || orderedHomeCards.length > 0) && (
-      <section id="dukan-categories-section" className="space-y-5">
+      <section id="dukan-categories-section" className="space-y-3 sm:space-y-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">{t(lang, 'browseCategories')}</h2>
-          <p className="text-sm text-slate-600 mt-1">{t(lang, 'browseCategoriesSub')}</p>
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900">{t(lang, 'browseCategories')}</h2>
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">{t(lang, 'browseCategoriesSub')}</p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
           {/* Village Live Services Category Card — shows exact live count & ordered live-only directory */}
           {!searchQuery.trim() && (
             <button
@@ -2626,9 +2626,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 setShowAllVillageLiveView(true);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="group rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
+              className="group h-full rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
             >
-              <div className="aspect-4/3 w-full overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-100/70 border-b border-emerald-100 p-3 flex flex-col items-center justify-center gap-2.5">
+              <div className="aspect-4/3 w-full shrink-0 overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-100/70 border-b border-emerald-100 p-2.5 sm:p-3 flex flex-col items-center justify-center gap-2">
                 {villageLiveDirectory.previewAccounts.length > 0 ? (
                   <div className="flex items-center justify-center -space-x-2">
                     {villageLiveDirectory.previewAccounts.map(({ account, fallbackPhoto }) => {
@@ -2676,14 +2676,14 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+              <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-emerald-950 group-hover:text-emerald-800 transition-colors leading-snug">
+                  <h3 className="text-sm sm:text-base font-bold text-emerald-950 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
                     {isHi
                       ? 'आपके गाँव के सभी जुड़े सेवा लाइव हैं'
                       : 'All Joined Village Services Are Live'}
                   </h3>
-                  <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                  <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                     {isHi
                       ? `कुल लाइव दुकानें/सेवाएं: ${villageLiveDirectory.totalLiveCount}`
                       : `Total live shops/services: ${villageLiveDirectory.totalLiveCount}`}
@@ -2694,7 +2694,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       : `Shops: ${villageLiveDirectory.liveShopsCount} · Services/Vehicles: ${villageLiveDirectory.liveServicesVehiclesCount} · View joined live in order`}
                   </p>
                 </div>
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                <div className="pt-1.5 mt-auto border-t border-slate-100 flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500">
                   <span className="font-mono tabular-nums">
                     {isHi
                       ? `${villageLiveDirectory.sections.length} श्रेणियाँ लाइव`
@@ -2721,10 +2721,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   key={`shop_${cat.id}`}
                   type="button"
                   onClick={() => onSelectCategory(cat.id)}
-                  className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                  className="group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
                 >
                   {/* Real, Unobstructed, 100% TEXT-FREE Product Photograph Frame */}
-                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  <div className="aspect-4/3 w-full shrink-0 overflow-hidden bg-slate-100 border-b border-slate-100">
                     {cat.sampleImage && !failedImgIds[cat.id] ? (
                       <img
                         src={cat.sampleImage}
@@ -2744,12 +2744,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </div>
 
                   {/* Category Text Strictly BELOW the Picture Frame */}
-                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                  <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
                     <div>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
                         {isHi ? cat.nameHi : cat.nameEn}
                       </h3>
-                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                         {isHi
                           ? `इस श्रेणी में रजिस्टर्ड दुकानें: ${registeredShopCount}`
                           : `Registered shops: ${registeredShopCount}`}
@@ -2758,7 +2758,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         {isHi ? cat.sampleDescriptionHi : cat.sampleDescriptionEn}
                       </p>
                     </div>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <div className="pt-1.5 mt-auto border-t border-slate-100 flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500">
                       <span>
                         {registeredShopCount > 0
                           ? isHi
@@ -2788,9 +2788,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   key={`svc_${role.id}`}
                   type="button"
                   onClick={() => onOpenHomeServiceCategory(role.id)}
-                  className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                  className="group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
                 >
-                  <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  <div className="aspect-4/3 w-full shrink-0 overflow-hidden bg-slate-100 border-b border-slate-100">
                     {photoUrl && !failedImgIds[imgKey] ? (
                       <img
                         src={photoUrl}
@@ -2809,12 +2809,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       />
                     )}
                   </div>
-                  <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                  <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
                     <div>
-                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
                         {isHi ? role.labelHi : role.labelEn}
                       </h3>
-                      <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                      <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                         {isHi
                           ? `जुड़े सेवा प्रदाता: ${registeredCount}`
                           : `Registered providers: ${registeredCount}`}
@@ -2823,7 +2823,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         {isHi ? role.shortDescHi : role.shortDescEn}
                       </p>
                     </div>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                    <div className="pt-1.5 mt-auto border-t border-slate-100 flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500">
                       <span>
                         {registeredCount > 0
                           ? isHi
@@ -2851,9 +2851,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 key={`veh_${vc.id}`}
                 type="button"
                 onClick={() => onOpenHomeVehicleTarget(vc.groupId, vc.subId)}
-                className="group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
+                className="group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 cursor-pointer"
               >
-                <div className="aspect-4/3 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                <div className="aspect-4/3 w-full shrink-0 overflow-hidden bg-slate-100 border-b border-slate-100">
                   {!failedImgIds[vc.id] ? (
                     <img
                       src={vc.photo}
@@ -2872,12 +2872,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     />
                   )}
                 </div>
-                <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-2">
+                <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
                   <div>
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-800 transition-colors leading-snug line-clamp-2">
                       {isHi ? vc.labelHi : vc.labelEn}
                     </h3>
-                    <div className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
+                    <div className="mt-1 inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-[11px] sm:text-xs font-bold text-emerald-900 font-mono tabular-nums">
                       {isHi
                         ? `जुड़े वाहन: ${registeredCount}`
                         : `Registered vehicles: ${registeredCount}`}
@@ -2886,7 +2886,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                       {isHi ? vc.descHi : vc.descEn}
                     </p>
                   </div>
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <div className="pt-1.5 mt-auto border-t border-slate-100 flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500">
                     <span>
                       {registeredCount > 0
                         ? isHi
