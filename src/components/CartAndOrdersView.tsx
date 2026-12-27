@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -39,6 +39,7 @@ import { ContactActionButtons } from './ContactActionButtons';
 import { isValidUtr12, normalizeUtrValue, UpiAppSelector } from './UpiAppSelector';
 import { useIsNativeOrStandaloneApp } from '../utils/platform';
 import { sortLatestFirst } from '../utils/sortByLatest';
+import type { PendingOrderIntent } from '../utils/pendingIntent';
 import type {
   CartItem,
   Complaint,
@@ -64,6 +65,9 @@ interface CartAndOrdersViewProps {
   complaints: Complaint[];
   onRefreshData: () => void;
   onOpenAuth: () => void;
+  onRequireAuthForIntent?: (intent: PendingOrderIntent) => void;
+  restoredCartIntent?: Extract<PendingOrderIntent, { type: 'cart_checkout' }> | null;
+  onConsumeRestoredCartIntent?: () => void;
   onSpeak: (text: string) => void;
   paymentGatewayConfigured: boolean;
   onBackToHome?: () => void;
@@ -84,6 +88,9 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   complaints,
   onRefreshData,
   onOpenAuth,
+  onRequireAuthForIntent,
+  restoredCartIntent = null,
+  onConsumeRestoredCartIntent,
   onSpeak,
   paymentGatewayConfigured: _paymentGatewayConfigured,
   onBackToHome,
@@ -103,6 +110,21 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
   const [placingOrder, setPlacingOrder] = useState(false);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user || !restoredCartIntent) return;
+    setSubTab('cart');
+    setDeliveryMethod(restoredCartIntent.deliveryMethod);
+    setPaymentMethod(restoredCartIntent.paymentMethod);
+    setUpiReference(restoredCartIntent.upiReference || '');
+    setOrderError(null);
+    setOrderMessage(
+      isHi
+        ? 'लॉगिन सफल! आपका सहेजा हुआ ऑर्डर/कार्ट तैयार है — अब ऑर्डर कन्फर्म करें।'
+        : 'Login successful! Your saved cart/order intent is ready — confirm your order below.'
+    );
+    onConsumeRestoredCartIntent?.();
+  }, [user, restoredCartIntent, isHi, onConsumeRestoredCartIntent]);
 
   // Fast lookup map for shopkeepers & service/vehicle providers (zero extra Firestore calls)
   const shopOrProviderById = useMemo(() => {
@@ -237,7 +259,18 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
 
   const handlePlaceOrder = async () => {
     if (!user) {
-      onOpenAuth();
+      const intent: PendingOrderIntent = {
+        type: 'cart_checkout',
+        deliveryMethod,
+        paymentMethod,
+        upiReference,
+        createdAt: Date.now(),
+      };
+      if (onRequireAuthForIntent) {
+        onRequireAuthForIntent(intent);
+      } else {
+        onOpenAuth();
+      }
       return;
     }
     setOrderError(null);
@@ -700,6 +733,14 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
             {orderError && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 font-medium">
                 {orderError}
+              </div>
+            )}
+
+            {!user && cart.length > 0 && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
+                {isHi
+                  ? 'लॉगिन के बाद आपका कार्ट और चुना हुआ डिलीवरी/भुगतान विकल्प यहीं वापस मिल जाएगा।'
+                  : 'Your cart and checkout choices are saved and will resume right here after login.'}
               </div>
             )}
 

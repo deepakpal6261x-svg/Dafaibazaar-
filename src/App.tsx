@@ -11,7 +11,6 @@ import { MasterAdminPanel } from './components/MasterAdminPanel';
 import { NotificationsModal } from './components/NotificationsModal';
 import { ServicesAndVehiclesView } from './components/ServicesAndVehiclesView';
 import { TopBar, type ActiveTab } from './components/TopBar';
-import { WelcomeGate } from './components/WelcomeGate';
 import { type VehicleMainGroupId } from './data/constants';
 import { useVoice } from './hooks/useVoice';
 import { apiRequest, clearPersistedClientSession, setInMemoryToken } from './utils/api';
@@ -21,6 +20,14 @@ import { DEFAULT_INDIA_CENTER, resolveAddressPoint, type GeoPoint } from './util
 import { BACK_PRIORITY, useBackHandler } from './utils/backNavigation';
 import { getLanguageMeta, isIndicLanguage, t } from './utils/i18n';
 import { sortLatestFirst } from './utils/sortByLatest';
+import {
+  clearPendingOrderIntent,
+  loadPendingOrderIntent,
+  loadSavedCart,
+  saveCartToStorage,
+  savePendingOrderIntent,
+  type PendingOrderIntent,
+} from './utils/pendingIntent';
 import {
   buildForegroundPushNotification,
   buildOrderNotification,
@@ -127,8 +134,16 @@ export default function App() {
   const [subscriptionPayee, setSubscriptionPayee] = useState<SubscriptionPayeeInfo | null>(null);
   const [paymentGatewayConfigured, setPaymentGatewayConfigured] = useState(false);
 
-  // Shopping Cart
-  const [cart, setCart] = useState<CartItem[]>([]);
+  // Shopping Cart (persisted so guest items survive login and reload)
+  const [cart, setCart] = useState<CartItem[]>(() => loadSavedCart());
+  const [pendingIntent, setPendingIntent] = useState<PendingOrderIntent | null>(() =>
+    loadPendingOrderIntent()
+  );
+  const [restoredIntent, setRestoredIntent] = useState<PendingOrderIntent | null>(null);
+
+  useEffect(() => {
+    saveCartToStorage(cart);
+  }, [cart]);
 
   // Favorites / Like List (for BOTH Shops & Products)
   const [favoriteShopIds, setFavoriteShopIds] = useState<string[]>([]);
@@ -178,7 +193,15 @@ export default function App() {
     () => setShowNotificationsModal(false),
     BACK_PRIORITY.MODAL + 2
   );
-  useBackHandler(authOpen, () => setAuthOpen(false), BACK_PRIORITY.MODAL + 1);
+  useBackHandler(
+    authOpen,
+    () => {
+      setAuthOpen(false);
+      setPendingIntent(null);
+      clearPendingOrderIntent();
+    },
+    BACK_PRIORITY.MODAL + 1
+  );
   useBackHandler(
     activeTab !== 'market',
     () => {
@@ -893,7 +916,7 @@ export default function App() {
     fetchUserData(user);
   }, [fetchBootstrap, fetchCatalog, fetchUserData, user]);
 
-  // Inside-app login trigger: strictly login-only so Register NEVER reappears inside the app!
+  // Inside-app login trigger (Account or prompt)
   const handleOpenInsideLogin = () => {
     setAuthInitialMode('login');
     setAuthInitialRole('customer');
@@ -901,15 +924,27 @@ export default function App() {
     setAuthOpen(true);
   };
 
-  // Opening-screen 1: "पहले से अकाउंट है" -> Login modal
-  const handleGateExistingAccount = () => {
+  // Guest attempted an order/booking/token action: save intent, open login, and restore after sign-in
+  const handleRequireAuthForIntent = useCallback((intent: PendingOrderIntent) => {
+    savePendingOrderIntent(intent);
+    setPendingIntent(intent);
     setAuthInitialMode('login');
     setAuthInitialRole('customer');
     setAuthLoginOnly(true);
     setAuthOpen(true);
-  };
+  }, []);
 
-  // Opening-screen 2: "ग्राहक का अकाउंट" -> Customer account registration
+  const handleCloseAuthModal = useCallback(() => {
+    setAuthOpen(false);
+    setPendingIntent(null);
+    clearPendingOrderIntent();
+  }, []);
+
+  const handleConsumeRestoredIntent = useCallback(() => {
+    setRestoredIntent(null);
+  }, []);
+
+  // Account-section 2: "ग्राहक का अकाउंट" -> Customer account registration
   const handleGateCustomerAccount = () => {
     setAuthInitialMode('register');
     setAuthInitialRole('customer');
@@ -917,7 +952,7 @@ export default function App() {
     setAuthOpen(true);
   };
 
-  // Opening-screen 3: "कर्मचारी का अकाउंट" -> Employee account registration (all 33 categories)
+  // Account-section 3: "दुकान / सेवा जोड़ें" -> Employee account registration
   const handleGateEmployeeAccount = () => {
     setAuthInitialMode('register');
     setAuthInitialRole('employee');
@@ -926,20 +961,38 @@ export default function App() {
   };
 
   const handleAuthSuccess = (loggedUser: UserAccount) => {
+    const savedIntent = pendingIntent ?? loadPendingOrderIntent();
+    clearPendingOrderIntent();
+    setPendingIntent(null);
+
     setUser(loggedUser);
-    setSelectedDistrict('');
-    setSearchQuery('');
-    setSelectedCategoryId(null);
     const pt = resolveAddressPoint(loggedUser.address);
     if (pt) setUserPoint(pt);
     if (loggedUser.address?.pincode) setSelectedPincode(loggedUser.address.pincode);
     setAuthOpen(false);
-    if (loggedUser.role === 'employee') {
-      setActiveTab('dashboard');
-    } else if (loggedUser.role === 'master_admin' || loggedUser.role === 'sub_admin') {
-      setActiveTab('admin');
+
+    if (savedIntent) {
+      if (savedIntent.type === 'cart_checkout') {
+        setActiveTab('orders');
+        setRestoredIntent(savedIntent);
+      } else if (savedIntent.type === 'shop_booking') {
+        setActiveTab('market');
+        setRestoredIntent(savedIntent);
+      } else if (savedIntent.type === 'service_booking' || savedIntent.type === 'token') {
+        setActiveTab(savedIntent.mode);
+        setRestoredIntent(savedIntent);
+      }
     } else {
-      setActiveTab('market');
+      setSelectedDistrict('');
+      setSearchQuery('');
+      setSelectedCategoryId(null);
+      if (loggedUser.role === 'employee') {
+        setActiveTab('dashboard');
+      } else if (loggedUser.role === 'master_admin' || loggedUser.role === 'sub_admin') {
+        setActiveTab('admin');
+      } else {
+        setActiveTab('market');
+      }
     }
     fetchBootstrap();
     fetchCatalog();
@@ -954,6 +1007,9 @@ export default function App() {
       // ignore
     }
     clearPersistedClientSession();
+    clearPendingOrderIntent();
+    setPendingIntent(null);
+    setRestoredIntent(null);
     setUser(null);
     setAuthOpen(false);
     setShowFavoritesModal(false);
@@ -997,22 +1053,6 @@ export default function App() {
     } else {
       speak(
         `Welcome to DafaiBazaar. Every village shop, every city's DafaiBazaar. Browse Home Screen, Services, Vehicles, Orders, and Account above.`
-      );
-    }
-  };
-
-  const handleSpeakWelcomeGate = () => {
-    if (lang === 'bho') {
-      speak(
-        `दफाई बाज़ार में स्वागत बा। आगे बढ़े खातिर चुनीं: ग्राहक जोड़ें, दुकान जोड़ें, भा पहले से जुड़े हैं।`
-      );
-    } else if (isIndicLanguage(lang)) {
-      speak(
-        `दफाई बाज़ार में आपका स्वागत है। आगे बढ़ने के लिए चुनें: ग्राहक जोड़ें, दुकान जोड़ें, या पहले से जुड़े हैं।`
-      );
-    } else {
-      speak(
-        `Welcome to DafaiBazaar. Choose an option to continue: Add Customer, Add Shop, or Already Joined.`
       );
     }
   };
@@ -1084,56 +1124,7 @@ export default function App() {
     );
   }
 
-  // Strict Entry Gate: NO entry inside the app without completing Registration or Login!
-  if (!user) {
-    if (activeTab === 'admin') {
-      return (
-        <div
-          dir={getLanguageMeta(lang).dir || 'ltr'}
-          className="min-h-screen flex flex-col bg-slate-50 text-slate-900"
-        >
-          <MasterAdminPanel
-            lang={lang}
-            user={null}
-            onAdminAuthenticated={handleAuthSuccess}
-            onLogout={handleLogout}
-            onGlobalRefresh={refreshAll}
-            onBack={() => setActiveTab('market')}
-          />
-        </div>
-      );
-    }
-
-    if (authOpen) {
-      return (
-        <AuthModal
-          lang={lang}
-          categories={categories}
-          initialMode={authInitialMode}
-          initialRole={authInitialRole}
-          loginOnly={authLoginOnly}
-          onClose={() => setAuthOpen(false)}
-          onSuccess={handleAuthSuccess}
-        />
-      );
-    }
-
-    return (
-      <WelcomeGate
-        lang={lang}
-        onChangeLang={setLang}
-        isSpeaking={isSpeaking}
-        onSpeakWelcome={handleSpeakWelcomeGate}
-        onStopSpeaking={stopSpeaking}
-        onClickExistingAccount={handleGateExistingAccount}
-        onClickCustomerAccount={handleGateCustomerAccount}
-        onClickEmployeeAccount={handleGateEmployeeAccount}
-        onOpenAdmin={() => setActiveTab('admin')}
-      />
-    );
-  }
-
-  // Full Inside App (ZERO Register buttons anywhere inside!)
+  // Direct Home Access: guests land immediately on Home; login/signup lives inside Account or on order/booking intent
   return (
     <div
       dir={getLanguageMeta(lang).dir || 'ltr'}
@@ -1273,6 +1264,11 @@ export default function App() {
             onConsumeDeepLink={handleConsumeDeepLink}
             onRefreshData={refreshAll}
             onOpenAuth={handleOpenInsideLogin}
+            onRequireAuthForIntent={handleRequireAuthForIntent}
+            restoredShopBookingIntent={
+              restoredIntent?.type === 'shop_booking' ? restoredIntent : null
+            }
+            onConsumeRestoredShopBookingIntent={handleConsumeRestoredIntent}
             onBookingCreated={(popupData) => {
               refreshAll();
               if (popupData) setBookingBannerData(popupData);
@@ -1301,6 +1297,13 @@ export default function App() {
             searchQuery={searchQuery}
             searchSubmitNonce={searchSubmitNonce}
             onOpenAuth={handleOpenInsideLogin}
+            onRequireAuthForIntent={handleRequireAuthForIntent}
+            restoredProviderIntent={
+              restoredIntent?.type === 'service_booking' || restoredIntent?.type === 'token'
+                ? restoredIntent
+                : null
+            }
+            onConsumeRestoredProviderIntent={handleConsumeRestoredIntent}
             onBookingCreated={(popupData) => {
               refreshAll();
               if (popupData) setBookingBannerData(popupData);
@@ -1344,6 +1347,11 @@ export default function App() {
             onRefreshData={refreshAll}
             onOrderPlaced={(newOrders) => pushNewOrdersToNotifications(newOrders, true)}
             onOpenAuth={handleOpenInsideLogin}
+            onRequireAuthForIntent={handleRequireAuthForIntent}
+            restoredCartIntent={
+              restoredIntent?.type === 'cart_checkout' ? restoredIntent : null
+            }
+            onConsumeRestoredCartIntent={handleConsumeRestoredIntent}
             onSpeak={speak}
             paymentGatewayConfigured={paymentGatewayConfigured}
             loadingOrders={userDataLoading}
@@ -1373,6 +1381,8 @@ export default function App() {
             }}
             onLogout={handleLogout}
             onOpenAuth={handleOpenInsideLogin}
+            onOpenRegisterCustomer={handleGateCustomerAccount}
+            onOpenRegisterEmployee={handleGateEmployeeAccount}
             paymentGatewayConfigured={paymentGatewayConfigured}
             loadingOrders={userDataLoading}
             onBackToHome={() => {
@@ -1443,7 +1453,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => (user ? setActiveTab('dashboard') : handleOpenInsideLogin())}
+              onClick={() => setActiveTab('dashboard')}
               className="hover:text-slate-900 cursor-pointer"
             >
               {t(lang, 'navAccount')}
@@ -1587,8 +1597,18 @@ export default function App() {
             initialMode={authInitialMode}
             initialRole={authInitialRole}
             loginOnly={authLoginOnly}
-            onClose={() => setAuthOpen(false)}
+            onClose={handleCloseAuthModal}
             onSuccess={handleAuthSuccess}
+            onSwitchToRegister={
+              authInitialMode === 'login' ? handleGateCustomerAccount : undefined
+            }
+            intentNotice={
+              pendingIntent
+                ? isIndicLanguage(lang)
+                  ? 'लॉगिन करते ही आप सीधे अपने चुने हुए ऑर्डर/बुकिंग पर वापस पहुँच जाएँगे।'
+                  : 'After login, you will return straight to your saved order/booking.'
+                : null
+            }
           />
           <button
             type="button"

@@ -82,6 +82,8 @@ interface EmployeeDashboardProps {
   onUserUpdated: (user: UserAccount) => void;
   onLogout: () => void;
   onOpenAuth: () => void;
+  onOpenRegisterCustomer?: () => void;
+  onOpenRegisterEmployee?: () => void;
   paymentGatewayConfigured: boolean;
   onBackToHome?: () => void;
   loadingOrders?: boolean;
@@ -102,6 +104,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   onUserUpdated,
   onLogout,
   onOpenAuth,
+  onOpenRegisterCustomer,
+  onOpenRegisterEmployee,
   onBackToHome,
   loadingOrders = false,
 }) => {
@@ -1001,6 +1005,33 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           >
             {isHi ? 'Account लॉगिन करें' : 'Account Login'}
           </button>
+          {(onOpenRegisterCustomer || onOpenRegisterEmployee) && (
+            <div className="pt-4 border-t border-slate-100 space-y-2.5">
+              <p className="text-xs font-medium text-slate-500">
+                {isHi ? 'पहली बार आए हैं? नया अकाउंट बनाएँ:' : 'New here? Create an account:'}
+              </p>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                {onOpenRegisterCustomer && (
+                  <button
+                    type="button"
+                    onClick={onOpenRegisterCustomer}
+                    className="min-h-[44px] px-5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-semibold text-sm cursor-pointer"
+                  >
+                    {isHi ? 'ग्राहक जोड़ें (₹0 मुफ्त)' : 'Create Customer Account'}
+                  </button>
+                )}
+                {onOpenRegisterEmployee && (
+                  <button
+                    type="button"
+                    onClick={onOpenRegisterEmployee}
+                    className="min-h-[44px] px-5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-800 font-semibold text-sm cursor-pointer"
+                  >
+                    {isHi ? 'दुकान / सेवा जोड़ें' : 'Register Shop / Service'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );

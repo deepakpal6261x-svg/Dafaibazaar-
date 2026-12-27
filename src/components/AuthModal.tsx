@@ -49,6 +49,8 @@ interface AuthModalProps {
   loginOnly?: boolean;
   onClose: () => void;
   onSuccess: (user: UserAccount) => void;
+  onSwitchToRegister?: () => void;
+  intentNotice?: string | null;
 }
 
 // 7 non-duplicate local services + single Rider + single Delivery = 9 non-shop entries (+ 24 shops = 33 exact categories!)
@@ -113,6 +115,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   loginOnly = false,
   onClose,
   onSuccess,
+  onSwitchToRegister,
+  intentNotice,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [mode, setMode] = useState<'login' | 'register'>(loginOnly ? 'login' : initialMode);
@@ -518,6 +522,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           onSubmit={handleSubmit}
           className="w-full min-h-full px-4 sm:px-8 lg:px-12 py-6 sm:py-8 space-y-5"
         >
+          {intentNotice && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 font-medium">
+              {intentNotice}
+            </div>
+          )}
+
           {mode === 'register' && (
             <>
               {/* Name */}
@@ -1213,7 +1223,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
 
           {mode === 'login' && (
-            <div className="pt-1 text-center">
+            <div className="pt-1 text-center space-y-3">
               <button
                 type="button"
                 onClick={() => setShowForgotInfo((s) => !s)}
@@ -1229,6 +1239,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       ? 'यदि आप अपना 4 अंकों का पासवर्ड भूल गए हैं, तो Master Admin के माध्यम से अपने मोबाइल नंबर पर नया 4-अंक पासवर्ड सेट करा सकते हैं।'
                       : 'If you forgot your 4-digit PIN, contact Master Admin to reset a new 4-digit PIN for your mobile number.'}
                   </p>
+                </div>
+              )}
+              {onSwitchToRegister && (
+                <div className="pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={onSwitchToRegister}
+                    className="text-sm font-semibold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
+                  >
+                    {isHi ? 'नया ग्राहक अकाउंट बनाएँ (₹0 मुफ्त)' : 'Create a New Customer Account (₹0 Free)'}
+                  </button>
                 </div>
               )}
             </div>

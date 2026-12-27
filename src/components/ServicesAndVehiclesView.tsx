@@ -77,6 +77,12 @@ interface ServicesAndVehiclesViewProps {
   searchQuery?: string;
   searchSubmitNonce?: number;
   onOpenAuth: () => void;
+  onRequireAuthForIntent?: (intent: import('../utils/pendingIntent').PendingOrderIntent) => void;
+  restoredProviderIntent?: Extract<
+    import('../utils/pendingIntent').PendingOrderIntent,
+    { type: 'service_booking' | 'token' }
+  > | null;
+  onConsumeRestoredProviderIntent?: () => void;
   onBookingCreated: (popupData?: BookingPopupData) => void;
   onSpeak: (text: string) => void;
   onBackToHome?: () => void;
@@ -341,6 +347,9 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   searchQuery = '',
   searchSubmitNonce = 0,
   onOpenAuth,
+  onRequireAuthForIntent,
+  restoredProviderIntent = null,
+  onConsumeRestoredProviderIntent,
   onBookingCreated,
   onSpeak,
   onBackToHome,
@@ -851,7 +860,18 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     overrideFee?: number | null
   ) => {
     if (!user) {
-      onOpenAuth();
+      if (onRequireAuthForIntent) {
+        onRequireAuthForIntent({
+          type: 'service_booking',
+          mode,
+          providerId: provider.id,
+          defaultSubOption,
+          overrideFee,
+          createdAt: Date.now(),
+        });
+      } else {
+        onOpenAuth();
+      }
       return;
     }
     setBookingProvider(provider);
@@ -870,6 +890,34 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     setBookingDone(null);
     setBookingError(null);
   };
+
+  useEffect(() => {
+    if (!user || !restoredProviderIntent || restoredProviderIntent.mode !== mode) return;
+    const provider = providers.find((p) => p.id === restoredProviderIntent.providerId);
+    if (!provider) return;
+    setSelectedProvider(provider);
+    if (restoredProviderIntent.type === 'service_booking') {
+      const subOpt = restoredProviderIntent.defaultSubOption;
+      setBookingProvider(provider);
+      setServiceSummary(
+        subOpt
+          ? `${provider.serviceProfile?.serviceTitle || provider.name} — ${subOpt}`
+          : provider.serviceProfile?.serviceTitle || provider.name
+      );
+      setBookingQuotedFee(
+        typeof restoredProviderIntent.overrideFee === 'number'
+          ? restoredProviderIntent.overrideFee
+          : provider.serviceProfile?.rateAmount ?? 100
+      );
+      setNotes('');
+      setBookingUtr('');
+      setBookingDone(null);
+      setBookingError(null);
+    } else if (restoredProviderIntent.type === 'token') {
+      setTokenModalTarget({ provider, kind: restoredProviderIntent.kind });
+    }
+    onConsumeRestoredProviderIntent?.();
+  }, [user, restoredProviderIntent, mode, providers, onConsumeRestoredProviderIntent]);
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1502,12 +1550,23 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     <button
                       type="button"
                       onClick={() => {
+                        const tk = getProviderTokenKind(selectedProvider);
+                        if (!tk) return;
                         if (!user) {
-                          onOpenAuth();
+                          if (onRequireAuthForIntent) {
+                            onRequireAuthForIntent({
+                              type: 'token',
+                              mode,
+                              providerId: selectedProvider.id,
+                              kind: tk,
+                              createdAt: Date.now(),
+                            });
+                          } else {
+                            onOpenAuth();
+                          }
                           return;
                         }
-                        const tk = getProviderTokenKind(selectedProvider);
-                        if (tk) setTokenModalTarget({ provider: selectedProvider, kind: tk });
+                        setTokenModalTarget({ provider: selectedProvider, kind: tk });
                       }}
                       className="min-h-[48px] px-5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
                     >

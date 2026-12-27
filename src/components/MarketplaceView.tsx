@@ -181,6 +181,9 @@ interface MarketplaceViewProps {
   onConsumeDeepLink?: () => void;
   onRefreshData?: () => void;
   onOpenAuth?: () => void;
+  onRequireAuthForIntent?: (intent: import('../utils/pendingIntent').PendingOrderIntent) => void;
+  restoredShopBookingIntent?: Extract<import('../utils/pendingIntent').PendingOrderIntent, { type: 'shop_booking' }> | null;
+  onConsumeRestoredShopBookingIntent?: () => void;
   onBookingCreated?: (popupData?: BookingPopupData) => void;
   categoryRegisteredShopCounts?: Record<string, number>;
   serviceRegisteredCounts?: Record<string, number>;
@@ -216,6 +219,9 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   onConsumeDeepLink,
   onRefreshData,
   onOpenAuth,
+  onRequireAuthForIntent,
+  restoredShopBookingIntent = null,
+  onConsumeRestoredShopBookingIntent,
   onBookingCreated,
   categoryRegisteredShopCounts = {},
   serviceRegisteredCounts = {},
@@ -327,7 +333,16 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
   const openShopBookingModal = (shop: UserAccount, item?: Product) => {
     if (!user) {
-      onOpenAuth?.();
+      if (onRequireAuthForIntent) {
+        onRequireAuthForIntent({
+          type: 'shop_booking',
+          shopId: shop.id,
+          itemId: item?.id,
+          createdAt: Date.now(),
+        });
+      } else {
+        onOpenAuth?.();
+      }
       return;
     }
     setShopBookingTarget(shop);
@@ -345,6 +360,29 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     setShopBookingUtr('');
     setShopBookingError(null);
   };
+
+  useEffect(() => {
+    if (!user || !restoredShopBookingIntent) return;
+    const shop = shops.find((s) => s.id === restoredShopBookingIntent.shopId);
+    if (!shop) return;
+    const item = restoredShopBookingIntent.itemId
+      ? [...products, ...providerProducts].find((p) => p.id === restoredShopBookingIntent.itemId)
+      : undefined;
+    setSelectedShopId(shop.id);
+    setShopBookingTarget(shop);
+    setShopBookingSummary(
+      item
+        ? `${item.name}${item.unitWeight ? ` (${item.unitWeight})` : ''}`
+        : shop.shopProfile?.shopName || shop.name
+    );
+    setShopBookingQuotedFee(item ? item.price : shop.serviceProfile?.rateAmount ?? 0);
+    setShopBookingDate(new Date().toISOString().slice(0, 10));
+    setShopBookingNotes('');
+    setShopBookingPayment('cod');
+    setShopBookingUtr('');
+    setShopBookingError(null);
+    onConsumeRestoredShopBookingIntent?.();
+  }, [user, restoredShopBookingIntent, shops, products, providerProducts, onConsumeRestoredShopBookingIntent]);
 
   const handleConfirmShopBooking = async (e: React.FormEvent) => {
     e.preventDefault();
