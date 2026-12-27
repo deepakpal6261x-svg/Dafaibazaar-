@@ -26,3 +26,5 @@ android-app/*.apk
 android-app/*.aab
 android-app/*.idsig
 tway/
+*.apk
+*.idsig
