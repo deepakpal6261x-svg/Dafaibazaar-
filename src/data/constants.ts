@@ -34,7 +34,11 @@ export const GENERATED_ASSETS = {
   catElectricalGoods: '/src/assets/images/indian_electrical_goods_1796569231001.jpg',
   catIceCreamShop: '/src/assets/images/indian_ice_cream_shop_1796583317632.jpg',
   catCattleFeedShop: '/src/assets/images/indian_cattle_feed_shop_1796583318151.jpg',
+  catBikeShowroom: '/src/assets/images/cat_bike_showroom_1798485102434.jpg',
+  catBuildersConstruction: '/src/assets/images/cat_builders_construction_1798485099992.jpg',
 };
+
+export const MAX_PRODUCTS_PER_SELLER = 5;
 
 export const LEGACY_CATEGORY_MERGE_MAP: Record<string, string> = {
   samosa_shop: 'sweets_bakery',
@@ -336,6 +340,26 @@ export const INITIAL_SHOP_CATEGORIES: ShopCategory[] = [
     sampleImage: GENERATED_ASSETS.catCattleFeedShop,
     accentColor: '#92400e',
     iconName: 'Wheat',
+  },
+  {
+    id: 'bike_showroom',
+    nameHi: 'बाइक शोरूम',
+    nameEn: 'Bike Showroom',
+    sampleDescriptionHi: 'नई व पुरानी बाइक, स्कूटी, इलेक्ट्रिक स्कूटर, टेस्ट राइड व बाइक शोरूम बिक्री',
+    sampleDescriptionEn: 'New & used motorcycles, scooters, electric scooters, test rides & bike showroom sales',
+    sampleImage: GENERATED_ASSETS.catBikeShowroom,
+    accentColor: '#1e40af',
+    iconName: 'Cog',
+  },
+  {
+    id: 'builders_construction',
+    nameHi: 'बिल्डिंग बनाने वाले / बिल्डर',
+    nameEn: 'Builders / Building Construction',
+    sampleDescriptionHi: 'मकान निर्माण, ठेकेदार, नक्शा, छत ढलाई, पक्का घर व पूरी बिल्डिंग बनाने का काम',
+    sampleDescriptionEn: 'House construction, building contractors, layout, slab casting & complete building work',
+    sampleImage: GENERATED_ASSETS.catBuildersConstruction,
+    accentColor: '#b45309',
+    iconName: 'HardHat',
   },
 ];
 

@@ -1788,6 +1788,36 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </div>
           </div>
 
+          {(selectedShop.shopProfile?.shopPhoto || selectedShop.shopProfile?.itemPhoto) &&
+            selectedShop.shopProfile?.itemPhoto && (
+              <div className="px-5 pb-4 grid grid-cols-2 gap-3">
+                {selectedShop.shopProfile?.shopPhoto && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      {isHi ? 'दुकान / जगह का फ्रंट फ़ोटो' : 'Front / Shop Photo'}
+                    </div>
+                    <img
+                      src={selectedShop.shopProfile.shopPhoto}
+                      alt={isHi ? 'दुकान का फ्रंट फ़ोटो' : 'Front shop photo'}
+                      referrerPolicy="no-referrer"
+                      className="w-full aspect-4/3 object-cover rounded-xl border border-slate-200"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {isHi ? 'सामान / काम का फ़ोटो' : 'Product / Item Photo'}
+                  </div>
+                  <img
+                    src={selectedShop.shopProfile.itemPhoto}
+                    alt={isHi ? 'सामान या काम का फ़ोटो' : 'Product or item photo'}
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-4/3 object-cover rounded-xl border border-slate-200"
+                  />
+                </div>
+              </div>
+            )}
+
           {distanceKm !== null && (
             <div className="px-5 py-2.5 bg-emerald-50/75 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-emerald-900">
               <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">

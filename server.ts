@@ -1863,7 +1863,18 @@ app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
       typeof shopProfile.isOpen === 'boolean' ? shopProfile.isOpen : prevIsOpen;
     user.shopProfile = {
       shopName: String(shopProfile.shopName || user.shopProfile?.shopName || user.name).slice(0, 100),
-      shopPhoto: isValidImageUrl(shopProfile.shopPhoto) ? shopProfile.shopPhoto : user.shopProfile?.shopPhoto,
+      shopPhoto:
+        shopProfile.shopPhoto === ''
+          ? undefined
+          : isValidImageUrl(shopProfile.shopPhoto)
+          ? shopProfile.shopPhoto
+          : user.shopProfile?.shopPhoto,
+      itemPhoto:
+        shopProfile.itemPhoto === ''
+          ? undefined
+          : isValidImageUrl(shopProfile.itemPhoto)
+          ? shopProfile.itemPhoto
+          : user.shopProfile?.itemPhoto,
       categoryId: String(shopProfile.categoryId || user.shopProfile?.categoryId || 'kirana'),
       openTime: String(shopProfile.openTime || user.shopProfile?.openTime || '08:00'),
       closeTime: String(shopProfile.closeTime || user.shopProfile?.closeTime || '21:00'),
@@ -1893,18 +1904,41 @@ app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
     }
   }
   if (user.role === 'employee' && user.employeeCategory !== 'shopkeeper' && serviceProfile && typeof serviceProfile === 'object') {
-    user.serviceProfile = {
+    const prevServiceTitle = user.serviceProfile?.serviceTitle;
+    const nextFrontPhoto =
+      serviceProfile.frontPhoto === ''
+        ? undefined
+        : isValidImageUrl(serviceProfile.frontPhoto)
+        ? serviceProfile.frontPhoto
+        : user.serviceProfile?.frontPhoto;
+    const nextItemPhoto =
+      serviceProfile.itemPhoto === ''
+        ? undefined
+        : isValidImageUrl(serviceProfile.itemPhoto)
+        ? serviceProfile.itemPhoto
+        : user.serviceProfile?.itemPhoto;
+    const nextServiceProfile = {
       ...(user.serviceProfile || {
         serviceTitle: user.name,
         subTypes: [],
         rateAmount: 100,
-        rateUnit: 'per_visit',
-        availability: 'available',
+        rateUnit: 'per_visit' as const,
+        availability: 'available' as const,
       }),
       ...serviceProfile,
-      availability: serviceProfile.availability === 'busy' ? 'busy' : 'available',
+      frontPhoto: nextFrontPhoto,
+      itemPhoto: nextItemPhoto,
+      availability: serviceProfile.availability === 'busy' ? ('busy' as const) : ('available' as const),
       rateAmount: Math.max(0, Number(serviceProfile.rateAmount ?? user.serviceProfile?.rateAmount ?? 100)),
     };
+    user.serviceProfile = nextServiceProfile;
+    if (nextServiceProfile.serviceTitle && prevServiceTitle !== nextServiceProfile.serviceTitle) {
+      db.products.forEach((p) => {
+        if (p.shopkeeperId === user.id) {
+          p.shopName = nextServiceProfile.serviceTitle;
+        }
+      });
+    }
   }
   // Every logged-in user (customer, employee, shopkeeper, etc.) can add/update ONLY their OWN Bank / UPI / QR
   if (bankUpi && typeof bankUpi === 'object') {
@@ -2505,6 +2539,13 @@ app.post('/api/products', requireAuth, (req: AuthedRequest, res) => {
   const user = req.authUser!;
   if (user.role !== 'employee') {
     res.status(403).json({ error: 'केवल पंजीकृत कर्मचारी / दुकानदार ही सामान जोड़ सकते हैं / Only registered employees can add products' });
+    return;
+  }
+  const existingCount = db.products.filter((p) => p.shopkeeperId === user.id).length;
+  if (existingCount >= 5) {
+    res.status(400).json({
+      error: 'अधिकतम 5 सामान की सीमा पूरी हो गई है। नया सामान जोड़ने के लिए पहले कोई आइटम हटाएँ (Delete)। / Maximum 5 items allowed. Please delete an existing item first.',
+    });
     return;
   }
   const { name, price, mrp, unitWeight, description, stock, available, photoData } = req.body || {};

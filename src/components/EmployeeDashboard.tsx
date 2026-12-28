@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   EMPLOYEE_ROLES,
+  MAX_PRODUCTS_PER_SELLER,
   ORDER_TIMELINE_STEPS,
   SERVICE_SUB_OPTIONS_MAP,
   SHOP_SUB_OPTIONS_MAP,
@@ -192,10 +193,14 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [shopIsOpen, setShopIsOpen] = useState(user?.shopProfile?.isOpen !== false);
   const [savingShopOpen, setSavingShopOpen] = useState(false);
   const [shopPhoto, setShopPhoto] = useState(user?.shopProfile?.shopPhoto || '');
+  const [shopItemPhoto, setShopItemPhoto] = useState(user?.shopProfile?.itemPhoto || '');
   const [shopSubTypes, setShopSubTypes] = useState<string[]>(user?.shopProfile?.subTypes || []);
 
   // Service profile edit state
   const [serviceTitle, setServiceTitle] = useState(user?.serviceProfile?.serviceTitle || '');
+  const [serviceFrontPhoto, setServiceFrontPhoto] = useState(user?.serviceProfile?.frontPhoto || '');
+  const [serviceItemPhoto, setServiceItemPhoto] = useState(user?.serviceProfile?.itemPhoto || '');
+  const [placeName, setPlaceName] = useState(user?.address?.village || user?.address?.city || '');
   const [rateAmount, setRateAmount] = useState(String(user?.serviceProfile?.rateAmount || 100));
   const [timings, setTimings] = useState(user?.serviceProfile?.timings || '08:00 - 20:00');
   const [availability, setAvailability] = useState<'available' | 'busy'>(
@@ -250,9 +255,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setCodEnabled(user.shopProfile?.codEnabled ?? true);
     setShopIsOpen(user.shopProfile?.isOpen !== false);
     setShopPhoto(user.shopProfile?.shopPhoto || '');
+    setShopItemPhoto(user.shopProfile?.itemPhoto || '');
     setShopSubTypes(user.shopProfile?.subTypes || []);
 
     setServiceTitle(user.serviceProfile?.serviceTitle || '');
+    setServiceFrontPhoto(user.serviceProfile?.frontPhoto || '');
+    setServiceItemPhoto(user.serviceProfile?.itemPhoto || '');
+    setPlaceName(user.address?.village || user.address?.city || '');
     setRateAmount(String(user.serviceProfile?.rateAmount || 100));
     setTimings(user.serviceProfile?.timings || '08:00 - 20:00');
     setAvailability(user.serviceProfile?.availability || 'available');
@@ -361,6 +370,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   };
 
   const openAddProductCamera = (startCameraImmediately = true) => {
+    if (myProducts.length >= MAX_PRODUCTS_PER_SELLER) {
+      setNotice(null);
+      setError(
+        isHi
+          ? `अधिकतम ${MAX_PRODUCTS_PER_SELLER} सामान की सीमा पूरी हो गई है। नया सामान जोड़ने के लिए पहले नीचे से कोई आइटम हटाएँ (Delete)।`
+          : `Maximum ${MAX_PRODUCTS_PER_SELLER} items allowed. Please delete an existing item first to add a new one.`
+      );
+      return;
+    }
+    setError(null);
     setEditingProduct(null);
     setCapturedPhoto('');
     setProdName('');
@@ -460,9 +479,14 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   };
 
   const handleDeleteProduct = async (prodId: string) => {
+    setError(null);
     try {
       await apiRequest(`/api/products/${prodId}`, { method: 'DELETE' });
-      setNotice(isHi ? 'सामान हटा दिया गया।' : 'Product deleted.');
+      setNotice(
+        isHi
+          ? 'सामान हटा दिया गया। अब आप खाली स्लॉट में नया सामान जोड़ सकते हैं।'
+          : 'Product deleted. You can now add a new item in the empty slot.'
+      );
       onRefreshAll();
     } catch (err: any) {
       setError(err.message);
@@ -553,23 +577,37 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const nextAddress =
+        user && placeName.trim()
+          ? {
+              address: {
+                ...user.address,
+                village: placeName.trim(),
+              },
+            }
+          : {};
       const body = isShopkeeper
         ? {
+            ...nextAddress,
             shopProfile: {
-              shopName,
+              shopName: shopName.trim(),
               categoryId: shopCatId,
               openTime,
               closeTime,
               deliveryArea,
               codEnabled,
               isOpen: shopIsOpen,
-              shopPhoto: shopPhoto || undefined,
+              shopPhoto: shopPhoto || '',
+              itemPhoto: shopItemPhoto || '',
               ...(SHOP_SUB_OPTIONS_MAP[shopCatId] ? { subTypes: shopSubTypes } : {}),
             },
           }
         : {
+            ...nextAddress,
             serviceProfile: {
-              serviceTitle,
+              serviceTitle: serviceTitle.trim(),
+              frontPhoto: serviceFrontPhoto || '',
+              itemPhoto: serviceItemPhoto || '',
               rateAmount: Number(rateAmount) || 100,
               timings,
               availability,
@@ -2015,43 +2053,63 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 </form>
               )}
 
-              <div className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    {isHi ? 'मेरा सामान / प्रोडक्ट (अनलिमिटेड आइटम)' : 'My Products (Unlimited Items)'}
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    {isHi
-                      ? 'सभी श्रेणियों में अनलिमिटेड सामान जोड़ें: कैमरे से तुरंत फ़ोटो खींचें या फ़ोन की गैलरी से फ़ोटो लेकर कीमत/मात्रा/स्टॉक भरकर जोड़ें।'
-                      : 'Add unlimited products in any category: capture a photo with camera or pick from your phone gallery.'}
-                  </p>
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      {isHi
+                        ? `मेरा सामान / प्रोडक्ट (${myProducts.length}/${MAX_PRODUCTS_PER_SELLER})`
+                        : `My Products (${myProducts.length}/${MAX_PRODUCTS_PER_SELLER})`}
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {isHi
+                        ? `अधिकतम ${MAX_PRODUCTS_PER_SELLER} सामान एक्टिव रह सकते हैं। नया जोड़ने के लिए पहले कोई पुराना आइटम हटाएँ (Delete)।`
+                        : `Up to ${MAX_PRODUCTS_PER_SELLER} active items allowed. Delete any item first to add a new one.`}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openAddProductCamera(true)}
+                      className={`min-h-[48px] px-5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+                        myProducts.length >= MAX_PRODUCTS_PER_SELLER
+                          ? 'bg-slate-200 text-slate-600'
+                          : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                      }`}
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>{isHi ? 'कैमरे से सामान जोड़ें' : 'Add with Camera'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAddProductCamera(false)}
+                      className={`min-h-[48px] px-5 rounded-xl border-2 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap ${
+                        myProducts.length >= MAX_PRODUCTS_PER_SELLER
+                          ? 'bg-slate-100 border-slate-300 text-slate-600'
+                          : 'bg-white border-emerald-700 hover:bg-emerald-50 text-emerald-900'
+                      }`}
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      <span>{isHi ? 'गैलरी से सामान जोड़ें' : 'Add from Gallery'}</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openAddProductCamera(true)}
-                    className="min-h-[48px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>{isHi ? 'कैमरे से सामान जोड़ें' : 'Add with Camera'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAddProductCamera(false)}
-                    className="min-h-[48px] px-5 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-emerald-900 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                  >
-                    <ImageIcon className="w-4 h-4" />
-                    <span>{isHi ? 'गैलरी से सामान जोड़ें' : 'Add from Gallery'}</span>
-                  </button>
-                </div>
+                {myProducts.length >= MAX_PRODUCTS_PER_SELLER && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
+                    {isHi
+                      ? `सीमा पूरी (${myProducts.length}/${MAX_PRODUCTS_PER_SELLER}): 5 सामान पहले से जुड़े हैं। नया सामान जोड़ने के लिए पहले नीचे से किसी आइटम को हटाएँ (Delete)।`
+                      : `Limit reached (${myProducts.length}/${MAX_PRODUCTS_PER_SELLER}): Delete any existing item below first to free a slot for a new item.`}
+                  </div>
+                )}
               </div>
 
               {myProducts.length === 0 ? (
                 <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center text-slate-600">
                   {isHi
-                    ? 'अभी कोई सामान नहीं जोड़ा गया है। ऊपर "कैमरे से सामान जोड़ें" या "गैलरी से सामान जोड़ें" बटन दबाकर अनलिमिटेड सामान जोड़ें।'
-                    : 'No products added yet. Tap "Add with Camera" or "Add from Gallery" above to add unlimited items.'}
+                    ? `अभी कोई सामान नहीं जोड़ा गया है। ऊपर से अधिकतम ${MAX_PRODUCTS_PER_SELLER} सामान जोड़ें।`
+                    : `No products added yet. Tap above to add up to ${MAX_PRODUCTS_PER_SELLER} items.`}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -2953,18 +3011,81 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        {isHi ? 'दुकान की फ़ोटो बदलें (कैमरा / फोटो)' : 'Update Shop Photo'}
+                        {isHi ? 'स्थान / गाँव / जगह का नाम' : 'Location / Village / Place Name'}
                       </label>
                       <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleFileImageToDataUrl(f, setShopPhoto);
-                        }}
-                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:font-semibold"
+                        type="text"
+                        value={placeName}
+                        onChange={(e) => setPlaceName(e.target.value)}
+                        placeholder={isHi ? 'अपनी जगह या गाँव का नाम लिखें' : 'Enter place or village name'}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
                       />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-slate-800">
+                            {isHi ? 'फ़ोटो 1: दुकान / जगह का फ्रंट फ़ोटो' : 'Photo 1: Front / Shop Photo'}
+                          </label>
+                          {shopPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setShopPhoto('')}
+                              className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                            >
+                              {isHi ? 'हटाएँ' : 'Remove'}
+                            </button>
+                          )}
+                        </div>
+                        {shopPhoto && (
+                          <img
+                            src={shopPhoto}
+                            alt={isHi ? 'दुकान का फ्रंट फ़ोटो' : 'Front shop photo'}
+                            className="w-full aspect-4/3 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleFileImageToDataUrl(f, setShopPhoto);
+                          }}
+                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:border file:border-slate-300 file:font-semibold"
+                        />
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-slate-800">
+                            {isHi ? 'फ़ोटो 2: सामान / काम का फ़ोटो' : 'Photo 2: Product / Item Photo'}
+                          </label>
+                          {shopItemPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setShopItemPhoto('')}
+                              className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                            >
+                              {isHi ? 'हटाएँ' : 'Remove'}
+                            </button>
+                          )}
+                        </div>
+                        {shopItemPhoto && (
+                          <img
+                            src={shopItemPhoto}
+                            alt={isHi ? 'सामान या काम का फ़ोटो' : 'Product or item photo'}
+                            className="w-full aspect-4/3 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleFileImageToDataUrl(f, setShopItemPhoto);
+                          }}
+                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:border file:border-slate-300 file:font-semibold"
+                        />
+                      </div>
                     </div>
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -3015,16 +3136,96 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   </>
                 ) : (
                   <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        {isHi ? 'सेवा / केंद्र का शीर्षक' : 'Service Title'}
-                      </label>
-                      <input
-                        type="text"
-                        value={serviceTitle}
-                        onChange={(e) => setServiceTitle(e.target.value)}
-                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'सेवा / केंद्र / जगह का नाम' : 'Service / Place Title'}
+                        </label>
+                        <input
+                          type="text"
+                          value={serviceTitle}
+                          onChange={(e) => setServiceTitle(e.target.value)}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          {isHi ? 'स्थान / गाँव / जगह का नाम' : 'Location / Village / Place Name'}
+                        </label>
+                        <input
+                          type="text"
+                          value={placeName}
+                          onChange={(e) => setPlaceName(e.target.value)}
+                          placeholder={isHi ? 'अपनी जगह या गाँव का नाम लिखें' : 'Enter place or village name'}
+                          className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-slate-800">
+                            {isHi ? 'फ़ोटो 1: दुकान / जगह का फ्रंट फ़ोटो' : 'Photo 1: Front / Place Photo'}
+                          </label>
+                          {serviceFrontPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setServiceFrontPhoto('')}
+                              className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                            >
+                              {isHi ? 'हटाएँ' : 'Remove'}
+                            </button>
+                          )}
+                        </div>
+                        {serviceFrontPhoto && (
+                          <img
+                            src={serviceFrontPhoto}
+                            alt={isHi ? 'जगह का फ्रंट फ़ोटो' : 'Front place photo'}
+                            className="w-full aspect-4/3 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleFileImageToDataUrl(f, setServiceFrontPhoto);
+                          }}
+                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:border file:border-slate-300 file:font-semibold"
+                        />
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-slate-800">
+                            {isHi ? 'फ़ोटो 2: सामान / काम का फ़ोटो' : 'Photo 2: Product / Work Photo'}
+                          </label>
+                          {serviceItemPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setServiceItemPhoto('')}
+                              className="text-[11px] font-semibold text-red-700 hover:underline cursor-pointer"
+                            >
+                              {isHi ? 'हटाएँ' : 'Remove'}
+                            </button>
+                          )}
+                        </div>
+                        {serviceItemPhoto && (
+                          <img
+                            src={serviceItemPhoto}
+                            alt={isHi ? 'सामान या काम का फ़ोटो' : 'Product or work photo'}
+                            className="w-full aspect-4/3 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleFileImageToDataUrl(f, setServiceItemPhoto);
+                          }}
+                          className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:bg-white file:border file:border-slate-300 file:font-semibold"
+                        />
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>

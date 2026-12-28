@@ -106,6 +106,7 @@ export interface PrivateDocuments {
 export interface ShopProfile {
   shopName: string;
   shopPhoto?: string;
+  itemPhoto?: string;
   categoryId: string;
   openTime: string;
   closeTime: string;
@@ -120,6 +121,8 @@ export interface ShopProfile {
 
 export interface ServiceProfile {
   serviceTitle: string;
+  frontPhoto?: string;
+  itemPhoto?: string;
   subTypes: string[];
   rateAmount: number;
   rateUnit: 'per_day' | 'per_month' | 'per_hour' | 'per_visit' | 'per_trip';

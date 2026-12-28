@@ -1430,6 +1430,37 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 })()}
               </div>
 
+              {(sp?.frontPhoto || sp?.itemPhoto) && (
+                <div className="grid grid-cols-2 gap-3">
+                  {sp?.frontPhoto && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        {isHi ? 'जगह / दुकान का फ्रंट फ़ोटो' : 'Front / Place Photo'}
+                      </div>
+                      <img
+                        src={sp.frontPhoto}
+                        alt={isHi ? 'जगह का फ्रंट फ़ोटो' : 'Front place photo'}
+                        referrerPolicy="no-referrer"
+                        className="w-full aspect-4/3 object-cover rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  )}
+                  {sp?.itemPhoto && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        {isHi ? 'सामान / काम का फ़ोटो' : 'Product / Work Photo'}
+                      </div>
+                      <img
+                        src={sp.itemPhoto}
+                        alt={isHi ? 'सामान या काम का फ़ोटो' : 'Product or work photo'}
+                        referrerPolicy="no-referrer"
+                        className="w-full aspect-4/3 object-cover rounded-xl border border-slate-200"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-4 text-sm">
                 <span className={isAvailable ? 'font-bold text-emerald-700' : 'font-bold text-amber-700'}>
                   {isAvailable
