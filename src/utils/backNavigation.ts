@@ -114,13 +114,38 @@ function getTopBackHandler(): BackHandlerEntry | null {
   return top;
 }
 
-function triggerBackHaptic(): void {
+let lastUserInteraction = 0;
+let lastHapticAt = 0;
+let userInteractionBound = false;
+
+function ensureUserInteractionTracking(): void {
+  if (userInteractionBound || typeof window === 'undefined') return;
+  userInteractionBound = true;
+  const markInteraction = () => {
+    lastUserInteraction = Date.now();
+  };
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(15);
+    window.addEventListener('pointerdown', markInteraction, { passive: true, capture: true });
+    window.addEventListener('touchend', markInteraction, { passive: true, capture: true });
+  } catch {
+    // Ignore restricted environments
+  }
+}
+
+export function triggerBackHaptic(): void {
+  const now = Date.now();
+  if (now - lastHapticAt < 80) return;
+  lastHapticAt = now;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function' &&
+      lastUserInteraction > 0
+    ) {
+      navigator.vibrate([25]);
     }
   } catch {
-    // Ignore unsupported or restricted WebView/TWA environments
+    // Silent fail in TWA/WebView or unsupported environments
   }
 }
 
@@ -133,6 +158,7 @@ export function handleAppBackPress(): boolean {
 }
 
 function ensureBackNavigationInitialized() {
+  ensureUserInteractionTracking();
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
 
@@ -147,6 +173,7 @@ function ensureBackNavigationInitialized() {
     if (isManagedAndroidWebView()) return;
 
     sentinelPushed = false;
+    triggerBackHaptic();
     if (handlers.size === 0) {
       return;
     }
@@ -188,7 +215,10 @@ export function useBackHandler(
       id,
       priority,
       seq,
-      onBack: () => onBackRef.current(),
+      onBack: () => {
+        triggerBackHaptic();
+        onBackRef.current();
+      },
     });
     pushBackGuardIfNeeded();
 

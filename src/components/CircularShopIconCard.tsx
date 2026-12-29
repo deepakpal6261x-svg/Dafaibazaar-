@@ -10,6 +10,7 @@ interface CircularShopIconCardProps {
   fallbackPhoto?: string;
   subtitle?: string;
   serialNumber?: number;
+  categoryBadge?: string;
 }
 
 /**
@@ -23,6 +24,7 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
   fallbackPhoto,
   subtitle,
   serialNumber,
+  categoryBadge,
 }) => {
   const isHi = isIndicLanguage(lang);
   const [imgFailed, setImgFailed] = useState(false);
@@ -44,14 +46,14 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
     <button
       type="button"
       onClick={() => onSelect(shop)}
-      className="relative group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col justify-between items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
+      className="relative group w-full h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col justify-between items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
     >
       {typeof serialNumber === 'number' && (
-        <span className="absolute top-2 left-2 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">
-          {serialNumber}
+        <span className="absolute top-2 left-2 min-w-[24px] h-[22px] px-1.5 rounded-md bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">
+          #{serialNumber}
         </span>
       )}
-      <div className="relative shrink-0">
+      <div className="relative shrink-0 mt-1">
         <div
           className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-[3px] shadow-xs transition-transform duration-150 group-hover:scale-[1.03] flex items-center justify-center ${
             isOpen
@@ -92,29 +94,40 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
         />
       </div>
 
-      <div className="w-full min-w-0 space-y-0.5">
-        <div className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-emerald-800 leading-snug line-clamp-2">
-          {displayName}
-        </div>
-        {!isOpen && (
-          <div className="text-[10px] font-bold text-red-700">
-            {isHi ? 'बंद (Off)' : 'Closed (Off)'}
+      <div className="w-full min-w-0 flex-1 flex flex-col justify-between items-center gap-1">
+        <div className="w-full min-w-0 space-y-1">
+          {categoryBadge && (
+            <div className="flex items-center justify-center">
+              <span className="inline-block max-w-full truncate px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-[10px] sm:text-[11px] font-semibold text-emerald-900">
+                {categoryBadge}
+              </span>
+            </div>
+          )}
+          <div className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-emerald-800 leading-snug line-clamp-2">
+            {displayName}
           </div>
-        )}
-        <div className="flex items-center justify-center">
-          <StarRatingBadge
-            ratingAvg={shop.ratingAvg}
-            ratingCount={shop.ratingCount}
-            ratingsByUser={shop.ratingsByUser}
-            lang={lang}
-            compact
-          />
+          {!isOpen && (
+            <div className="text-[10px] font-bold text-red-700">
+              {isHi ? 'बंद (Off)' : 'Closed (Off)'}
+            </div>
+          )}
         </div>
-        {subtitle && (
-          <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">
-            {subtitle}
+        <div className="w-full min-w-0 space-y-0.5 pt-0.5">
+          <div className="flex items-center justify-center">
+            <StarRatingBadge
+              ratingAvg={shop.ratingAvg}
+              ratingCount={shop.ratingCount}
+              ratingsByUser={shop.ratingsByUser}
+              lang={lang}
+              compact
+            />
           </div>
-        )}
+          {subtitle && (
+            <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">
+              {subtitle}
+            </div>
+          )}
+        </div>
       </div>
     </button>
   );

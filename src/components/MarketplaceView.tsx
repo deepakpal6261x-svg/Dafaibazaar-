@@ -2370,37 +2370,20 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="space-y-7">
-            {villageLiveDirectory.sections.map((section) => (
-              <section key={section.key} className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-lg bg-emerald-700 text-white text-xs font-bold font-mono tabular-nums shrink-0">
-                      {isHi ? `क्रम #${section.sectionOrder}` : `#${section.sectionOrder}`}
-                    </span>
-                    <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                      {isHi ? section.titleHi : section.titleEn}
-                    </h2>
-                  </div>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900 font-mono tabular-nums shrink-0">
-                    {isHi ? `${section.items.length} लाइव` : `${section.items.length} live`}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
-                  {section.items.map(({ account, serialNumber, fallbackPhoto }) => (
-                    <CircularShopIconCard
-                      key={account.id}
-                      shop={account}
-                      lang={lang}
-                      serialNumber={serialNumber}
-                      fallbackPhoto={fallbackPhoto}
-                      onSelect={handleOpenShopFromIcon}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
+            {villageLiveDirectory.sections.flatMap((section) =>
+              section.items.map(({ account, serialNumber, fallbackPhoto }) => (
+                <CircularShopIconCard
+                  key={account.id}
+                  shop={account}
+                  lang={lang}
+                  serialNumber={serialNumber}
+                  categoryBadge={isHi ? section.titleHi : section.titleEn}
+                  fallbackPhoto={fallbackPhoto}
+                  onSelect={handleOpenShopFromIcon}
+                />
+              ))
+            )}
           </div>
         )}
 
