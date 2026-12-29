@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
   Camera,
   Check,
@@ -1017,16 +1016,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   if (!user) {
     return (
       <div className="max-w-3xl mx-auto px-4 py-8 space-y-4">
-        {onBackToHome && (
-          <button
-            type="button"
-            onClick={onBackToHome}
-            className="min-h-[42px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
-          </button>
-        )}
         <div className="rounded-3xl bg-white border border-slate-200 p-8 sm:p-10 text-center space-y-4">
           <h1 className="text-2xl font-bold text-slate-900">
             {isHi ? 'अपना Account खोलें' : 'Open Your Account'}
@@ -1311,18 +1300,6 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      {onBackToHome && (
-        <div>
-          <button
-            type="button"
-            onClick={onBackToHome}
-            className="min-h-[42px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
-          </button>
-        </div>
-      )}
       {/* Top Employee / Customer Account Room Header with Explicit Logout Button */}
       <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

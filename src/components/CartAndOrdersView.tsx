@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   CreditCard,
   MapPin,
@@ -372,16 +371,6 @@ export const CartAndOrdersView: React.FC<CartAndOrdersViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div className="space-y-2">
-          {onBackToHome && (
-            <button
-              type="button"
-              onClick={onBackToHome}
-              className="min-h-[42px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
-            </button>
-          )}
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
               {isHi ? 'कार्ट, ऑर्डर ट्रैकिंग, बुकिंग और शिकायत' : 'Cart, Order Tracking, Bookings & Support'}

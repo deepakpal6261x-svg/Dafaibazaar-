@@ -1260,28 +1260,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
-          <button
-            type="button"
-            onClick={() => setSelectedProduct(null)}
-            className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>
-              {selectedShop
-                ? isHi
-                  ? `वापस / Back (${selectedShop.shopProfile?.shopName || selectedShop.name})`
-                  : `Back to ${selectedShop.shopProfile?.shopName || selectedShop.name}`
-                : selectedCategory
-                ? isHi
-                  ? `वापस / Back (${selectedCategory.nameHi})`
-                  : `Back to ${selectedCategory.nameEn}`
-                : isHi
-                ? 'वापस / Back'
-                : 'Back'}
-            </span>
-          </button>
-
+        <div className="flex flex-wrap items-center justify-end gap-3 pb-4 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1553,32 +1532,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {renderShopBookingModal()}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
-          <button
-            type="button"
-            onClick={() => setSelectedShopId(null)}
-            className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>
-              {showAllVillageLiveView
-                ? isHi
-                  ? 'वापस जाएं (लाइव सेवाएं)'
-                  : 'Go Back (Live Services)'
-                : selectedShopSubMeta
-                ? isHi
-                  ? `वापस जाएं (${selectedShopSubMeta.labelHi})`
-                  : `Go Back (${selectedShopSubMeta.labelEn})`
-                : selectedCategory
-                ? isHi
-                  ? `वापस जाएं (${selectedCategory.nameHi})`
-                  : `Go Back (${selectedCategory.nameEn})`
-                : isHi
-                ? 'वापस जाएं'
-                : 'Go Back'}
-            </span>
-          </button>
-
+        <div className="flex flex-wrap items-center justify-end gap-3 pb-4 border-b border-slate-200">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1938,14 +1892,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-4 sm:space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => onSelectCategory(null)}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>{isHi ? 'वापस / Back (सभी श्रेणियाँ)' : 'Back to All Categories'}</span>
-            </button>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
                 {isHi ? selectedCategory.nameHi : selectedCategory.nameEn}
@@ -2047,7 +1993,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 ? `इस श्रेणी की दुकानें (${allCategoryShops.length})`
                 : `Shops in This Category (${allCategoryShops.length})`}
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
+            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
               {allCategoryShops.map((shop) => (
                 <CircularShopIconCard
                   key={shop.id}
@@ -2079,29 +2025,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (selectedShopSubMeta) {
-                  setSelectedShopSubId(null);
-                  setShowCategoryMap(false);
-                } else {
-                  onSelectCategory(null);
-                }
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>
-                {selectedShopSubMeta
-                  ? isHi
-                    ? `वापस / Back (${selectedCategory.nameHi})`
-                    : `Back to ${selectedCategory.nameEn}`
-                  : isHi
-                  ? 'वापस / Back (सभी श्रेणियाँ)'
-                  : 'Back to All Categories'}
-              </span>
-            </button>
             {selectedShopSubMeta && (
               <div className="text-xs font-semibold text-emerald-800">
                 {isHi ? selectedCategory.nameHi : selectedCategory.nameEn}
@@ -2370,7 +2293,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
           </div>
         ) : (
           /* Unified Circular Shop Icons Grid — identical to Home Screen */
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
             {categoryShops.map((shop) => (
               <CircularShopIconCard
                 key={shop.id}
@@ -2393,15 +2316,6 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowAllVillageLiveView(false)}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>{isHi ? 'वापस जाएं (होम बाज़ार)' : 'Go Back (Home Market)'}</span>
-            </button>
-
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
               {isHi
                 ? 'आपके गाँव के सभी जुड़े सेवा लाइव हैं'
@@ -2473,7 +2387,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
+                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
                   {section.items.map(({ account, serialNumber, fallbackPhoto }) => (
                     <CircularShopIconCard
                       key={account.id}
@@ -2500,18 +2414,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-4 space-y-4 sm:space-y-5">
 
-      {/* Back Button when user is viewing Search Results */}
-      {searchQuery.trim() && onClearSearch && (
+      {/* Search Results Heading */}
+      {searchQuery.trim() && (
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
-          <button
-            type="button"
-            onClick={onClearSearch}
-            className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>{isHi ? 'वापस / Back (होम बाज़ार)' : 'Back to Home Market'}</span>
-          </button>
-          <span className="text-xs text-slate-600">
+          <span className="text-xs font-semibold text-slate-600">
             {isHi ? `खोज परिणाम: "${searchQuery}"` : `Search results: "${searchQuery}"`}
           </span>
         </div>
@@ -2645,7 +2551,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 : `Matching Shops & Services for "${searchQuery}" (${matchedSearchAccounts.length})`}
             </h2>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5 items-stretch">
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
             {matchedSearchAccounts.map((acc) => (
               <CircularShopIconCard
                 key={acc.id}
@@ -2671,8 +2577,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
             </p>
             <p className="text-xs text-slate-500">
               {isHi
-                ? 'कृपया कोई दूसरा शब्द लिखकर खोजें या ऊपर वापस बटन दबाएं।'
-                : 'Try searching a different term or tap Back above.'}
+                ? 'कृपया कोई दूसरा शब्द लिखकर खोजें।'
+                : 'Please try searching a different term.'}
             </p>
           </div>
         )}

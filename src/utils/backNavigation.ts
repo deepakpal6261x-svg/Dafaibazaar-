@@ -114,9 +114,20 @@ function getTopBackHandler(): BackHandlerEntry | null {
   return top;
 }
 
+function triggerBackHaptic(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(15);
+    }
+  } catch {
+    // Ignore unsupported or restricted WebView/TWA environments
+  }
+}
+
 export function handleAppBackPress(): boolean {
   const top = getTopBackHandler();
   if (!top) return false;
+  triggerBackHaptic();
   top.onBack();
   return true;
 }

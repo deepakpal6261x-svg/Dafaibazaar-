@@ -44,7 +44,7 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
     <button
       type="button"
       onClick={() => onSelect(shop)}
-      className="relative group rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
+      className="relative group h-full rounded-2xl bg-white border border-slate-200 hover:border-emerald-600 p-3 sm:p-3.5 flex flex-col justify-between items-center text-center gap-2 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm cursor-pointer"
     >
       {typeof serialNumber === 'number' && (
         <span className="absolute top-2 left-2 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">

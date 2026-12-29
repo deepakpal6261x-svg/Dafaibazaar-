@@ -1318,18 +1318,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
 
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setSelectedProvider(null)}
-            className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" />
-            <span>
-              {isHi ? `वापस / Back (${backTargetLabel})` : `Back to ${backTargetLabel}`}
-            </span>
-          </button>
-
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {!isNativeApp && (
             <button
               type="button"
@@ -1955,28 +1944,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (cameFromHome && initialVehicleSubId && openedVehicleSubId === initialVehicleSubId && onBackToHome) {
-                  onBackToHome();
-                  return;
-                }
-                setOpenedVehicleSubId(null);
-                setShowMap(false);
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>
-                {cameFromHome && initialVehicleSubId && openedVehicleSubId === initialVehicleSubId
-                  ? t(lang, 'backHomeLabel')
-                  : isHi
-                  ? `वापस / Back (${groupLabel})`
-                  : `Back to ${groupLabel}`}
-              </span>
-            </button>
-
             <div className="flex items-center gap-3">
               <div>
                 <div className="text-xs font-semibold text-emerald-800">{groupLabel}</div>
@@ -2071,7 +2038,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
             {openedVehicleSubProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
           </div>
         )}
@@ -2096,29 +2063,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (cameFromHome && !initialVehicleSubId && onBackToHome) {
-                  onBackToHome();
-                  return;
-                }
-                setOpenedVehicleGroup(null);
-                setOpenedVehicleSubId(null);
-                setShowMap(false);
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>
-                {cameFromHome && !initialVehicleSubId
-                  ? t(lang, 'backHomeLabel')
-                  : mode === 'services'
-                  ? t(lang, 'backServicesLabel')
-                  : t(lang, 'backVehiclesLabel')}
-              </span>
-            </button>
-
             <div className="flex items-center gap-3">
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{groupLabel}</h1>
@@ -2279,7 +2223,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 ? `${groupLabel} में जुड़े कर्मचारी (${totalInGroup})`
                 : `Registered in ${groupLabel} (${totalInGroup})`}
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
               {openedVehicleGroupAllProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
             </div>
           </section>
@@ -2311,20 +2255,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                setOpenedServiceSubId(null);
-                setShowMap(false);
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>
-                {isHi ? `वापस / Back (${parentLabel})` : `Back to ${parentLabel}`}
-              </span>
-            </button>
-
             <div className="flex items-center gap-3">
               <div>
                 <div className="text-xs font-semibold text-emerald-800">{parentLabel}</div>
@@ -2420,7 +2350,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
             {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
           </div>
         )}
@@ -2444,24 +2374,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (cameFromHome && onBackToHome) {
-                  onBackToHome();
-                  return;
-                }
-                setOpenedServiceCat(null);
-                setOpenedServiceSubId(null);
-                setSelectedSubOption(null);
-                setShowMap(false);
-              }}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>{cameFromHome ? t(lang, 'backHomeLabel') : t(lang, 'backServicesLabel')}</span>
-            </button>
-
             <div className="flex items-center gap-3">
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{catLabel}</h1>
               {!isNativeApp && (
@@ -2615,7 +2527,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                     ? `${catLabel} में जुड़े लोग (${allInCatCount})`
                     : `Registered in ${catLabel} (${allInCatCount})`}
                 </h2>
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
                   {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
                 </div>
               </section>
@@ -2694,7 +2606,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
                 {openedServiceProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
               </div>
             )}
@@ -2715,17 +2627,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowModeLiveView(false)}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>
-                {mode === 'services' ? t(lang, 'backServicesLabel') : t(lang, 'backVehiclesLabel')}
-              </span>
-            </button>
-
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
               {mode === 'services'
                 ? isHi
@@ -2795,7 +2696,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
                   {section.items.map(({ provider, serialNumber, fallbackPhoto }) => (
                     <CircularShopIconCard
                       key={provider.id}
@@ -2829,7 +2730,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         setShowModeLiveView(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }}
-      className="group rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
+      className="group h-full rounded-2xl bg-white border-2 border-emerald-600/80 hover:border-emerald-700 overflow-hidden text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 shadow-xs cursor-pointer"
     >
       <div className="aspect-4/3 w-full overflow-hidden bg-gradient-to-br from-emerald-50 via-white to-emerald-100/70 border-b border-emerald-100 p-3 flex flex-col items-center justify-center gap-2.5">
         {modeLiveDirectory.previewAccounts.length > 0 ? (
@@ -2929,16 +2830,6 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
       {/* Header with Prominent Top Back Button */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-200">
         <div className="space-y-2.5">
-          {onBackToHome && (
-            <button
-              type="button"
-              onClick={onBackToHome}
-              className="min-h-[44px] px-4 rounded-xl bg-white border-2 border-emerald-700 hover:bg-emerald-50 text-sm font-bold text-emerald-900 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" />
-              <span>{t(lang, 'backHomeLabel')}</span>
-            </button>
-          )}
           <div className="flex items-start gap-3">
             {mode === 'vehicles' && (
               <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-emerald-50 border-2 border-emerald-600/80 shadow-xs flex items-center justify-center shrink-0 mt-0.5">
@@ -2991,7 +2882,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                 ? `"${searchQuery}" से जुड़े सेवा प्रदाता (${matchedSearchModeProviders.length})`
                 : `Matching Providers for "${searchQuery}" (${matchedSearchModeProviders.length})`}
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
               {matchedSearchModeProviders.map((prov, idx) => renderProviderCard(prov, idx + 1))}
             </div>
           </div>
