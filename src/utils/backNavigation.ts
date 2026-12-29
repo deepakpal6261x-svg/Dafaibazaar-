@@ -115,14 +115,46 @@ function getTopBackHandler(): BackHandlerEntry | null {
 }
 
 let lastUserInteraction = 0;
-let lastHapticAt = 0;
+let lastSoundAt = 0;
 let userInteractionBound = false;
+let backAudioCtx: AudioContext | null = null;
+
+function getOrCreateAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    if (!backAudioCtx) {
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtxCtor) return null;
+      backAudioCtx = new AudioCtxCtor();
+    }
+    return backAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+function unlockBackAudio(): void {
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      const maybePromise = ctx.resume();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    }
+  } catch {
+    // Silent fail in restricted WebView/TWA environments
+  }
+}
 
 function ensureUserInteractionTracking(): void {
   if (userInteractionBound || typeof window === 'undefined') return;
   userInteractionBound = true;
   const markInteraction = () => {
     lastUserInteraction = Date.now();
+    unlockBackAudio();
   };
   try {
     window.addEventListener('pointerdown', markInteraction, { passive: true, capture: true });
@@ -132,17 +164,56 @@ function ensureUserInteractionTracking(): void {
   }
 }
 
-export function triggerBackHaptic(): void {
-  const now = Date.now();
-  if (now - lastHapticAt < 80) return;
-  lastHapticAt = now;
+function emitTapClick(ctx: AudioContext): void {
   try {
-    if (
-      typeof navigator !== 'undefined' &&
-      typeof navigator.vibrate === 'function' &&
-      lastUserInteraction > 0
-    ) {
-      navigator.vibrate([25]);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.04);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.045);
+  } catch {
+    // Silent fail if audio output is unavailable or muted
+  }
+}
+
+export function playBackClickSound(): void {
+  const nowMs = Date.now();
+  if (nowMs - lastSoundAt < 80) return;
+  if (lastUserInteraction <= 0) return;
+  lastSoundAt = nowMs;
+
+  try {
+    const ctx = getOrCreateAudioContext();
+    if (!ctx) return;
+
+    if (ctx.state === 'running') {
+      emitTapClick(ctx);
+      return;
+    }
+
+    if (ctx.state === 'suspended') {
+      const maybePromise = ctx.resume();
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise
+          .then(() => {
+            if (ctx.state === 'running') {
+              emitTapClick(ctx);
+            }
+          })
+          .catch(() => {});
+      }
     }
   } catch {
     // Silent fail in TWA/WebView or unsupported environments
@@ -152,7 +223,7 @@ export function triggerBackHaptic(): void {
 export function handleAppBackPress(): boolean {
   const top = getTopBackHandler();
   if (!top) return false;
-  triggerBackHaptic();
+  playBackClickSound();
   top.onBack();
   return true;
 }
@@ -173,7 +244,7 @@ function ensureBackNavigationInitialized() {
     if (isManagedAndroidWebView()) return;
 
     sentinelPushed = false;
-    triggerBackHaptic();
+    playBackClickSound();
     if (handlers.size === 0) {
       return;
     }
@@ -216,7 +287,7 @@ export function useBackHandler(
       priority,
       seq,
       onBack: () => {
-        triggerBackHaptic();
+        playBackClickSound();
         onBackRef.current();
       },
     });
