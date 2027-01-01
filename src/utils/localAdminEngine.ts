@@ -1445,7 +1445,9 @@ async function executeLocalApiRequest<T = any>(
     if (typeof name === 'string' && name.trim().length >= 2) {
       user.name = name.trim().slice(0, 80);
     }
-    if (photo && isValidImageUrl(photo)) {
+    if (photo === '') {
+      user.photo = undefined;
+    } else if (photo && isValidImageUrl(photo)) {
       user.photo = photo;
     }
     if (address && typeof address === 'object') {

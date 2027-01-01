@@ -2003,6 +2003,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   key={shop.id}
                   shop={shop}
                   lang={lang}
+                  currentUserId={user?.id}
+                  onPhotoUpdated={onRefreshData}
                   onSelect={handleOpenShopFromIcon}
                 />
               ))}
@@ -2303,6 +2305,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 key={shop.id}
                 shop={shop}
                 lang={lang}
+                currentUserId={user?.id}
+                onPhotoUpdated={onRefreshData}
                 onSelect={handleOpenShopFromIcon}
               />
             ))}
@@ -2384,6 +2388,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   serialNumber={serialNumber}
                   categoryBadge={isHi ? section.titleHi : section.titleEn}
                   fallbackPhoto={fallbackPhoto}
+                  currentUserId={user?.id}
+                  onPhotoUpdated={onRefreshData}
                   onSelect={handleOpenShopFromIcon}
                 />
               ))
@@ -2544,6 +2550,8 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                 key={acc.id}
                 shop={acc}
                 lang={lang}
+                currentUserId={user?.id}
+                onPhotoUpdated={onRefreshData}
                 onSelect={handleOpenShopFromIcon}
               />
             ))}

@@ -1308,6 +1308,7 @@ export default function App() {
               refreshAll();
               if (popupData) setBookingBannerData(popupData);
             }}
+            onRefreshData={refreshAll}
             onSpeak={speak}
             serviceRegisteredCounts={serviceRegisteredCounts}
             serviceSubRegisteredCounts={serviceSubRegisteredCounts}

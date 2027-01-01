@@ -84,6 +84,7 @@ interface ServicesAndVehiclesViewProps {
   > | null;
   onConsumeRestoredProviderIntent?: () => void;
   onBookingCreated: (popupData?: BookingPopupData) => void;
+  onRefreshData?: () => void;
   onSpeak: (text: string) => void;
   onBackToHome?: () => void;
   serviceRegisteredCounts?: Record<string, number>;
@@ -351,6 +352,7 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
   restoredProviderIntent = null,
   onConsumeRestoredProviderIntent,
   onBookingCreated,
+  onRefreshData,
   onSpeak,
   onBackToHome,
   serviceRegisteredCounts = {},
@@ -1017,6 +1019,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         lang={lang}
         serialNumber={serialNumber}
         fallbackPhoto={workPhoto}
+        currentUserId={user?.id}
+        onPhotoUpdated={onRefreshData}
         onSelect={openProviderDetail}
       />
     );
@@ -2691,6 +2695,8 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
                   serialNumber={serialNumber}
                   categoryBadge={isHi ? section.titleHi : section.titleEn}
                   fallbackPhoto={fallbackPhoto}
+                  currentUserId={user?.id}
+                  onPhotoUpdated={onRefreshData}
                   onSelect={openProviderDetail}
                 />
               ))
