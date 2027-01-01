@@ -1318,7 +1318,10 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
     const isAvailable = sp?.availability !== 'busy';
     const provPt = resolveAddressPoint(selectedProvider.address);
     const distanceKm = provPt ? haversineDistanceKm(userPoint, provPt) : null;
-    const workPhoto = selectedProvider.photo || resolveProviderWorkPhoto(selectedProvider);
+    const workPhoto =
+      selectedProvider.serviceProfile?.frontPhoto ||
+      selectedProvider.photo ||
+      resolveProviderWorkPhoto(selectedProvider);
 
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -2727,7 +2730,10 @@ export const ServicesAndVehiclesView: React.FC<ServicesAndVehiclesViewProps> = (
         {modeLiveDirectory.previewAccounts.length > 0 ? (
           <div className="flex items-center justify-center -space-x-2">
             {modeLiveDirectory.previewAccounts.map(({ provider, fallbackPhoto }) => {
-              const thumb = provider.photo || fallbackPhoto;
+              const thumb =
+                provider.serviceProfile?.frontPhoto ||
+                provider.photo ||
+                fallbackPhoto;
               const label = provider.serviceProfile?.serviceTitle || provider.name;
               return (
                 <div

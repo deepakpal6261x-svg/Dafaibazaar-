@@ -1524,7 +1524,18 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
       selectedShop.shopProfile?.shopName ||
       selectedShop.serviceProfile?.serviceTitle ||
       selectedShop.name;
-    const primaryShopPhoto = selectedShop.shopProfile?.shopPhoto || selectedShop.photo;
+    const shopCategoryFallbackPhoto =
+      (selectedShop.shopProfile?.categoryId
+        ? categories.find((c) => c.id === selectedShop.shopProfile?.categoryId)?.sampleImage
+        : undefined) ||
+      (selectedShop.employeeCategory
+        ? EMPLOYEE_ROLE_PHOTOS[selectedShop.employeeCategory]
+        : undefined);
+    const primaryShopPhoto =
+      selectedShop.shopProfile?.shopPhoto ||
+      selectedShop.serviceProfile?.frontPhoto ||
+      selectedShop.photo ||
+      shopCategoryFallbackPhoto;
     const shopPhone = formatCustomerPhone(selectedShop, isHi);
     const tokKind = getShopTokenKind(selectedShop);
     const isBookingShop = isBookingServiceShop(selectedShop);
@@ -2602,7 +2613,10 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                   <div className="flex items-center justify-center -space-x-2">
                     {villageLiveDirectory.previewAccounts.map(({ account, fallbackPhoto }) => {
                       const thumb =
-                        account.shopProfile?.shopPhoto || account.photo || fallbackPhoto;
+                        account.shopProfile?.shopPhoto ||
+                        account.serviceProfile?.frontPhoto ||
+                        account.photo ||
+                        fallbackPhoto;
                       const label =
                         account.shopProfile?.shopName ||
                         account.serviceProfile?.serviceTitle ||
