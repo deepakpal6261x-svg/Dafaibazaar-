@@ -15,6 +15,7 @@ import { APK_DOWNLOAD_LINK } from '../data/constants';
 import type { Language, UserAccount } from '../types';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
+import { useIsNativeOrStandaloneApp } from '../utils/platform';
 
 export type ActiveTab = 'market' | 'services' | 'vehicles' | 'orders' | 'dashboard' | 'admin';
 
@@ -45,6 +46,11 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const isHi = isIndicLanguage(lang);
   const currentLangMeta = getLanguageMeta(lang);
+  const isNativeApp = useIsNativeOrStandaloneApp();
+  const hasNativeBridge =
+    typeof window !== 'undefined' &&
+    Boolean((window as { DafaiBazaarPush?: unknown }).DafaiBazaarPush);
+  const showDownloadAppButton = !isNativeApp && !hasNativeBridge;
   const [showLangModal, setShowLangModal] = useState(false);
 
   useBackHandler(showLangModal, () => setShowLangModal(false), BACK_PRIORITY.MODAL + 3);
@@ -145,16 +151,18 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
 
-            <a
-              href={APK_DOWNLOAD_LINK}
-              download="dafaibazaar-release.apk"
-              className="h-8 sm:h-10 px-2 sm:px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate max-w-[118px] sm:max-w-none">
-                {isHi ? 'ऐप डाउनलोड करें' : 'Download App'}
-              </span>
-            </a>
+            {showDownloadAppButton && (
+              <a
+                href={APK_DOWNLOAD_LINK}
+                download="dafaibazaar-release.apk"
+                className="h-8 sm:h-10 px-2 sm:px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate max-w-[118px] sm:max-w-none">
+                  {isHi ? 'ऐप डाउनलोड करें' : 'Download App'}
+                </span>
+              </a>
+            )}
 
             <button
               type="button"
