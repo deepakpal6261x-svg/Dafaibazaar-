@@ -15,7 +15,6 @@ import { APK_DOWNLOAD_LINK } from '../data/constants';
 import type { Language, UserAccount } from '../types';
 import { getLanguageMeta, INDIAN_LANGUAGES, isIndicLanguage, t } from '../utils/i18n';
 import { BACK_PRIORITY, useBackHandler } from '../utils/backNavigation';
-import { useIsNativeOrStandaloneApp } from '../utils/platform';
 
 export type ActiveTab = 'market' | 'services' | 'vehicles' | 'orders' | 'dashboard' | 'admin';
 
@@ -46,7 +45,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const isHi = isIndicLanguage(lang);
   const currentLangMeta = getLanguageMeta(lang);
-  const isNativeApp = useIsNativeOrStandaloneApp();
   const [showLangModal, setShowLangModal] = useState(false);
 
   useBackHandler(showLangModal, () => setShowLangModal(false), BACK_PRIORITY.MODAL + 3);
@@ -84,12 +82,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       {/* Clean Inside App Header: Brand — होम स्क्रीन / सेवा / वाहन / ऑर्डर / Account — भाषा (NO Register button!) */}
       <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 transform-gpu">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-full flex items-center justify-between gap-2 sm:gap-4">
+        <div className="max-w-7xl mx-auto px-2 sm:px-6 h-full flex items-center justify-between gap-1.5 sm:gap-4">
           {/* Brand Wordmark */}
           <button
             type="button"
             onClick={() => onSelectTab('market')}
-            className="text-lg sm:text-xl font-bold tracking-tight text-emerald-800 whitespace-nowrap shrink-0 h-10 inline-flex items-center cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-700 rounded"
+            className="text-sm sm:text-xl font-bold tracking-tight text-emerald-800 whitespace-nowrap shrink-0 h-9 sm:h-10 inline-flex items-center cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-700 rounded"
           >
             {t(lang, 'brandShort')}
           </button>
@@ -118,8 +116,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Notifications, Download App (Web mode only) & Language Selector */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Notifications, Download App & Language Selector */}
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink">
             {onOpenNotifications && (
               <button
                 type="button"
@@ -134,7 +132,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ? 'नोटिफ़िकेशन'
                     : 'Notifications'
                 }
-                className="relative h-10 w-10 rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 hover:text-emerald-800 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                className="relative h-8 w-8 sm:h-10 sm:w-10 rounded-lg bg-white border border-slate-200 hover:border-emerald-600 text-slate-700 hover:text-emerald-800 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
                 <Bell className="w-4 h-4 shrink-0" />
                 {unreadNotificationCount > 0 ? (
@@ -147,24 +145,24 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
 
-            {!isNativeApp && (
-              <a
-                href={APK_DOWNLOAD_LINK}
-                download="dafaibazaar-release.apk"
-                className="h-10 px-2.5 sm:px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>{isHi ? 'ऐप डाउनलोड करें' : 'Download App'}</span>
-              </a>
-            )}
+            <a
+              href={APK_DOWNLOAD_LINK}
+              download="dafaibazaar-release.apk"
+              className="h-8 sm:h-10 px-2 sm:px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate max-w-[118px] sm:max-w-none">
+                {isHi ? 'ऐप डाउनलोड करें' : 'Download App'}
+              </span>
+            </a>
 
             <button
               type="button"
               onClick={() => setShowLangModal(true)}
-              className="h-10 px-2.5 sm:px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 sm:h-10 px-2 sm:px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap min-w-0 shrink inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer"
             >
-              <Globe className="w-4 h-4 shrink-0" />
-              <span>
+              <Globe className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate">
                 {t(lang, 'languageLabel')}: {currentLangMeta.nativeName}
               </span>
             </button>
