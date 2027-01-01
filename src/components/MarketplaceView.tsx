@@ -1567,179 +1567,183 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
 
         {/* Shop Header Card: Circular Shop Icon + Immediate Full Address, Mobile, WhatsApp & In-App Chat Icon */}
         <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-5">
-            <div className="flex items-start gap-4 flex-1 min-w-0">
-              {primaryShopPhoto ? (
-                <img
-                  src={primaryShopPhoto}
-                  alt={shopDisplayName}
-                  referrerPolicy="no-referrer"
-                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-[3px] border-emerald-600/80 shadow-xs shrink-0"
-                />
-              ) : (
-                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-emerald-50 border-[3px] border-emerald-600/80 flex items-center justify-center text-emerald-800 font-bold text-2xl sm:text-3xl shrink-0">
-                  {shopDisplayName.slice(0, 1) || 'द'}
-                </div>
-              )}
+          <div className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="flex items-start gap-3.5 sm:gap-4 flex-1 min-w-0">
+                {primaryShopPhoto ? (
+                  <img
+                    src={primaryShopPhoto}
+                    alt={shopDisplayName}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-[3px] border-emerald-600/80 shadow-xs shrink-0"
+                  />
+                ) : (
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-emerald-50 border-[3px] border-emerald-600/80 flex items-center justify-center text-emerald-800 font-bold text-2xl sm:text-3xl shrink-0">
+                    {shopDisplayName.slice(0, 1) || 'द'}
+                  </div>
+                )}
 
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-                    {shopDisplayName}
-                  </h1>
-                  <span
-                    className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${
-                      isShopOrProviderOpen
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-red-50 text-red-700 border-red-200'
-                    }`}
-                  >
-                    {isShopAccount
-                      ? isShopOrProviderOpen
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                      {shopDisplayName}
+                    </h1>
+                    <span
+                      className={`text-xs font-bold px-2.5 py-0.5 rounded-lg border ${
+                        isShopOrProviderOpen
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-red-50 text-red-700 border-red-200'
+                      }`}
+                    >
+                      {isShopAccount
+                        ? isShopOrProviderOpen
+                          ? isHi
+                            ? '● दुकान चालू (On)'
+                            : '● Shop Open (On)'
+                          : isHi
+                          ? '● दुकान अभी बंद (Off) है'
+                          : '● Shop Closed (Off)'
+                        : isShopOrProviderOpen
                         ? isHi
-                          ? '● दुकान चालू (On)'
-                          : '● Shop Open (On)'
+                          ? '● अभी उपलब्ध (On)'
+                          : '● Available (On)'
                         : isHi
-                        ? '● दुकान अभी बंद (Off) है'
-                        : '● Shop Closed (Off)'
-                      : isShopOrProviderOpen
-                      ? isHi
-                        ? '● अभी उपलब्ध (On)'
-                        : '● Available (On)'
-                      : isHi
-                      ? '● अभी व्यस्त (Off)'
-                      : '● Busy (Off)'}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-                  <span className="font-semibold text-slate-800">
-                    {isShopAccount
-                      ? isHi
-                        ? `दुकानदार: ${selectedShop.name}`
-                        : `Owner: ${selectedShop.name}`
-                      : isHi
-                      ? `सेवा प्रदाता: ${selectedShop.name}`
-                      : `Provider: ${selectedShop.name}`}
-                  </span>
-                  {selectedShop.shopProfile?.openTime && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {selectedShop.shopProfile.openTime} – {selectedShop.shopProfile.closeTime}
-                      </span>
-                    </>
-                  )}
-                  {!isShopAccount && selectedShop.serviceProfile?.rateAmount ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono font-bold text-emerald-800">
-                        ₹{selectedShop.serviceProfile.rateAmount}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-
-                {/* Full Address, Mobile Number, WhatsApp Number */}
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm text-slate-800">
-                  <div className="flex items-start gap-2">
-                    <MapPin className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                    <span>
-                      <span className="font-bold text-slate-900">
-                        {isHi ? 'पूरा पता: ' : 'Full Address: '}
-                      </span>
-                      {formatFullCustomerAddress(selectedShop.address, isHi)}
+                        ? '● अभी व्यस्त (Off)'
+                        : '● Busy (Off)'}
                     </span>
                   </div>
 
-                  {selectedShop.contactEnabled !== false && shopPhone.hasPhone && (
-                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1.5 border-t border-slate-200/80">
-                      <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-slate-900">
-                        <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-slate-600">
+                    <span className="font-semibold text-slate-800">
+                      {isShopAccount
+                        ? isHi
+                          ? `दुकानदार: ${selectedShop.name}`
+                          : `Owner: ${selectedShop.name}`
+                        : isHi
+                        ? `सेवा प्रदाता: ${selectedShop.name}`
+                        : `Provider: ${selectedShop.name}`}
+                    </span>
+                    {selectedShop.shopProfile?.openTime && (
+                      <>
+                        <span aria-hidden="true">·</span>
                         <span>
-                          {isHi ? 'मोबाइल नंबर:' : 'Mobile:'} {shopPhone.display}
+                          {selectedShop.shopProfile.openTime} – {selectedShop.shopProfile.closeTime}
                         </span>
-                      </span>
-                      {shopPhone.hasWhatsapp && (
-                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums font-bold text-emerald-800">
-                          <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
-                          <span>
-                            {isHi ? 'WhatsApp नंबर:' : 'WhatsApp:'} {shopPhone.whatsappDisplay}
-                          </span>
+                      </>
+                    )}
+                    {!isShopAccount && selectedShop.serviceProfile?.rateAmount ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono font-bold text-emerald-800">
+                          ₹{selectedShop.serviceProfile.rateAmount}
                         </span>
-                      )}
-                    </div>
-                  )}
+                      </>
+                    ) : null}
+                  </div>
                 </div>
+              </div>
 
-                {/* Contact Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <ContactActionButtons
-                    lang={lang}
-                    mobile={selectedShop.mobile}
-                    contactEnabled={selectedShop.contactEnabled}
-                    callingStartTime={selectedShop.callingStartTime}
-                    callingEndTime={selectedShop.callingEndTime}
-                    recipientName={shopDisplayName}
-                    compact
-                  />
-
-                  {tokKind && (
-                    <button
-                      type="button"
-                      onClick={() => setTokenModalTarget({ shop: selectedShop, kind: tokKind })}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <Ticket className="w-4 h-4 shrink-0" />
-                      <span>
-                        {tokKind === 'csc'
-                          ? isHi
-                            ? 'CSC टोकन लें'
-                            : 'Get CSC Token'
-                          : isHi
-                          ? 'सैलून टोकन लें'
-                          : 'Get Salon Token'}
-                      </span>
-                    </button>
-                  )}
-
-                  {isBookingShop && shopProds.length === 0 && user?.id !== selectedShop.id && (
-                    <button
-                      type="button"
-                      onClick={() => openShopBookingModal(selectedShop)}
-                      className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <Calendar className="w-4 h-4 shrink-0" />
-                      <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
-                    </button>
-                  )}
-                </div>
-
-                <StarRatingControl
-                  targetType="shop"
-                  targetId={selectedShop.id}
-                  ratingAvg={selectedShop.ratingAvg}
-                  ratingCount={selectedShop.ratingCount}
-                  ratingsByUser={selectedShop.ratingsByUser}
-                  lang={lang}
-                  user={user}
-                  isOwner={user?.id === selectedShop.id}
-                  onOpenAuth={onOpenAuth}
-                  onRated={() => onRefreshData?.()}
-                />
-
-                {selectedShop.shopProfile?.deliveryArea && (
-                  <p className="text-xs text-slate-500">
-                    {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
-                    {selectedShop.shopProfile.deliveryArea}
-                  </p>
-                )}
+              <div className="text-xs font-semibold text-emerald-800 sm:text-right shrink-0">
+                {shopProds.length} {isHi ? 'सामान उपलब्ध' : 'items listed'}
               </div>
             </div>
 
-            <div className="text-xs font-semibold text-emerald-800 sm:text-right shrink-0">
-              {shopProds.length} {isHi ? 'सामान उपलब्ध' : 'items listed'}
+            {/* Full-Width Full Address, Mobile Number, WhatsApp Number */}
+            <div className="w-full p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-slate-900">
+              <div className="flex items-start gap-2.5 text-base leading-relaxed">
+                <MapPin className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <p className="min-w-0 flex-1 break-words">
+                  <span className="font-bold text-slate-900">
+                    {isHi ? 'पूरा पता: ' : 'Full Address: '}
+                  </span>
+                  <span className="font-medium text-slate-900">
+                    {formatFullCustomerAddress(selectedShop.address, isHi)}
+                  </span>
+                </p>
+              </div>
+
+              {selectedShop.contactEnabled !== false && shopPhone.hasPhone && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-slate-200/80 text-sm sm:text-base">
+                  <div className="flex items-center gap-2 font-mono tabular-nums font-bold text-slate-900 min-w-0">
+                    <Phone className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span className="truncate">
+                      {isHi ? 'मोबाइल:' : 'Mobile:'} {shopPhone.display}
+                    </span>
+                  </div>
+                  {shopPhone.hasWhatsapp && (
+                    <div className="flex items-center gap-2 font-mono tabular-nums font-bold text-emerald-800 min-w-0">
+                      <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="truncate">
+                        {isHi ? 'WhatsApp:' : 'WhatsApp:'} {shopPhone.whatsappDisplay}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Contact Action Buttons & Rating */}
+            <div className="flex flex-wrap items-center gap-2">
+              <ContactActionButtons
+                lang={lang}
+                mobile={selectedShop.mobile}
+                contactEnabled={selectedShop.contactEnabled}
+                callingStartTime={selectedShop.callingStartTime}
+                callingEndTime={selectedShop.callingEndTime}
+                recipientName={shopDisplayName}
+                compact
+              />
+
+              {tokKind && (
+                <button
+                  type="button"
+                  onClick={() => setTokenModalTarget({ shop: selectedShop, kind: tokKind })}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Ticket className="w-4 h-4 shrink-0" />
+                  <span>
+                    {tokKind === 'csc'
+                      ? isHi
+                        ? 'CSC टोकन लें'
+                        : 'Get CSC Token'
+                      : isHi
+                      ? 'सैलून टोकन लें'
+                      : 'Get Salon Token'}
+                  </span>
+                </button>
+              )}
+
+              {isBookingShop && shopProds.length === 0 && user?.id !== selectedShop.id && (
+                <button
+                  type="button"
+                  onClick={() => openShopBookingModal(selectedShop)}
+                  className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Calendar className="w-4 h-4 shrink-0" />
+                  <span>{isHi ? 'बुक करें' : 'Book Now'}</span>
+                </button>
+              )}
+            </div>
+
+            <StarRatingControl
+              targetType="shop"
+              targetId={selectedShop.id}
+              ratingAvg={selectedShop.ratingAvg}
+              ratingCount={selectedShop.ratingCount}
+              ratingsByUser={selectedShop.ratingsByUser}
+              lang={lang}
+              user={user}
+              isOwner={user?.id === selectedShop.id}
+              onOpenAuth={onOpenAuth}
+              onRated={() => onRefreshData?.()}
+            />
+
+            {selectedShop.shopProfile?.deliveryArea && (
+              <p className="text-xs text-slate-500">
+                {isHi ? 'डिलीवरी क्षेत्र: ' : 'Delivery area: '}
+                {selectedShop.shopProfile.deliveryArea}
+              </p>
+            )}
           </div>
 
           {(selectedShop.shopProfile?.shopPhoto || selectedShop.shopProfile?.itemPhoto) &&
@@ -1796,13 +1800,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               : 'This shopkeeper has not uploaded product photos yet.'}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
             {shopProds.map((prod) => (
               <article
                 key={prod.id}
-                className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col"
+                className="h-full rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col justify-between"
               >
-                <div className="aspect-4/3 bg-slate-100 relative overflow-hidden">
+                <div className="aspect-4/3 bg-slate-100 relative overflow-hidden shrink-0">
                   <button
                     type="button"
                     onClick={() => setSelectedProduct(prod)}
@@ -1827,7 +1831,7 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         ? 'पसंद लिस्ट में जोड़ें'
                         : 'Add to favorites'
                     }
-                    className={`absolute top-2.5 right-2.5 min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                    className={`absolute top-2 right-2 min-h-[34px] min-w-[34px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                       favoriteProductIds.includes(prod.id)
                         ? 'bg-rose-50/95 border-rose-300 text-rose-600'
                         : 'bg-white/95 border-slate-200 text-slate-600 hover:text-rose-600'
@@ -1840,13 +1844,13 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                     />
                   </button>
                 </div>
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2.5">
                   <button
                     type="button"
                     onClick={() => setSelectedProduct(prod)}
                     className="text-left cursor-pointer"
                   >
-                    <div className="text-xs text-slate-500 flex items-center gap-2">
+                    <div className="text-[11px] sm:text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
                       <span>{prod.unitWeight}</span>
                       <StarRatingBadge
                         ratingAvg={prod.ratingAvg}
@@ -1856,24 +1860,24 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
                         compact
                       />
                     </div>
-                    <h3 className="text-base font-bold text-slate-900 mt-0.5 hover:text-emerald-800">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-0.5 leading-snug line-clamp-2 hover:text-emerald-800">
                       {prod.name}
                     </h3>
                   </button>
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-3">
+                  <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="font-mono tabular-nums">
-                      <span className="text-lg font-bold text-slate-900">₹{prod.price}</span>
+                      <span className="text-base sm:text-lg font-bold text-slate-900">₹{prod.price}</span>
                       {prod.mrp > prod.price && (
-                        <span className="ml-2 text-xs text-slate-400 line-through">₹{prod.mrp}</span>
+                        <span className="ml-1.5 text-[11px] sm:text-xs text-slate-400 line-through">₹{prod.mrp}</span>
                       )}
                     </div>
-                    {renderSingleItemAction(prod, selectedShop)}
+                    {renderSingleItemAction(prod, selectedShop, true)}
                   </div>
                 </div>
                 {distanceKm !== null && (
-                  <div className="px-4 py-2 bg-emerald-50/75 border-t border-emerald-100 text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
+                  <div className="px-2.5 sm:px-3.5 py-1.5 bg-emerald-50/75 border-t border-emerald-100 text-[11px] sm:text-xs font-bold text-emerald-900 flex items-center gap-1.5 font-mono tabular-nums">
                     <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                    <span>{formatHomeDistanceLabel(distanceKm, lang)}</span>
+                    <span className="truncate">{formatHomeDistanceLabel(distanceKm, lang)}</span>
                   </div>
                 )}
               </article>
