@@ -9,6 +9,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Heart,
   Image as ImageIcon,
   Lock,
   LogOut,
@@ -20,6 +21,8 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  ShoppingBag,
+  Store,
   Tag,
   Ticket,
   Trash2,
@@ -84,6 +87,9 @@ interface EmployeeDashboardProps {
   onOpenAuth: () => void;
   onOpenRegisterCustomer?: () => void;
   onOpenRegisterEmployee?: () => void;
+  onOpenOrders?: () => void;
+  onOpenFavorites?: () => void;
+  favoriteCount?: number;
   paymentGatewayConfigured: boolean;
   onBackToHome?: () => void;
   loadingOrders?: boolean;
@@ -106,10 +112,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   onOpenAuth,
   onOpenRegisterCustomer,
   onOpenRegisterEmployee,
+  onOpenOrders,
+  onOpenFavorites,
+  favoriteCount = 0,
   onBackToHome,
   loadingOrders = false,
 }) => {
   const isHi = lang !== 'en';
+  const becomeEmployeeRef = useRef<HTMLDivElement | null>(null);
+  const myCustomerOrdersCount = user ? orders.filter((o) => o.customerId === user.id).length : 0;
+  const myCustomerBookingsCount = user ? bookings.filter((b) => b.customerId === user.id).length : 0;
   const isShopkeeper = user?.role === 'employee' && user.employeeCategory === 'shopkeeper';
   const isDeliveryPartner =
     user?.role === 'employee' &&
@@ -1018,7 +1030,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       <div className="max-w-3xl mx-auto px-4 py-8 space-y-4">
         <div className="rounded-3xl bg-white border border-slate-200 p-8 sm:p-10 text-center space-y-4">
           <h1 className="text-2xl font-bold text-slate-900">
-            {isHi ? 'अपना Account खोलें' : 'Open Your Account'}
+            {isHi ? 'अपना अकाउंट खोलें' : 'Open Your Account'}
           </h1>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
             {isHi
@@ -1030,7 +1042,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             onClick={onOpenAuth}
             className="min-h-[48px] px-6 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm cursor-pointer"
           >
-            {isHi ? 'Account लॉगिन करें' : 'Account Login'}
+            {isHi ? 'अकाउंट लॉग-इन करें' : 'Account Login'}
           </button>
           {(onOpenRegisterCustomer || onOpenRegisterEmployee) && (
             <div className="pt-4 border-t border-slate-100 space-y-2.5">
@@ -1306,9 +1318,9 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           <div className="text-xs font-semibold text-emerald-800">
             {user.role === 'customer'
               ? isHi
-                ? 'ग्राहक Account · हमेशा मुफ्त (₹0) · स्थायी सेशन सक्रिय'
+                ? 'ग्राहक अकाउंट · हमेशा मुफ्त (₹0) · स्थायी सेशन सक्रिय'
                 : 'Customer Account · Always Free (₹0) · Persistent Session Active'
-              : `${isHi ? 'कर्मचारी Account रूम' : 'Employee Account Room'} · ${isHi ? roleMeta?.labelHi : roleMeta?.labelEn}${user.customCategoryName ? ` (${user.customCategoryName})` : ''} · ${isHi ? 'स्थायी सेशन सक्रिय' : 'Persistent Session'}`}
+              : `${isHi ? 'कर्मचारी अकाउंट रूम' : 'Employee Account Room'} · ${isHi ? roleMeta?.labelHi : roleMeta?.labelEn}${user.customCategoryName ? ` (${user.customCategoryName})` : ''} · ${isHi ? 'स्थायी सेशन सक्रिय' : 'Persistent Session'}`}
           </div>
           <h1 className="text-2xl font-bold text-slate-900 mt-0.5">
             {isShopkeeper ? user.shopProfile?.shopName || user.name : user.name}
@@ -1429,7 +1441,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
             className="min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            <span>{isHi ? 'लॉगआउट (Logout)' : 'Logout'}</span>
+            <span>{isHi ? 'लॉग-आउट' : 'Logout'}</span>
           </button>
         </div>
       </div>
@@ -1450,7 +1462,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <ClipboardList className="w-5 h-5 text-emerald-300" />
               <div>
                 <div className="text-xs font-semibold text-emerald-200">
-                  {isHi ? 'कर्मचारी Account · मेरे पास आए ऑर्डर व बुकिंग' : 'Employee Account · Incoming Orders & Bookings'}
+                  {isHi ? 'कर्मचारी अकाउंट · मेरे पास आए ऑर्डर व बुकिंग' : 'Employee Account · Incoming Orders & Bookings'}
                 </div>
                 <div className="text-lg font-bold">
                   {isHi
@@ -1786,6 +1798,55 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       {/* Customer Dashboard Summary + Self-Only Personal Bank / UPI Section */}
       {user.role === 'customer' && (
         <div className="space-y-6">
+          {/* Complete Hindi Quick Account Menu (Zero Clipped Sections) */}
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              {isHi ? 'मेरा अकाउंट मेनू' : 'My Account Menu'}
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenOrders}
+                className="min-h-[54px] px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-900 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center cursor-pointer transition-colors"
+              >
+                <ShoppingBag className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{isHi ? `मेरे ऑर्डर (${orders.length})` : `My Orders (${orders.length})`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenOrders}
+                className="min-h-[54px] px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-900 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center cursor-pointer transition-colors"
+              >
+                <ClipboardList className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{isHi ? `मेरी बुकिंग (${bookings.length})` : `My Bookings (${bookings.length})`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenFavorites}
+                className="min-h-[54px] px-3 py-2.5 rounded-xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-900 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center cursor-pointer transition-colors"
+              >
+                <Heart className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{isHi ? `पसंदीदा (${favoriteCount})` : `Favorites (${favoriteCount})`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => becomeEmployeeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="min-h-[54px] px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-950 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center cursor-pointer transition-colors"
+              >
+                <Store className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{isHi ? 'दुकान / सेवा जोड़ें' : 'Add Shop / Service'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="col-span-2 sm:col-span-1 min-h-[54px] px-3 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-800 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center cursor-pointer transition-colors"
+              >
+                <LogOut className="w-4 h-4 text-red-700 shrink-0" />
+                <span>{isHi ? 'लॉग-आउट' : 'Logout'}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="rounded-2xl bg-white border border-slate-200 p-5">
               <div className="text-xs text-slate-500">{isHi ? 'कुल ऑर्डर' : 'Total Orders'}</div>
@@ -1806,20 +1867,22 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
 
           {/* Customer Inside-Account Upgrade: Create Shopkeeper or Employee Account */}
-          <BecomeEmployeeCard
-            lang={lang}
-            user={user}
-            categories={categories}
-            onUpgraded={(updated) => {
-              onUserUpdated(updated);
-              onRefreshAll();
-              setNotice(
-                isHi
-                  ? 'बधाई हो! आपका दुकानदार / कर्मचारी अकाउंट सफलतापूर्वक बन गया है।'
-                  : 'Congratulations! Your Shopkeeper / Employee account is now active.'
-              );
-            }}
-          />
+          <div ref={becomeEmployeeRef}>
+            <BecomeEmployeeCard
+              lang={lang}
+              user={user}
+              categories={categories}
+              onUpgraded={(updated) => {
+                onUserUpdated(updated);
+                onRefreshAll();
+                setNotice(
+                  isHi
+                    ? 'बधाई हो! आपका दुकानदार / कर्मचारी अकाउंट सफलतापूर्वक बन गया है।'
+                    : 'Congratulations! Your Shopkeeper / Employee account is now active.'
+                );
+              }}
+            />
+          </div>
 
           <form
             onSubmit={handleSaveBankUpi}
@@ -1929,50 +1992,89 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       {/* Employee Account Room Navigation Tabs */}
       {isEmployee && (
         <>
-          <div className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100 w-fit">
-            <button
-              type="button"
-              onClick={() => setTab('main')}
-              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
-                tab === 'main' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {isHi ? `मेरा सामान (${myProducts.length})` : `My Products (${myProducts.length})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab('orders');
-                window.setTimeout(() => {
-                  ordersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 40);
-              }}
-              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
-                tab === 'orders'
-                  ? 'bg-white text-emerald-800 shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              {isHi ? `आए हुए ऑर्डर (${totalIncomingCount})` : `Incoming Orders (${totalIncomingCount})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('bank')}
-              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
-                tab === 'bank' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {isHi ? 'भुगतान QR कोड व खाता बही' : 'Payment QR Code & Ledger'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('profile')}
-              className={`min-h-[42px] px-4 rounded-lg text-sm font-semibold cursor-pointer ${
-                tab === 'profile' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              {isHi ? 'Account सेटिंग्स · मोबाइल व श्रेणी' : 'Account Settings · Mobile & Category'}
-            </button>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-xl bg-slate-100 w-full">
+              <button
+                type="button"
+                onClick={() => setTab('main')}
+                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer ${
+                  tab === 'main' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {isHi ? `मेरा सामान (${myProducts.length})` : `My Products (${myProducts.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('orders');
+                  window.setTimeout(() => {
+                    ordersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 40);
+                }}
+                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer ${
+                  tab === 'orders'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                {isHi ? `आए हुए ऑर्डर (${totalIncomingCount})` : `Incoming Orders (${totalIncomingCount})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('bank')}
+                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer ${
+                  tab === 'bank' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {isHi ? 'भुगतान QR व खाता बही' : 'Payment QR Code & Ledger'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('profile')}
+                className={`min-h-[44px] px-3 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer ${
+                  tab === 'profile' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                {isHi ? 'प्रोफ़ाइल व सेटिंग्स' : 'Profile & Settings'}
+              </button>
+            </div>
+
+            {(onOpenOrders || onOpenFavorites) && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {onOpenOrders && (
+                  <button
+                    type="button"
+                    onClick={onOpenOrders}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ShoppingBag className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>
+                      {isHi
+                        ? `मेरे ऑर्डर व बुकिंग (${myCustomerOrdersCount + myCustomerBookingsCount})`
+                        : `My Orders & Bookings (${myCustomerOrdersCount + myCustomerBookingsCount})`}
+                    </span>
+                  </button>
+                )}
+                {onOpenFavorites && (
+                  <button
+                    type="button"
+                    onClick={onOpenFavorites}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-300 text-slate-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Heart className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{isHi ? `पसंदीदा (${favoriteCount})` : `Favorites (${favoriteCount})`}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="col-span-2 sm:col-span-1 min-h-[44px] px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 text-red-700 shrink-0" />
+                  <span>{isHi ? 'लॉग-आउट' : 'Logout'}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* ALL CATEGORIES MAIN TAB: UNLIMITED PRODUCTS VIA CAMERA OR PHONE GALLERY */}

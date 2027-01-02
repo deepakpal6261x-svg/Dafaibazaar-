@@ -28,6 +28,17 @@ export type PendingOrderIntent =
       providerId: string;
       kind: 'salon' | 'csc';
       createdAt: number;
+    }
+  | {
+      type: 'shop_token';
+      shopId: string;
+      kind: 'salon' | 'csc';
+      createdAt: number;
+    }
+  | {
+      type: 'cart_add';
+      productId: string;
+      createdAt: number;
     };
 
 const PENDING_INTENT_KEY = 'dafaibazaar_pending_order_intent_v1';
@@ -58,7 +69,9 @@ export function loadPendingOrderIntent(): PendingOrderIntent | null {
       parsed.type === 'cart_checkout' ||
       parsed.type === 'shop_booking' ||
       parsed.type === 'service_booking' ||
-      parsed.type === 'token'
+      parsed.type === 'token' ||
+      parsed.type === 'shop_token' ||
+      parsed.type === 'cart_add'
     ) {
       return parsed as PendingOrderIntent;
     }

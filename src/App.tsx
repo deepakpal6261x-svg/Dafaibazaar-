@@ -97,6 +97,7 @@ export default function App() {
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [authInitialRole, setAuthInitialRole] = useState<'customer' | 'employee'>('customer');
   const [authLoginOnly, setAuthLoginOnly] = useState(false);
+  const [authCustomerOnly, setAuthCustomerOnly] = useState(false);
 
   // Search, location (100% free phone GPS + Haversine + pincode + OpenStreetMap) & category navigation
   const [searchQuery, setSearchQuery] = useState('');
@@ -140,6 +141,7 @@ export default function App() {
     loadPendingOrderIntent()
   );
   const [restoredIntent, setRestoredIntent] = useState<PendingOrderIntent | null>(null);
+  const pendingCartProductRef = useRef<Product | null>(null);
 
   useEffect(() => {
     saveCartToStorage(cart);
@@ -197,7 +199,9 @@ export default function App() {
     authOpen,
     () => {
       setAuthOpen(false);
+      setAuthCustomerOnly(false);
       setPendingIntent(null);
+      pendingCartProductRef.current = null;
       clearPendingOrderIntent();
     },
     BACK_PRIORITY.MODAL + 1
@@ -921,22 +925,26 @@ export default function App() {
     setAuthInitialMode('login');
     setAuthInitialRole('customer');
     setAuthLoginOnly(true);
+    setAuthCustomerOnly(false);
     setAuthOpen(true);
   };
 
-  // Guest attempted an order/booking/token action: save intent, open login, and restore after sign-in
+  // Guest attempted a buy/order/booking/cart/token action: save intent, open ONLY customer login/signup, and restore after sign-in
   const handleRequireAuthForIntent = useCallback((intent: PendingOrderIntent) => {
     savePendingOrderIntent(intent);
     setPendingIntent(intent);
     setAuthInitialMode('login');
     setAuthInitialRole('customer');
-    setAuthLoginOnly(true);
+    setAuthLoginOnly(false);
+    setAuthCustomerOnly(true);
     setAuthOpen(true);
   }, []);
 
   const handleCloseAuthModal = useCallback(() => {
     setAuthOpen(false);
+    setAuthCustomerOnly(false);
     setPendingIntent(null);
+    pendingCartProductRef.current = null;
     clearPendingOrderIntent();
   }, []);
 
@@ -949,6 +957,7 @@ export default function App() {
     setAuthInitialMode('register');
     setAuthInitialRole('customer');
     setAuthLoginOnly(false);
+    setAuthCustomerOnly(true);
     setAuthOpen(true);
   };
 
@@ -957,13 +966,17 @@ export default function App() {
     setAuthInitialMode('register');
     setAuthInitialRole('employee');
     setAuthLoginOnly(false);
+    setAuthCustomerOnly(false);
     setAuthOpen(true);
   };
 
   const handleAuthSuccess = (loggedUser: UserAccount) => {
     const savedIntent = pendingIntent ?? loadPendingOrderIntent();
+    const savedCartProduct = pendingCartProductRef.current;
+    pendingCartProductRef.current = null;
     clearPendingOrderIntent();
     setPendingIntent(null);
+    setAuthCustomerOnly(false);
 
     setUser(loggedUser);
     const pt = resolveAddressPoint(loggedUser.address);
@@ -972,13 +985,39 @@ export default function App() {
     setAuthOpen(false);
 
     if (savedIntent) {
-      if (savedIntent.type === 'cart_checkout') {
+      if (savedIntent.type === 'cart_add') {
+        const matchedProduct =
+          (savedCartProduct && savedCartProduct.id === savedIntent.productId
+            ? savedCartProduct
+            : null) ||
+          allCatalogProducts.find((p) => p.id === savedIntent.productId) ||
+          products.find((p) => p.id === savedIntent.productId) ||
+          providerProducts.find((p) => p.id === savedIntent.productId) ||
+          null;
+        if (matchedProduct && matchedProduct.shopkeeperId !== loggedUser.id) {
+          setCart((prev) => {
+            const existing = prev.find((c) => c.product.id === matchedProduct.id);
+            if (existing) {
+              return prev.map((c) =>
+                c.product.id === matchedProduct.id ? { ...c, qty: c.qty + 1 } : c
+              );
+            }
+            return [...prev, { product: matchedProduct, qty: 1 }];
+          });
+        }
+        setShowFavoritesModal(false);
+        setActiveTab('orders');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (savedIntent.type === 'cart_checkout') {
+        setShowFavoritesModal(false);
         setActiveTab('orders');
         setRestoredIntent(savedIntent);
-      } else if (savedIntent.type === 'shop_booking') {
+      } else if (savedIntent.type === 'shop_booking' || savedIntent.type === 'shop_token') {
+        setShowFavoritesModal(false);
         setActiveTab('market');
         setRestoredIntent(savedIntent);
       } else if (savedIntent.type === 'service_booking' || savedIntent.type === 'token') {
+        setShowFavoritesModal(false);
         setActiveTab(savedIntent.mode);
         setRestoredIntent(savedIntent);
       }
@@ -1008,8 +1047,10 @@ export default function App() {
     }
     clearPersistedClientSession();
     clearPendingOrderIntent();
+    pendingCartProductRef.current = null;
     setPendingIntent(null);
     setRestoredIntent(null);
+    setAuthCustomerOnly(false);
     setUser(null);
     setAuthOpen(false);
     setShowFavoritesModal(false);
@@ -1023,7 +1064,16 @@ export default function App() {
   };
 
   const handleAddToCart = (product: Product) => {
-    if (user && product.shopkeeperId === user.id) return;
+    if (!user) {
+      pendingCartProductRef.current = product;
+      handleRequireAuthForIntent({
+        type: 'cart_add',
+        productId: product.id,
+        createdAt: Date.now(),
+      });
+      return;
+    }
+    if (product.shopkeeperId === user.id) return;
     setCart((prev) => {
       const existing = prev.find((c) => c.product.id === product.id);
       if (existing) {
@@ -1266,7 +1316,9 @@ export default function App() {
             onOpenAuth={handleOpenInsideLogin}
             onRequireAuthForIntent={handleRequireAuthForIntent}
             restoredShopBookingIntent={
-              restoredIntent?.type === 'shop_booking' ? restoredIntent : null
+              restoredIntent?.type === 'shop_booking' || restoredIntent?.type === 'shop_token'
+                ? restoredIntent
+                : null
             }
             onConsumeRestoredShopBookingIntent={handleConsumeRestoredIntent}
             onBookingCreated={(popupData) => {
@@ -1384,6 +1436,13 @@ export default function App() {
             onOpenAuth={handleOpenInsideLogin}
             onOpenRegisterCustomer={handleGateCustomerAccount}
             onOpenRegisterEmployee={handleGateEmployeeAccount}
+            onOpenOrders={() => {
+              setSelectedCategoryId(null);
+              setActiveTab('orders');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenFavorites={() => setShowFavoritesModal(true)}
+            favoriteCount={favoriteShopIds.length + favoriteProductIds.length}
             paymentGatewayConfigured={paymentGatewayConfigured}
             loadingOrders={userDataLoading}
             onBackToHome={() => {
@@ -1598,16 +1657,19 @@ export default function App() {
             initialMode={authInitialMode}
             initialRole={authInitialRole}
             loginOnly={authLoginOnly}
+            customerOnly={authCustomerOnly}
             onClose={handleCloseAuthModal}
             onSuccess={handleAuthSuccess}
             onSwitchToRegister={
-              authInitialMode === 'login' ? handleGateCustomerAccount : undefined
+              !authCustomerOnly && authInitialMode === 'login'
+                ? handleGateCustomerAccount
+                : undefined
             }
             intentNotice={
               pendingIntent
                 ? isIndicLanguage(lang)
-                  ? 'लॉगिन करते ही आप सीधे अपने चुने हुए ऑर्डर/बुकिंग पर वापस पहुँच जाएँगे।'
-                  : 'After login, you will return straight to your saved order/booking.'
+                  ? 'खरीदने, ऑर्डर या बुकिंग के लिए ग्राहक अकाउंट से लॉग-इन करें या नया ग्राहक अकाउंट बनाएँ — लॉग-इन होते ही आपका ऑर्डर/बुकिंग वहीं से आगे बढ़ेगा।'
+                  : 'Sign in or create a Customer account to buy, order, or book — your pending order/booking will resume right away.'
                 : null
             }
           />

@@ -47,6 +47,7 @@ interface AuthModalProps {
   initialMode?: 'login' | 'register';
   initialRole?: 'customer' | 'employee';
   loginOnly?: boolean;
+  customerOnly?: boolean;
   onClose: () => void;
   onSuccess: (user: UserAccount) => void;
   onSwitchToRegister?: () => void;
@@ -113,6 +114,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialMode = 'login',
   initialRole = 'customer',
   loginOnly = false,
+  customerOnly = false,
   onClose,
   onSuccess,
   onSwitchToRegister,
@@ -120,13 +122,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 }) => {
   const isHi = isIndicLanguage(lang);
   const [mode, setMode] = useState<'login' | 'register'>(loginOnly ? 'login' : initialMode);
-  const [role, setRole] = useState<'customer' | 'employee'>(initialRole);
+  const [role, setRole] = useState<'customer' | 'employee'>(customerOnly ? 'customer' : initialRole);
+  const effectiveRole: 'customer' | 'employee' = customerOnly ? 'customer' : role;
 
   useEffect(() => {
     setMode(loginOnly ? 'login' : initialMode);
-    setRole(initialRole);
+    setRole(customerOnly ? 'customer' : initialRole);
     setError(null);
-  }, [loginOnly, initialMode, initialRole]);
+  }, [loginOnly, initialMode, initialRole, customerOnly]);
 
   // Shared credentials
   const [mobile, setMobile] = useState('');
@@ -250,7 +253,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, [isCustomMode, isRiderSelected, isDeliverySelected, riderVehicleId, deliveryVehicleId, selectedOption]);
 
   const showAadhaarPhotoField =
-    role === 'employee' && isAadhaarPhotoAllowedCategory(resolvedEmployeeCategory);
+    effectiveRole === 'employee' && isAadhaarPhotoAllowedCategory(resolvedEmployeeCategory);
 
   const handleStateChange = (nextState: string) => {
     setStateName(nextState);
@@ -365,7 +368,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setLoading(false);
         return;
       }
-      if (role === 'employee' && isCustomMode && customCategoryName.trim().length < 2) {
+      if (effectiveRole === 'employee' && isCustomMode && customCategoryName.trim().length < 2) {
         setError(isHi ? 'कृपया अपनी श्रेणी का नाम लिखें' : 'Please write your category name');
         setLoading(false);
         return;
@@ -376,7 +379,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         name: name.trim(),
         mobile: mobile.trim(),
         pin: pin.trim(),
-        role,
+        role: effectiveRole,
         address: {
           state: stateName,
           district: cleanDistrict,
@@ -391,7 +394,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         },
       };
 
-      if (role === 'employee') {
+      if (effectiveRole === 'employee') {
         payload.employeeCategory = resolvedEmployeeCategory;
         if (customCategoryName.trim().length >= 2) {
           payload.customCategoryName = customCategoryName.trim();
@@ -479,18 +482,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const screenTitle =
-    mode === 'login'
+  const screenTitle = customerOnly
+    ? mode === 'login'
       ? isHi
-        ? 'पहले से जुड़े हैं — लॉगिन करें'
-        : 'Already Joined — Login'
-      : role === 'customer'
-      ? isHi
-        ? 'ग्राहक जोड़ें'
-        : 'Add Customer'
+        ? 'ग्राहक अकाउंट लॉग-इन'
+        : 'Customer Account Login'
       : isHi
-      ? 'दुकान जोड़ें'
-      : 'Add Shop';
+      ? 'नया ग्राहक अकाउंट बनाएँ'
+      : 'Create Customer Account'
+    : mode === 'login'
+    ? isHi
+      ? 'पहले से जुड़े हैं — लॉगिन करें'
+      : 'Already Joined — Login'
+    : effectiveRole === 'customer'
+    ? isHi
+      ? 'ग्राहक जोड़ें'
+      : 'Add Customer'
+    : isHi
+    ? 'दुकान जोड़ें'
+    : 'Add Shop';
 
   return (
     <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-white flex flex-col overflow-hidden">
@@ -525,6 +535,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {intentNotice && (
             <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 font-medium">
               {intentNotice}
+            </div>
+          )}
+
+          {customerOnly && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                className={`min-h-[44px] px-3 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                  mode === 'login'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isHi ? 'ग्राहक लॉग-इन' : 'Customer Login'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                className={`min-h-[44px] px-3 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-white text-emerald-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {isHi ? 'नया ग्राहक अकाउंट' : 'New Customer Account'}
+              </button>
             </div>
           )}
 
@@ -745,7 +788,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               {/* Employee All 33 Categories Selection + Write Custom Category */}
-              {role === 'employee' && (
+              {effectiveRole === 'employee' && (
                 <div className="space-y-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
@@ -1213,10 +1256,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ? isHi
                 ? 'लॉगिन करें'
                 : 'Login'
-              : role === 'customer'
+              : effectiveRole === 'customer'
               ? isHi
-                ? 'ग्राहक जोड़ें (₹0 मुफ्त)'
-                : 'Add Customer (₹0 Free)'
+                ? 'ग्राहक अकाउंट बनाएँ (₹0 मुफ्त)'
+                : 'Create Customer Account (₹0 Free)'
               : isHi
               ? 'दुकान जोड़ें'
               : 'Add Shop'}
@@ -1241,11 +1284,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </p>
                 </div>
               )}
-              {onSwitchToRegister && (
+              {(customerOnly || onSwitchToRegister) && (
                 <div className="pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={onSwitchToRegister}
+                    onClick={() => {
+                      if (customerOnly) {
+                        setMode('register');
+                        setError(null);
+                      } else if (onSwitchToRegister) {
+                        onSwitchToRegister();
+                      }
+                    }}
                     className="text-sm font-semibold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
                   >
                     {isHi ? 'नया ग्राहक अकाउंट बनाएँ (₹0 मुफ्त)' : 'Create a New Customer Account (₹0 Free)'}

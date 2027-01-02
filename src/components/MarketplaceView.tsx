@@ -182,7 +182,10 @@ interface MarketplaceViewProps {
   onRefreshData?: () => void;
   onOpenAuth?: () => void;
   onRequireAuthForIntent?: (intent: import('../utils/pendingIntent').PendingOrderIntent) => void;
-  restoredShopBookingIntent?: Extract<import('../utils/pendingIntent').PendingOrderIntent, { type: 'shop_booking' }> | null;
+  restoredShopBookingIntent?: Extract<
+    import('../utils/pendingIntent').PendingOrderIntent,
+    { type: 'shop_booking' | 'shop_token' }
+  > | null;
   onConsumeRestoredShopBookingIntent?: () => void;
   onBookingCreated?: (popupData?: BookingPopupData) => void;
   categoryRegisteredShopCounts?: Record<string, number>;
@@ -365,6 +368,12 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
     if (!user || !restoredShopBookingIntent) return;
     const shop = shops.find((s) => s.id === restoredShopBookingIntent.shopId);
     if (!shop) return;
+    if (restoredShopBookingIntent.type === 'shop_token') {
+      setSelectedShopId(shop.id);
+      setTokenModalTarget({ shop, kind: restoredShopBookingIntent.kind });
+      onConsumeRestoredShopBookingIntent?.();
+      return;
+    }
     const item = restoredShopBookingIntent.itemId
       ? [...products, ...providerProducts].find((p) => p.id === restoredShopBookingIntent.itemId)
       : undefined;
@@ -1708,7 +1717,22 @@ export const MarketplaceView: React.FC<MarketplaceViewProps> = ({
               {tokKind && (
                 <button
                   type="button"
-                  onClick={() => setTokenModalTarget({ shop: selectedShop, kind: tokKind })}
+                  onClick={() => {
+                    if (!user) {
+                      if (onRequireAuthForIntent) {
+                        onRequireAuthForIntent({
+                          type: 'shop_token',
+                          shopId: selectedShop.id,
+                          kind: tokKind,
+                          createdAt: Date.now(),
+                        });
+                      } else {
+                        onOpenAuth?.();
+                      }
+                      return;
+                    }
+                    setTokenModalTarget({ shop: selectedShop, kind: tokKind });
+                  }}
                   className="min-h-[40px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Ticket className="w-4 h-4 shrink-0" />
