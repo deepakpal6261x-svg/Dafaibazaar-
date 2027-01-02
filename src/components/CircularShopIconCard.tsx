@@ -154,16 +154,16 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
       <button
         type="button"
         onClick={() => onSelect(shop)}
-        className="w-full h-full p-3 sm:p-3.5 flex flex-col justify-between items-center text-center gap-2 cursor-pointer"
+        className="w-full h-full p-0 flex flex-col justify-between items-center text-center cursor-pointer"
       >
         {typeof serialNumber === 'number' && (
-          <span className="absolute top-2 left-2 min-w-[24px] h-[22px] px-1.5 rounded-md bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">
+          <span className="absolute top-3.5 left-3.5 z-10 min-w-[24px] h-[22px] px-1.5 rounded-md bg-emerald-700 text-white text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center shadow-xs">
             #{serialNumber}
           </span>
         )}
-        <div className="relative shrink-0 mt-1">
+        <div className="relative w-full aspect-square shrink-0 p-2">
           <div
-            className={`w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden border-[3px] shadow-xs transition-transform duration-150 group-hover:scale-[1.03] flex items-center justify-center ${
+            className={`relative w-full h-full aspect-square rounded-xl overflow-hidden border-[3px] shadow-xs flex items-center justify-center ${
               isOpen
                 ? 'border-emerald-600/80 bg-emerald-50'
                 : 'border-red-400/90 bg-red-50'
@@ -176,16 +176,16 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
                 loading="lazy"
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
               />
             ) : (
-              <span className="text-2xl sm:text-3xl font-bold text-emerald-800 select-none">
+              <span className="text-3xl sm:text-4xl font-bold text-emerald-800 select-none">
                 {displayName.trim().slice(0, 1) || 'द'}
               </span>
             )}
           </div>
 
-          {/* Preserves Shop ON/OFF & Availability indicator cleanly on the circular icon */}
+          {/* Preserves Shop ON/OFF & Availability indicator cleanly on the square photo corner */}
           <span
             title={
               isOpen
@@ -196,13 +196,13 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
                 ? 'दुकान बंद (Off)'
                 : 'Closed (Off)'
             }
-            className={`absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full border-2 border-white shadow-xs ${
+            className={`absolute bottom-3.5 right-3.5 w-4 h-4 rounded-full border-2 border-white shadow-xs ${
               isOpen ? 'bg-emerald-600' : 'bg-red-600'
             }`}
           />
         </div>
 
-        <div className="w-full min-w-0 flex-1 flex flex-col justify-between items-center gap-1">
+        <div className="w-full min-w-0 flex-1 px-2.5 sm:px-3 pt-1 pb-3 flex flex-col justify-between items-center gap-1">
           <div className="w-full min-w-0 space-y-1">
             {categoryBadge && (
               <div className="flex items-center justify-center">
@@ -245,7 +245,7 @@ export const CircularShopIconCard: React.FC<CircularShopIconCardProps> = ({
       </button>
 
       {isOwner && (
-        <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
+        <div className="absolute top-3.5 right-3.5 z-10 flex items-center gap-1">
           <input
             ref={fileInputRef}
             type="file"
